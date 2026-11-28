@@ -427,7 +427,8 @@ _words_invoke_commit() {
 # _ccm_try_split IDX VALUE OPT_IDX OUTER_PFX_EXP
 # The retry resets the prefix state, so OUTER_PFX_EXP (an unquoted expansion the raw reading saw in
 # its prefix) is carried over: the result stays unresolved. So does a VALUE holding a backslash or
-# `${`: GNU env -S gives `\_`, `\c`, `\$` and `${VAR}` meanings the tokenizer does not model.
+# `${`: GNU env -S gives `\_`, `\c`, `\$` and `${VAR}` meanings the tokenizer does not model. So does
+# a `<` or `>`: env keeps them literal, the tokenizer would drop `>out` as a redirection.
 # Re-read `_CMD_WORDS` with the `env -S` option word (OPT_IDX) and its value (IDX) replaced by VALUE
 # split into words. Return 0 when that reading is a `git commit` (the words stay replaced, so the
 # callers read the message arguments from them); on a miss the words are restored and 1 is returned.
@@ -458,7 +459,7 @@ _ccm_try_split() {
     _CMD_QLEAD=(${new_q[@]+"${new_q[@]}"})
     if ((k)) && _words_invoke_commit; then
         if ((!COMMIT_COMMAND_GIT_DIR_UNRESOLVED)) \
-            && { ((outer_pfx)) || [[ "$split_val" == *'\'* || "$split_val" == *'${'* ]]; }; then
+            && { ((outer_pfx)) || [[ "$split_val" == *['\<>']* || "$split_val" == *'${'* ]]; }; then
             COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=expansion
         fi
         return 0
