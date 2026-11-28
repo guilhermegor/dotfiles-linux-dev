@@ -63,11 +63,11 @@ main() {
     # there first — so a relative path must be re-anchored or this rewrites the wrong file. The dir
     # is that of the commit that carries THIS `-F` (not the first commit of a multi-commit script);
     # when that link cannot be established, fail open.
-    if [[ "$msg_file" != /* ]]; then
-        commit_source_dir "$command" file
-        ((COMMIT_SOURCE_FOUND)) || exit 0
-        [[ -z "$COMMIT_SOURCE_DIR" ]] || msg_file="$COMMIT_SOURCE_DIR/$msg_file"
-    fi
+    # An absolute path asks too (#1175): a sudo chroot reads it inside the jail, so the host's file of
+    # that name is not the commit's message. Only a relative path is re-anchored.
+    commit_source_dir "$command" file
+    ((COMMIT_SOURCE_FOUND)) || exit 0
+    if [[ "$msg_file" != /* && -n "$COMMIT_SOURCE_DIR" ]]; then msg_file="$COMMIT_SOURCE_DIR/$msg_file"; fi
 
     [[ -f "$msg_file" && -w "$msg_file" ]] || exit 0
 
