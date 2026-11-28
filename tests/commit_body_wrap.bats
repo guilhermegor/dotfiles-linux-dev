@@ -210,6 +210,27 @@ $LONG_BODY'"
     [ "$before" = "$(cat "$TEST_TMP/cwd/msg.txt")" ]
 }
 
+@test "#1175: a sudo chroot commit's absolute -F is the jail's file, never reflowed on the host" {
+    write_long_body
+    before="$(cat "$MSG_FILE")"
+    run run_guard "sudo -R /j git commit -F $MSG_FILE"
+    [ "$status" -eq 0 ]
+    [ "$before" = "$(cat "$MSG_FILE")" ]
+    run run_guard "sudo --chroot=/j git commit -F $MSG_FILE"
+    [ "$before" = "$(cat "$MSG_FILE")" ]
+}
+
+@test "#1175: a plain or --git-dir commit's absolute -F is still reflowed" {
+    local c
+    for c in "git commit -F $MSG_FILE" "git --git-dir=/x commit -F $MSG_FILE" "git -C /x commit -F $MSG_FILE"; do
+        write_long_body
+        run run_guard "$c"
+        [ "$status" -eq 0 ]
+        run grep -c '.\{73,\}' "$MSG_FILE"
+        [ "$output" -eq 0 ]
+    done
+}
+
 @test "#1175: an absolute -F is still reflowed when the target is unresolved" {
     write_long_body
     run run_guard "git --git-dir=/nowhere/.git commit -F $MSG_FILE"
