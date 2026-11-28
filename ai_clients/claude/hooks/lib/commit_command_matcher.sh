@@ -403,7 +403,7 @@ _skip_prefix() {
 # Read up to three ways, a hit on any one counts (#1173): as written, with no wrapper option taking a
 # value (`sudo -h git commit`: `-h` may be "help"), and with an `env -S` value re-split into words.
 _words_invoke_commit() {
-    local lazy split_idx=-1 split_val='' split_opt=-1 split_pfx=0 raw_dir raw_unres raw_from
+    local lazy split_idx=-1 split_val='' split_opt=-1 split_pfx=0 raw_dir raw_unres raw_from raw_split
     for lazy in 0 1; do
         _CCM_LAZY=$lazy
         if _words_invoke_commit_once; then
@@ -411,9 +411,13 @@ _words_invoke_commit() {
             # `env -S '-C /d' git commit`: env reads the value as ITS options, so when both readings
             # hit, the expanded one knows the directory (#1175). The raw hit stays the fallback.
             if ((!lazy && _CCM_SPLIT_IDX >= 0 && _CCM_SPLIT_OPT >= 0)); then
-                raw_dir="$COMMIT_COMMAND_GIT_DIR" raw_unres="$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" raw_from=$_COMMIT_ARGS_FROM
+                raw_dir="$COMMIT_COMMAND_GIT_DIR" raw_unres="$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" raw_from=$_COMMIT_ARGS_FROM raw_split="$_CCM_SPLIT_VAL"   # the retry resets _CCM_SPLIT_VAL
                 _ccm_try_split "$_CCM_SPLIT_IDX" "$_CCM_SPLIT_VAL" "$_CCM_SPLIT_OPT" "$_CCM_PFX_EXP" && return 0
                 COMMIT_COMMAND_GIT_DIR="$raw_dir" COMMIT_COMMAND_GIT_DIR_UNRESOLVED="$raw_unres" _COMMIT_ARGS_FROM=$raw_from
+                # The re-split missed, but env still reads the value its own way: do not publish the raw dir
+                if ((!raw_unres)) && _ccm_split_unmodelled "$raw_split"; then
+                    COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=expansion
+                fi
             fi
             return 0
         fi
@@ -424,11 +428,17 @@ _words_invoke_commit() {
     _ccm_try_split "$split_idx" "$split_val" "$split_opt" "$split_pfx"
 }
 
+# _ccm_split_unmodelled VALUE
+# True when an `env -S` VALUE holds something env reads differently from the tokenizer: a backslash or
+# `${` (GNU gives `\_`, `\c`, `\$` and `${VAR}` meanings) or a `<` / `>` (env keeps them literal, the
+# tokenizer would drop `>out` as a redirection). Applies on a re-split hit AND on its fallback.
+_ccm_split_unmodelled() {
+    [[ "$1" == *['\<>']* || "$1" == *'${'* ]]
+}
+
 # _ccm_try_split IDX VALUE OPT_IDX OUTER_PFX_EXP
 # The retry resets the prefix state, so OUTER_PFX_EXP (an unquoted expansion the raw reading saw in
-# its prefix) is carried over: the result stays unresolved. So does a VALUE holding a backslash or
-# `${`: GNU env -S gives `\_`, `\c`, `\$` and `${VAR}` meanings the tokenizer does not model. So does
-# a `<` or `>`: env keeps them literal, the tokenizer would drop `>out` as a redirection.
+# its prefix) is carried over: the result stays unresolved, as it does for an unmodelled VALUE.
 # Re-read `_CMD_WORDS` with the `env -S` option word (OPT_IDX) and its value (IDX) replaced by VALUE
 # split into words. Return 0 when that reading is a `git commit` (the words stay replaced, so the
 # callers read the message arguments from them); on a miss the words are restored and 1 is returned.
@@ -459,7 +469,7 @@ _ccm_try_split() {
     _CMD_QLEAD=(${new_q[@]+"${new_q[@]}"})
     if ((k)) && _words_invoke_commit; then
         if ((!COMMIT_COMMAND_GIT_DIR_UNRESOLVED)) \
-            && { ((outer_pfx)) || [[ "$split_val" == *['\<>']* || "$split_val" == *'${'* ]]; }; then
+            && { ((outer_pfx)) || _ccm_split_unmodelled "$split_val"; }; then
             COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=expansion
         fi
         return 0
