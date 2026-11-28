@@ -147,7 +147,7 @@ block_unresolved() {
     local bypass="If the staged content is already checked, run the commit yourself outside this guard: type it in the prompt with a leading '! '."
     {
         echo "BLOCKED: cannot tell which repository this git commit targets, so its staged changes"
-        echo "cannot be scanned for secrets: $1"
+        echo "cannot be scanned for secrets: ${1:0:200}"   # capped: a long -m body is not worth echoing
         echo
         case "${COMMIT_COMMAND_GIT_DIR_REASON:-}" in
             gitdir)

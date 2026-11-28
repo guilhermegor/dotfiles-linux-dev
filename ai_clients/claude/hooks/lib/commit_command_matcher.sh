@@ -64,7 +64,8 @@ COMMIT_COMMAND_GIT_DIR_UNRESOLVED=0
 # Sets `_CCM_WF`, the flag word kept per token in `_SEGMENT_QLEAD` (read from the tokenizer's locals):
 # bit 1 the first character was quoted or escaped, bit 2 the shell would expand something in it (an
 # unquoted `$` / backtick / glob / brace, or `$` / backtick inside double quotes), bit 4 it opens with
-# an UNQUOTED tilde prefix (no quote before its first `/`), so `~/x` is $HOME/x but `'~/x'` is not.
+# an UNQUOTED tilde prefix (no quote before its first `/`), so `~/x` is $HOME/x but `'~/x'` is not,
+# bit 8 the expansion is UNQUOTED (it word-splits, so it may inject options: `git $X commit`).
 _ccm_wflags() {
     local pre="${current%%/*}" f=$qlead
     ((wexp)) && f=$((f | 2))
@@ -98,7 +99,7 @@ _BOUNDARY=$'\x1f'
 _tokenize_segment() {
     local segment="$1" split="${2:-}" nosub="${3:-}" char quote='' current='' started=0 i
     local qpos=0 qcur='' qn=0 prefix_words=() gt=0 prev_gt lt=0 prev_lt soft_keep=() sidx
-    local qlead=0 wexp=0 wuq=0 pwexp=0 pwuq=0 qfirst=-1 prefix_ql=() curq=0 sd=0 sbt=0 spos=0 scur="" sn=0 rtext rn amp amq=0 prev_amq
+    local qlead=0 wexp=0 wuq=0 pwexp=0 pwuq=0 ldpos=-1 qfirst=-1 prefix_ql=() curq=0 sd=0 sbt=0 spos=0 scur="" sn=0 rtext rn amp amq=0 prev_amq
     _SEGMENT_WORDS=()
     _SEGMENT_SOFT=()
     _SEGMENT_QLEAD=()
@@ -128,7 +129,10 @@ _tokenize_segment() {
         elif [[ "$char" == "'" || "$char" == '"' ]]; then
             quote="$char"
             # `$'..'` is ANSI-C quoting, no expansion: the `$` just set the flags, so give them back
-            if [[ "$char" == "'" && "$current" == *'$' ]]; then quote=A; current="${current%?}" wexp=$pwexp wuq=$pwuq; fi
+            # Only a `$` the unquoted branch below appended opens it: an escaped `\$` is literal text
+            if [[ "$char" == "'" && "$current" == *'$' ]] && ((ldpos == ${#current} - 1)); then
+                quote=A; current="${current%?}" wexp=$pwexp wuq=$pwuq
+            fi
             [[ -z "$current" ]] && qlead=1
             ((qfirst < 0)) && qfirst=${#current}
             qpos=$i qcur="$current" qn=${#_SEGMENT_WORDS[@]}
@@ -141,7 +145,7 @@ _tokenize_segment() {
             current+="$char"
             started=1 amq=1
         elif [[ -n "$split" && ( "$char" == [\;\&\|] || "$char" == $'\n' ) ]]; then
-            ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 qfirst=-1; }
+            ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1; }
             sd=0 sbt=0   # a boundary ends any `$(` tracking: what follows is a command again
             # A `|` right after an unquoted, unescaped `>` is the clobber redirect `>|`, not a pipe
             # (#1158). It still cuts here, as it always did; where it cut is kept out of band (word
@@ -160,15 +164,18 @@ _tokenize_segment() {
             if [[ -n "$current" ]] || ((curq)) || [[ -z "$amp" ]]; then
                 _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF")
             fi
-            current="$amp$char"; qlead=0; curq=0 wexp=0 wuq=0 qfirst=-1
+            current="$amp$char"; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1
             [[ "$char" == '>' ]] && gt=1
             [[ "$char" == '<' ]] && lt=1
         elif [[ "$char" == [[:space:]] ]] && ((!sd && !sbt)); then
-            ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 qfirst=-1; }
+            ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1; }
         else
             current+="$char"
             started=1
-            [[ "$char" == [\$\`\*\?\[\{] ]] && { pwexp=$wexp pwuq=$wuq; wexp=1 wuq=1; }
+            if [[ "$char" == [\$\`\*\?\[\{] ]]; then
+                pwexp=$wexp pwuq=$wuq wexp=1 wuq=1
+                [[ "$char" == '$' ]] && ldpos=$((${#current} - 1))   # where an ANSI-C `$'` would start
+            fi
             [[ "$char" == '>' ]] && gt=1
             [[ "$char" == '<' ]] && lt=1
             [[ "$char" == '&' ]] && amq=1
@@ -463,7 +470,7 @@ _ccm_try_split() {
     seg_q=(${_SEGMENT_QLEAD[@]+"${_SEGMENT_QLEAD[@]}"})
     seg_s=(${_SEGMENT_SOFT[@]+"${_SEGMENT_SOFT[@]}"})
     _tokenize_segment "$split_val"
-    for k in "${!_SEGMENT_QLEAD[@]}"; do _SEGMENT_QLEAD[k]=$((_SEGMENT_QLEAD[k] & ~12)); done
+    for k in "${!_SEGMENT_QLEAD[@]}"; do _SEGMENT_QLEAD[k]=$((_SEGMENT_QLEAD[k] & ~14)); done
     new_w=(${head_w[@]+"${head_w[@]}"} ${_SEGMENT_WORDS[@]+"${_SEGMENT_WORDS[@]}"} ${tail_w[@]+"${tail_w[@]}"})
     new_q=(${head_q[@]+"${head_q[@]}"} ${_SEGMENT_QLEAD[@]+"${_SEGMENT_QLEAD[@]}"} ${tail_q[@]+"${tail_q[@]}"})
     k=${#_SEGMENT_WORDS[@]}
@@ -600,8 +607,9 @@ command_has_git_commit() {
     # absolute GIT_DIR, a sudo chroot): COMMIT_COMMAND_GIT_DIR is then empty but is NOT the cwd.
     # shellcheck disable=SC2034  # read by the hooks that source this file
     COMMIT_COMMAND_GIT_DIR_UNRESOLVED=0
-    # Why: `gitdir` (GIT_DIR / --git-dir), `chroot` (sudo -R), else `expansion` (the shell would expand a
-    # word of the target). When several apply: chroot, then gitdir, then expansion.
+    # Why: `chroot` (sudo -R), `gitdir` (GIT_DIR / --git-dir), `prefix` (an unquoted expansion among the
+    # git / wrapper options), `split` (an env -S value env reads differently), else `expansion` (the
+    # shell would expand a word of the -C target). When several apply the first of those wins.
     # shellcheck disable=SC2034  # read by the hooks that source this file
     COMMIT_COMMAND_GIT_DIR_REASON=''
     # The last two readings turn the clobber redirect `>|` into `>` (#1158): the `|` of `>|f git
@@ -953,6 +961,7 @@ commit_source_dir() {
                 # not found, so no hook touches the host's file (#1175). It still counts as seen above.
                 if [[ "$_SRC_MODE" == file && "$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" == 1 ]] \
                     && [[ "$v" != /* || "$COMMIT_COMMAND_GIT_DIR_REASON" == chroot ]]; then
+                    COMMIT_SOURCE_FOUND=0
                     return 0
                 fi
                 # shellcheck disable=SC2034  # read by the hooks that source this file
