@@ -1242,6 +1242,17 @@ env -S '-C /tmp/target' git commit -m x|/tmp/target|0
 CASES
 }
 
+@test "#1175: an env -S value with < or > keeps them literal in env, so the dir is unresolved" {
+    # measured: env -S '-C /r>out' chdirs into the directory named `r>out`; the tokenizer would read
+    # `>out` as a redirection and publish `/r`
+    _dir_cases <<'CASES'
+env -S '-C /tmp/repo>out' git commit -m x||1
+env -C '/tmp/repo>out' -S '-C /tmp/repo>out' git commit -m x||1
+env -S '-C /tmp/r<in' git commit -m x||1
+env -S '-C /tmp/repo' git commit -m x|/tmp/repo|0
+CASES
+}
+
 @test "#1175: the env -S retry keeps the raw reading's prefix-expansion state" {
     _dir_cases <<'CASES'
 env -S -C$X git -C /safe commit -m x||1
