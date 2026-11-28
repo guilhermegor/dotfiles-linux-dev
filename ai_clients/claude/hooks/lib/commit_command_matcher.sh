@@ -927,14 +927,16 @@ commit_source_dir() {
                 *) continue ;;
             esac
             if [[ ( "$_SRC_MODE" == stdin && "$v" == "-" ) || ( "$_SRC_MODE" == file && "$v" != "-" ) ]]; then
-                # A relative -F of a commit whose directory is unknown (GIT_DIR, chroot, an expansion in
-                # -C) resolves somewhere we cannot name: not found, so no hook touches ./msg (#1175).
-                if [[ "$_SRC_MODE" == file && "$v" != /* && "$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" == 1 ]]; then
-                    return 0
-                fi
                 # A second matching commit makes the association with the heredoc ambiguous: fail open.
                 if ((_SRC_SEEN)); then COMMIT_SOURCE_FOUND=0; _SRC_AMBIGUOUS=1; return 0; fi
                 _SRC_SEEN=1
+                # A relative -F of a commit whose directory is unknown (GIT_DIR, an expansion in -C), or
+                # ANY -F of a sudo chroot (its paths are the jail's), resolves somewhere we cannot name:
+                # not found, so no hook touches the host's file (#1175). It still counts as seen above.
+                if [[ "$_SRC_MODE" == file && "$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" == 1 ]] \
+                    && [[ "$v" != /* || "$COMMIT_COMMAND_GIT_DIR_REASON" == chroot ]]; then
+                    return 0
+                fi
                 # shellcheck disable=SC2034  # read by the hooks that source this file
                 COMMIT_SOURCE_DIR="$COMMIT_COMMAND_GIT_DIR"
                 # shellcheck disable=SC2034  # read by the hooks that source this file
