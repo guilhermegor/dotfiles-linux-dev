@@ -1232,6 +1232,54 @@ env FOO="$X" git -C /safe commit -m x|/safe|0
 CASES
 }
 
+@test "#1175: an expansion in a wrapper's positional slot still finds the command behind it" {
+    # `timeout $T git commit` / `flock $L git commit`: $T / $L is the duration / lock file, not an
+    # extra word to skip (skipping it let `git` be eaten as the duration: every guard missed it)
+    _dir_cases <<'CASES'
+timeout $T git -C /safe commit -m x||1
+timeout $T git commit -m x||1
+timeout -s KILL $T git -C /safe commit -m x||1
+flock $L git -C /safe commit -m x||1
+flock -w 5 $L git -C /safe commit -m x||1
+timeout 10 git -C /safe commit -m x|/safe|0
+nice -n $N git -C /safe commit -m x||1
+xargs -n $N git -C /safe commit -m x||1
+CASES
+}
+
+@test "#1175: a \$'..' ANSI-C word is no expansion, and every tokenizer path keeps the flags" {
+    _dir_cases <<'CASES'
+git -C $'/tmp/r' commit -m x|/tmp/r|0
+git -c core.x=$'\t' -C /safe commit -m x|/safe|0
+git -C "$X" -C "$Y" commit -m x||1
+X=1 git -C "$X" commit -m a||1
+git -C "$X" commit -m a && git -C /ok commit -m b||1
+CASES
+    local c
+    for c in 'git -C "$X" commit -m a >| /dev/null' 'git >| /dev/null -C "$X" commit -m a' \
+             'git -C "$X" commit -m a >|f'; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=[$COMMIT_COMMAND_GIT_DIR_UNRESOLVED]"' _ "$MATCHER" "$c"
+        [[ "$output" == *"dir=[] unres=[1]"* ]]
+    done
+}
+
+@test "#1175: the unresolved reason tells a prefix expansion and an env -S value from a -C one" {
+    local c want
+    while IFS='|' read -r c want; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "reason=[$COMMIT_COMMAND_GIT_DIR_REASON]"' _ "$MATCHER" "$c"
+        [[ "$output" == *"reason=[$want]"* ]]
+    done <<'CASES'
+sudo -u $USER git commit -m x|prefix
+env FOO=$X git -C /safe commit -m x|prefix
+git $X commit -m x|prefix
+env -S '-C a\_b' git commit -m x|split
+env -C /s -S '-C >r' git commit -m x|split
+git -C "$X" commit -m x|expansion
+CASES
+}
+
 @test "#1175: an env -S value with escapes or \${VAR} the tokenizer does not model is unresolved" {
     # GNU env turns \_ inside double quotes into a space, so the split value names another directory
     _dir_cases <<'CASES'

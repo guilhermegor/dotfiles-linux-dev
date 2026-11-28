@@ -217,6 +217,26 @@ $LONG_BODY'"
     [ "$status" -eq 0 ]
     [ "$before" = "$(cat "$MSG_FILE")" ]
     run run_guard "sudo --chroot=/j git commit -F $MSG_FILE"
+    [ "$status" -eq 0 ]
+    [ "$before" = "$(cat "$MSG_FILE")" ]
+}
+
+@test "#1175: --file=<abs> and -F<abs> are still found and reflowed" {
+    local c
+    for c in "git commit --file=$MSG_FILE" "git commit -F$MSG_FILE" "git -C /x commit --file $MSG_FILE"; do
+        write_long_body
+        run run_guard "$c"
+        [ "$status" -eq 0 ]
+        run grep -c '.\{73,\}' "$MSG_FILE"
+        [ "$output" -eq 0 ]
+    done
+}
+
+@test "#1175: two file-fed commits are ambiguous, so neither absolute file is reflowed" {
+    write_long_body
+    before="$(cat "$MSG_FILE")"
+    run run_guard "git commit -F $MSG_FILE; git commit -F /nonexistent/other"
+    [ "$status" -eq 0 ]
     [ "$before" = "$(cat "$MSG_FILE")" ]
 }
 

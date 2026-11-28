@@ -213,6 +213,15 @@ run_guard() {
     [[ "$output" == *"chroot"* && "$output" == *"leading '! '"* ]]
 }
 
+@test "#1175: the message for a prefix expansion or an env -S value does not offer a useless -C" {
+    run run_guard 'sudo -u $USER git commit -m wip'
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"option"* && "$output" != *"git -C /absolute/path"* ]]
+    run run_guard "env -S '-C a\\_b' git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"env -S"* && "$output" != *"git -C /absolute/path"* ]]
+}
+
 @test "#1175: a relative GIT_DIR is blocked, not scanned as the cwd" {
     run run_guard 'GIT_DIR=rel/.git git commit -m wip'
     [ "$status" -eq 2 ]
