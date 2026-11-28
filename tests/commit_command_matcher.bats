@@ -1264,6 +1264,28 @@ CASES
     done
 }
 
+@test "#1175: a backslash-escaped \$ before a quote is literal text, never an ANSI-C opener" {
+    # measured on master and head: `a\$'x'` is the directory `a$x` (the escaped $ is literal), and
+    # `$Y\$'x'` still expands $Y; the restore of the expansion flags must only follow a real `$'`
+    _dir_cases <<'CASES'
+git -C $Y\$'x' commit -m x||1
+git -C "$Y"\$'x' commit -m x||1
+git -C a\$'x' commit -m x|a$x|0
+git -C \$"x" commit -m x|$x|0
+git -C $Y$'x' commit -m x||1
+git -C $'x'$Y commit -m x||1
+git -C $'x' -C /ok commit -m x|/ok|0
+CASES
+}
+
+@test "#1175: env -S keeps globs and backticks literal, so they are no expansion in the split value" {
+    # measured with real env: -S '-C /g/a*b' chdirs into the directory literally named a*b
+    _dir_cases <<'CASES'
+env -S '-C /tmp/a*b' git commit -m x|/tmp/a*b|0
+env -S '-C /tmp/a?b' git commit -m x|/tmp/a?b|0
+CASES
+}
+
 @test "#1175: the unresolved reason tells a prefix expansion and an env -S value from a -C one" {
     local c want
     while IFS='|' read -r c want; do
