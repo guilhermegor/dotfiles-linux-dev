@@ -98,7 +98,7 @@ _BOUNDARY=$'\x1f'
 _tokenize_segment() {
     local segment="$1" split="${2:-}" nosub="${3:-}" char quote='' current='' started=0 i
     local qpos=0 qcur='' qn=0 prefix_words=() gt=0 prev_gt lt=0 prev_lt soft_keep=() sidx
-    local qlead=0 wexp=0 wuq=0 qfirst=-1 prefix_ql=() curq=0 sd=0 sbt=0 spos=0 scur="" sn=0 rtext rn amp amq=0 prev_amq
+    local qlead=0 wexp=0 wuq=0 pwexp=0 pwuq=0 qfirst=-1 prefix_ql=() curq=0 sd=0 sbt=0 spos=0 scur="" sn=0 rtext rn amp amq=0 prev_amq
     _SEGMENT_WORDS=()
     _SEGMENT_SOFT=()
     _SEGMENT_QLEAD=()
@@ -127,7 +127,8 @@ _tokenize_segment() {
             [[ "${segment:i:1}" == $'\n' ]] || current+="${segment:i:1}"
         elif [[ "$char" == "'" || "$char" == '"' ]]; then
             quote="$char"
-            if [[ "$char" == "'" && "$current" == *'$' ]]; then quote=A; current="${current%?}"; fi
+            # `$'..'` is ANSI-C quoting, no expansion: the `$` just set the flags, so give them back
+            if [[ "$char" == "'" && "$current" == *'$' ]]; then quote=A; current="${current%?}" wexp=$pwexp wuq=$pwuq; fi
             [[ -z "$current" ]] && qlead=1
             ((qfirst < 0)) && qfirst=${#current}
             qpos=$i qcur="$current" qn=${#_SEGMENT_WORDS[@]}
@@ -167,7 +168,7 @@ _tokenize_segment() {
         else
             current+="$char"
             started=1
-            [[ "$char" == [\$\`\*\?\[\{] ]] && wexp=1 wuq=1
+            [[ "$char" == [\$\`\*\?\[\{] ]] && { pwexp=$wexp pwuq=$wuq; wexp=1 wuq=1; }
             [[ "$char" == '>' ]] && gt=1
             [[ "$char" == '<' ]] && lt=1
             [[ "$char" == '&' ]] && amq=1
@@ -253,18 +254,18 @@ _ccm_step() {
     if [[ "$_CCM_DIRW" == /* ]]; then _CCM_STEP="$_CCM_DIRW" _CCM_STEPBAD=$_CCM_DIRBAD
     elif [[ -z "$_CCM_DIRW" ]]; then _CCM_STEP="$1" _CCM_STEPBAD=$2
     elif [[ -n "$1" ]]; then _CCM_STEP="${1%/}/$_CCM_DIRW" _CCM_STEPBAD=$(($2 | _CCM_DIRBAD))
-    else _CCM_STEP="$_CCM_DIRW" _CCM_STEPBAD=$_CCM_DIRBAD; fi
+    else _CCM_STEP="$_CCM_DIRW" _CCM_STEPBAD=$(($2 | _CCM_DIRBAD)); fi
 }
 
-# _ccm_note_gitdir VALUE INDEX
+# _ccm_note_gitdir VALUE
 # A `GIT_DIR=` / `--git-dir` value. Git resolves an absolute one (or one the shell expands) before any
 # `-C`, so while it holds the directory the commit lands in is the one it names, not the `-C` one.
 # A relative value is no better: git opens `rel/.git` from its own cwd, so any `-C` scan would read
-# another repository. Only an empty value (git ignores `GIT_DIR=`) leaves the directory known. The last
-# assignment wins, as in the shell.
+# another repository. An EMPTY value leaves the directory known: measured, git then fails outright
+# ("not a git repository: ''"), so the commit never lands anywhere. The last assignment wins.
 _ccm_note_gitdir() {
-    if [[ -n "$1" ]]; then _CCM_GITDIR_ABS=1
-    else _CCM_GITDIR_ABS=0; fi
+    if [[ -n "$1" ]]; then _CCM_GITDIR_SET=1
+    else _CCM_GITDIR_SET=0; fi
 }
 
 # _note_wrapper_value WRAPPER OPTION VALUE INDEX OPTION_INDEX
@@ -320,13 +321,13 @@ _scan_wrapper_option() {
 # With `_CCM_LAZY=1` a wrapper's option never takes the next word as its value: `sudo -h git commit`
 # (`-h` is also "help") reads both ways, see _words_invoke_commit.
 # Also sets `_CCM_WDIR` / `_CCM_WDIR_BAD` (the directory `env -C` / `sudo -D` moves into, and whether
-# it holds an expansion), `_CCM_CHROOT` (`sudo -R`), `_CCM_GITDIR_ABS` (an absolute or expanded
+# it holds an expansion), `_CCM_CHROOT` (`sudo -R`), `_CCM_GITDIR_SET` (an absolute or expanded
 # `GIT_DIR=` is set: it is no directory to `git -C` into, and it beats every `-C`, #1175) and
 # `_CCM_SPLIT_IDX` / `_CCM_SPLIT_VAL` (an `env -S` value, else -1). `GIT_WORK_TREE=` publishes nothing.
 _skip_prefix() {
     local i=$1 w vals wrap='' wseen=0 pending=0 popt='' popt_i=-1 npos=0 rest
     _CCM_QUERY=0 _CCM_WDIR='' _CCM_WDIR_BAD=0 _CCM_SPLIT_IDX=-1 _CCM_SPLIT_VAL='' _CCM_SPLIT_OPT=-1
-    _CCM_PFX_EXP=0 _CCM_GITDIR_ABS=0 _CCM_CHROOT=0 _CCM_WBASE='' _CCM_WBASE_BAD=0
+    _CCM_PFX_EXP=0 _CCM_GITDIR_SET=0 _CCM_CHROOT=0 _CCM_WBASE='' _CCM_WBASE_BAD=0
     # Bounded by the array, not by an empty word: an option's value may be '' (`env -S ''`)
     while ((i < ${#_CMD_WORDS[@]})); do
         w="${_CMD_WORDS[i]}"
@@ -344,10 +345,14 @@ _skip_prefix() {
         # Once a wrapper has started, every word up to the command is one of ITS arguments (options,
         # `NAME=value` operands, operands), and an unquoted expansion in it word-splits: `env FOO=$X git`
         # (measured) may inject `GIT_DIR=..`. A shell prefix `FOO=$X env ..` does not split, hence
-        # `wseen`. Such a word that is no option or assignment is also read as one and skipped.
+        # `wseen`. Such a word that is no option or assignment is also read as one and skipped, unless
+        # it fills a positional slot (`timeout $T git`, `flock $L git`): that falls through to `npos`.
         if ((wseen)) && (("${_CMD_QLEAD[i]:-0}" & 8)); then
             _CCM_PFX_EXP=1
-            if [[ -n "$wrap" && "$w" != -* && ! "$w" =~ $_CCM_ASSIGN_RE ]]; then i=$((i + 1)); continue; fi
+            if ((npos == 0)) && [[ -n "$wrap" && "$w" != -* && ! "$w" =~ $_CCM_ASSIGN_RE ]]; then
+                i=$((i + 1))
+                continue
+            fi
         fi
         if [[ -n "$wrap" && "$w" == -* ]]; then
             # `command -v` / `-V` only looks the name up, wherever it sits in the option list
@@ -360,7 +365,7 @@ _skip_prefix() {
         if ((npos > 0)); then npos=$((npos - 1)); i=$((i + 1)); continue; fi   # timeout's duration
         wrap=''
         if [[ "$w" =~ $_CCM_ASSIGN_RE || "$w" =~ ^([0-9]+-?|-)$ ]]; then
-            [[ "$w" == GIT_DIR=* ]] && _ccm_note_gitdir "${w#GIT_DIR=}" "$i"
+            [[ "$w" == GIT_DIR=* ]] && _ccm_note_gitdir "${w#GIT_DIR=}"
             i=$((i + 1))
             continue
         fi
@@ -416,7 +421,7 @@ _words_invoke_commit() {
                 COMMIT_COMMAND_GIT_DIR="$raw_dir" COMMIT_COMMAND_GIT_DIR_UNRESOLVED="$raw_unres" _COMMIT_ARGS_FROM=$raw_from
                 # The re-split missed, but env still reads the value its own way: do not publish the raw dir
                 if ((!raw_unres)) && _ccm_split_unmodelled "$raw_split"; then
-                    COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=expansion
+                    COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=split
                 fi
             fi
             return 0
@@ -470,7 +475,8 @@ _ccm_try_split() {
     if ((k)) && _words_invoke_commit; then
         if ((!COMMIT_COMMAND_GIT_DIR_UNRESOLVED)) \
             && { ((outer_pfx)) || _ccm_split_unmodelled "$split_val"; }; then
-            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=expansion
+            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1
+            if ((outer_pfx)); then COMMIT_COMMAND_GIT_DIR_REASON='prefix'; else COMMIT_COMMAND_GIT_DIR_REASON='split'; fi
         fi
         return 0
     fi
@@ -510,7 +516,7 @@ _words_invoke_commit_once() {
         if (("${_CMD_QLEAD[i]:-0}" & 8)); then _CCM_PFX_EXP=1
         elif [[ "${words[i]:-}" != -* ]]; then break; fi
         flag="${words[i]}"
-        [[ "$flag" == --git-dir=* ]] && _ccm_note_gitdir "${flag#--git-dir=}" "$i"
+        [[ "$flag" == --git-dir=* ]] && _ccm_note_gitdir "${flag#--git-dir=}"
         i=$((i + 1))
         if [[ "$_GIT_VALUE_FLAGS" == *" $flag "* ]]; then
             # a redirection may sit between the option and its value: `git -C > f /tmp commit`
@@ -522,7 +528,7 @@ _words_invoke_commit_once() {
                 _ccm_step "$dir" "$dir_bad"
                 dir="$_CCM_STEP" dir_bad=$_CCM_STEPBAD
             fi
-            [[ "$flag" == "--git-dir" ]] && _ccm_note_gitdir "${words[i]:-}" "$i"
+            [[ "$flag" == "--git-dir" ]] && _ccm_note_gitdir "${words[i]:-}"
             i=$((i + 1))
         fi
     done
@@ -542,8 +548,9 @@ _words_invoke_commit_once() {
     # COMMIT_COMMAND_GIT_DIR_UNRESOLVED, so a guard can fail closed instead of scanning the cwd.
     # An unquoted expansion anywhere in the option prefix (`git -C $X -C /abs`, X="/t --git-dir=/o") may
     # inject options, so no later literal `-C` can be trusted either.
-    if ((dir_bad || _CCM_PFX_EXP)); then dir='' unres=1 reason=expansion; fi
-    ((_CCM_GITDIR_ABS)) && dir='' unres=1 reason=gitdir
+    if ((dir_bad)); then dir='' unres=1 reason=expansion; fi
+    if ((_CCM_PFX_EXP)); then dir='' unres=1 reason=prefix; fi
+    ((_CCM_GITDIR_SET)) && dir='' unres=1 reason=gitdir
     ((_CCM_CHROOT)) && dir='' unres=1 reason=chroot
     COMMIT_COMMAND_GIT_DIR="$dir"
     # shellcheck disable=SC2034  # read by the hooks that source this file

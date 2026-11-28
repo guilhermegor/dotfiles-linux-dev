@@ -159,6 +159,17 @@ block_unresolved() {
                 echo "Cause: sudo -R / --chroot runs git inside a jail whose paths are not the host's,"
                 echo "so the repository cannot be located from here. $bypass"
                 ;;
+            prefix)
+                echo "Cause: an unquoted expansion (\$VAR, \$(...)) among the options of git or of a wrapper"
+                echo "(sudo -u \$USER, env FOO=\$X, git \$OPTS ...) word-splits and may inject options such as"
+                echo "--git-dir, so no -C can be trusted. Quote it (\"\$X\") or write it out literally, then"
+                echo "re-run the SAME commit. $bypass"
+                ;;
+            split)
+                echo "Cause: the env -S value holds a backslash, \${VAR}, < or >, which env reads differently"
+                echo "from this guard. Write the options without them (env -C /path ...), then re-run the"
+                echo "SAME commit. $bypass"
+                ;;
             *)
                 echo "Cause: an expansion (\$VAR, \$(...), a glob) in the target path cannot be resolved"
                 echo "without running the command. Write the repository path literally"
