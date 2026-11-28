@@ -1262,5 +1262,12 @@ sudo -R /j git -C /r commit -F msg|found=0
 git --git-dir=/t/.git commit -F /abs/msg|found=1
 git -C /t commit -F msg|found=1 dir=[/t]
 git commit -F msg|found=1 dir=[]
+sudo -R /j git commit -F /tmp/msg|found=0
+sudo -R /j git commit -F msg|found=0
+git --git-dir=/t/.git commit -F /abs/msg|found=1
+git --git-dir=/t/.git commit -F a; git commit -F b|found=0
+git commit -F a; git --git-dir=/t/.git commit -F b|found=0
+git -C "$X" commit -F a; git commit -F /abs/b|found=0
+git commit -F a; git -C /t commit -F b|found=0
 CASES
 }
