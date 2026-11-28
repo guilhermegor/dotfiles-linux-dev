@@ -1253,6 +1253,19 @@ env -S '-C /tmp/repo' git commit -m x|/tmp/repo|0
 CASES
 }
 
+@test "#1175: an env -S value env reads differently stays unresolved when the re-split reading misses" {
+    # `-C >repo`: the tokenizer drops `>repo` as a redirection, the split reading misses, and the raw
+    # reading used to publish the earlier env -C although env itself ends up elsewhere
+    _dir_cases <<'CASES'
+env -C /safe -S '-C >repo' git commit -m x||1
+env -C /safe -S '-C <repo' git commit -m x||1
+env -C /safe -S '-C a\_b' git commit -m x||1
+env -C /safe -S '-C ${D}' git commit -m x||1
+env -C /safe -S 'FOO=1' git commit -m x|/safe|0
+env -C /safe -S '-u FOO' git commit -m x|/safe|0
+CASES
+}
+
 @test "#1175: the env -S retry keeps the raw reading's prefix-expansion state" {
     _dir_cases <<'CASES'
 env -S -C$X git -C /safe commit -m x||1
