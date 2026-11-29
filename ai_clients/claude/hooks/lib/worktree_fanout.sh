@@ -182,6 +182,18 @@ branch_content_shipped() {
 		| xargs -0 git -C "$path" --literal-pathspecs diff --quiet "origin/$db" "$ref" -- 2>/dev/null
 }
 
+# True when some origin remote-tracking ref already contains <ref>: the commits were pushed,
+# whatever name they went under. A harness worktree on `worktree-agent-<id>` is published as
+# `git push origin HEAD:refs/heads/<type>/<N>-<slug>`, so origin/<branch> never exists and the
+# name-based oracle read an open PR's head as "never pushed" (dotfiles-linux-dev#1181).
+# Local only, no `gh` call; as fresh as the last fetch, and a stale fetch fails toward reporting.
+head_on_remote() {
+	local out
+	out="$(git -C "$1" for-each-ref --contains "${2:-HEAD}" --count=1 --format='%(refname)' \
+		refs/remotes/origin 2>/dev/null)"
+	[ -n "$out" ]
+}
+
 # Second pass (dotfiles-linux-dev#1080): local branches checked out in NO worktree. The
 # worktree walk never sees them, yet a killed agent's commits can sit on one (opendata-rfb:
 # local `main` held an unpushed scaffold commit while the walk printed dirty=0 unpushed=0).
@@ -212,6 +224,7 @@ fanout_unattached_branches() {
 			msg='not pushed'
 		else
 			[ -n "$default_branch" ] && [ "$b" != "$default_branch" ] || continue
+			head_on_remote "$cwd" "$ref" && continue
 			n="$(git -C "$cwd" cherry "origin/$default_branch" "$ref" 2>/dev/null | grep -c '^+')"
 			msg='never pushed — no upstream'
 		fi
@@ -306,8 +319,11 @@ fanout_worktrees() {
 				# (dotfiles-linux-dev#606). The forge settles that case — a MERGED PR for this branch
 				# whose headRefOid is the local HEAD (or contains it as an ancestor) shipped what is here. With the
 				# forge unreadable (github_ok=0) merged_heads is empty, so it keeps reporting.
+				# A HEAD already on some origin ref was pushed under another name (#1181).
+				# `pushed` stays own-ref only: it also drives "pushed with NO PR" (#457).
 				if [ "$has_upstream" = "0" ] && [ "$pushed" = "0" ] && [ -n "$branch" ] \
 					&& [ -n "$default_branch" ] && [ "$branch" != "$default_branch" ] \
+					&& ! head_on_remote "$path" HEAD \
 					&& ! merged_pr_covers_head "$path" "$branch" "$merged_heads"; then
 					never_pushed="$(git -C "$path" cherry "origin/$default_branch" HEAD 2>/dev/null \
 						| grep -c '^+')"
