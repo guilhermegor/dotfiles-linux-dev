@@ -546,7 +546,7 @@ _source_found() {
     local c
     for c in '>o git commit -m x 2>|e' '2>&1 git commit -m x >|e' '>|f git commit -m x 2>|e'; do
         echo "case: $c"
-        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "sets=${#COMMIT_MESSAGE_SETS[@]}"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "sets=${#COMMIT_MESSAGE_SETS[@]}"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"sets=1"* ]]
     done
 }
@@ -635,7 +635,7 @@ _cd_dir_of() {
     local c
     for c in '>/dev/null echo git commit' 'git status >/dev/null' '>f cat git commit' '2>&1 echo "git commit"'; do
         echo "case: $c"
-        run bash -c 'source "$1" && command_has_git_commit "$2"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1" && command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
         [ "$status" -ne 0 ]
     done
 }
@@ -843,7 +843,7 @@ _inline_sets() {
     for c in 'command -v git commit -m x' 'command -p -v git commit -m x' 'command -V git commit' \
              'command -pv git commit' 'command >f -v git commit -m x'; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
         [ "$status" -ne 0 ]
         _split_run "$c"
         [[ "$output" != *SEEN* ]]
@@ -876,7 +876,7 @@ _inline_sets() {
              'env FOO=1 git status' 'command -v git commit' 'nice -n 1 echo git commit' \
              'FOO=1 echo git commit' 'git 2>f status'; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
         [ "$status" -ne 0 ]
         _split_run "$c"
         [[ "$output" != *SEEN* ]]
@@ -953,7 +953,7 @@ _both_see_each() {
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"dir=[$want]"* ]]
     done <<'CASES'
 env -C /tmp/r git commit -m x|/tmp/r
@@ -984,7 +984,7 @@ CASES
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"dir=[${want//@HOME@/$HOME}]"* ]]
     done <<'CASES'
 env -C "$PWD" git commit -m x|
@@ -1051,7 +1051,7 @@ CASES
 @test "GAP11 review: only an unquoted, unescaped & joins a glued >" {
     local c m
     for c in "git commit -m 'a&'>/dev/null" 'git commit -m a\&>/dev/null' 'git commit -m "a&">/dev/null'; do
-        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "m=${COMMIT_MESSAGE_SETS[0]}"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "m=${COMMIT_MESSAGE_SETS[0]}"' _ "$MATCHER" "$c" </dev/null
         echo "case: $c -> $output"
         [ "$output" = "m=a&" ]
     done
@@ -1066,7 +1066,7 @@ CASES
              'env -C /tmp git status' 'flock /tmp/l git log' 'echo commit' 'if true; then echo git commit; fi' \
              'FOO=$(a b) git status' 'chrt 10 echo git commit'; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
         [ "$status" -ne 0 ]
         _split_run "$c"
         [[ "$output" != *SEEN* ]]
@@ -1083,7 +1083,7 @@ _dir_cases() {
     local c want unres
     while IFS='|' read -r c want unres; do
         echo "case: $c"
-        run env HOME=/home/t bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=[$COMMIT_COMMAND_GIT_DIR_UNRESOLVED]"' _ "$MATCHER" "$c"
+        run env HOME=/home/t bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=[$COMMIT_COMMAND_GIT_DIR_UNRESOLVED]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"dir=[${want//@HOME@//home/t}] unres=[$unres]"* ]]
     done
 }
@@ -1207,7 +1207,7 @@ CASES
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "reason=[$COMMIT_COMMAND_GIT_DIR_REASON]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "reason=[$COMMIT_COMMAND_GIT_DIR_REASON]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"reason=[$want]"* ]]
     done <<'CASES'
 git -C "$X" commit -m x|expansion
@@ -1259,7 +1259,7 @@ CASES
     for c in 'git -C "$X" commit -m a >| /dev/null' 'git >| /dev/null -C "$X" commit -m a' \
              'git -C "$X" commit -m a >|f'; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=[$COMMIT_COMMAND_GIT_DIR_UNRESOLVED]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=[$COMMIT_COMMAND_GIT_DIR_UNRESOLVED]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"dir=[] unres=[1]"* ]]
     done
 }
@@ -1290,7 +1290,7 @@ CASES
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "reason=[$COMMIT_COMMAND_GIT_DIR_REASON]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "reason=[$COMMIT_COMMAND_GIT_DIR_REASON]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"reason=[$want]"* ]]
     done <<'CASES'
 sudo -u $USER git commit -m x|prefix
@@ -1347,7 +1347,7 @@ CASES
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; commit_source_dir "$2" file; echo "found=$COMMIT_SOURCE_FOUND dir=[$COMMIT_SOURCE_DIR]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; commit_source_dir "$2" file; echo "found=$COMMIT_SOURCE_FOUND dir=[$COMMIT_SOURCE_DIR]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"$want"* ]]
     done <<'CASES'
 git --git-dir=/t/.git -C /t commit -F msg|found=0
@@ -1364,4 +1364,77 @@ git commit -F a; git --git-dir=/t/.git commit -F b|found=0
 git -C "$X" commit -F a; git commit -F /abs/b|found=0
 git commit -F a; git -C /t commit -F b|found=0
 CASES
+}
+
+# --- #1177: message reading and commit shapes still missed after #1174 / #1178 ----------------------
+
+# _msgs_of COMMAND: sets $output to "n=<sets> m=<sets joined with |>", stdin closed
+_msgs_of() {
+    run bash -c 'source "$1"; commit_inline_messages "$2"; echo "n=${#COMMIT_MESSAGE_SETS[@]} m=$(IFS="|"; echo "${COMMIT_MESSAGE_SETS[*]}")"' _ "$MATCHER" "$1" </dev/null
+}
+
+@test "#1177: a subshell paren is not part of the last message" {
+    _msgs_of '(git commit -m "feat: x")'
+    [ "$output" = "n=1 m=feat: x" ]
+    _msgs_of '(cd r && git commit -m y)'
+    [ "$output" = "n=1 m=y" ]
+    _msgs_of '(git commit -m "feat: x)")'
+    [ "$output" = "n=1 m=feat: x)" ]
+}
+
+@test "#1177: env -S keeps a > or < in the value, env only splits blanks and quotes" {
+    _msgs_of "env -S 'git commit -m a>b'"
+    [ "$output" = "n=1 m=a>b" ]
+    _msgs_of "env -S 'git commit -m a<b'"
+    [ "$output" = "n=1 m=a<b" ]
+}
+
+@test "#1177: an env -S commit followed by a second commit gives two message sets" {
+    _msgs_of "env -S 'git commit -m a'; git commit -m b"
+    [ "$output" = "n=2 m=a|b" ]
+}
+
+@test "#1177: a line continuation before a redirect leaves the redirect a redirect" {
+    _msgs_of $'git \\\n2>/dev/null commit -m x'
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of $'git -C /d \\\n2>/dev/null commit -m x'
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of $'git commit \\\n2>/dev/null -m x'
+    [ "$output" = "n=1 m=x" ]
+}
+
+@test "#1177: a commit inside an assignment's substitution is seen" {
+    local c
+    for c in 'FOO=$(git commit -m x)' 'FOO=`git commit -m x`' 'A=1 FOO=$(git commit -m x) true'; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+    done
+    _msgs_of 'FOO=$(git commit -m x)'
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of 'FOO=`git commit -m x`'
+    [ "$output" = "n=1 m=x" ]
+}
+
+@test "#1177: the -c shell string of flock, su and script is read as a command" {
+    local c
+    for c in "flock /tmp/l -c 'git commit -m x'" "su -c 'git commit -m x'" "script -c 'git commit -m x' /dev/null" \
+             "flock /tmp/l --command='git commit -m x'"; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [[ "$output" == n=1\ m=x* ]]
+    done
+}
+
+@test "#1177: case arms, function bodies and coproc run the commit" {
+    _both_see_each 'case x in x) git commit -m x;; esac' 'f() { git commit -m x; }; f' 'coproc git commit -m x'
+    _msgs_of 'case x in x) git commit -m x;; esac'
+    [ "$output" = "n=1 m=x" ]
+}
+
+@test "#1177: a mention inside quotes still does not match" {
+    run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" 'echo "case x in x) git commit"' </dev/null
+    [ "$status" -ne 0 ]
+    run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "echo 'FOO=\$(git commit)'" </dev/null
+    [ "$status" -ne 0 ]
 }

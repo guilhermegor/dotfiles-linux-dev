@@ -97,7 +97,7 @@ _BOUNDARY=$'\x1f'
 # and the rest is tokenized again, so every command after it stays visible to the guards (they
 # over-read, never under-read). The shell itself would reject such a command anyway.
 _tokenize_segment() {
-    local segment="$1" split="${2:-}" nosub="${3:-}" char quote='' current='' started=0 i
+    local segment="$1" split="${2:-}" nosub="${3:-}" literal="${4:-}" char quote='' current='' started=0 i
     local qpos=0 qcur='' qn=0 prefix_words=() gt=0 prev_gt lt=0 prev_lt soft_keep=() sidx
     local qlead=0 wexp=0 wuq=0 pwexp=0 pwuq=0 ldpos=-1 qfirst=-1 prefix_ql=() curq=0 sd=0 sbt=0 spos=0 scur="" sn=0 rtext rn amp amq=0 prev_amq
     _SEGMENT_WORDS=()
@@ -120,6 +120,8 @@ _tokenize_segment() {
                 current+="$char"
                 [[ "$quote" == '"' && "$char" == [\$\`] ]] && wexp=1
             fi
+        elif [[ "$char" == "\\" && "${segment:i+1:1}" == $'\n' ]]; then
+            i=$((i + 1))   # a line continuation is removed by the shell: it quotes nothing (#1177)
         elif [[ "$char" == "\\" ]]; then
             ((started)) || qlead=1
             started=1 curq=1
@@ -154,7 +156,13 @@ _tokenize_segment() {
             [[ "$char" == '|' ]] && ((prev_gt)) && _SEGMENT_SOFT+=("${#_SEGMENT_WORDS[@]}")
             _SEGMENT_WORDS+=("$_BOUNDARY")
             _SEGMENT_QLEAD+=(0)
-        elif [[ "$char" == [\<\>] ]] && ((started && !prev_gt && !prev_lt)) \
+        elif [[ -n "$split" && "$char" == ')' ]] && ((!sd && !sbt)); then
+            # An unquoted `)` ends a command too (#1177): `(git commit -m x)`, `case x in p) git commit`,
+            # `f() { git commit; }`. `;;` is already a boundary run. Segment mode never sees it.
+            ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1; }
+            _SEGMENT_WORDS+=("$_BOUNDARY")
+            _SEGMENT_QLEAD+=(0)
+        elif [[ -z "$literal" && "$char" == [\<\>] ]] && ((started && !prev_gt && !prev_lt)) \
              && { ((curq)) || [[ ! "$current" =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$ ]]; }; then
             # A redirect glued to the word before it (`git>f commit`, #1173): that word ends here, unless
             # it is an unquoted fd prefix (`2>f`, `{fd}>f`). A quoted empty word (`-C ''>f`) is a word of
@@ -205,7 +213,7 @@ _tokenize_segment() {
         prefix_words=("${_SEGMENT_WORDS[@]:0:rn}")
         prefix_ql=("${_SEGMENT_QLEAD[@]:0:rn}")
         for sidx in ${_SEGMENT_SOFT[@]+"${_SEGMENT_SOFT[@]}"}; do ((sidx < rn)) && soft_keep+=("$sidx"); done
-        _tokenize_segment "$rtext" "$split" "$nosub"
+        _tokenize_segment "$rtext" "$split" "$nosub" "$literal"
         _SEGMENT_WORDS=("${prefix_words[@]}" "${_SEGMENT_WORDS[@]}")
         _SEGMENT_QLEAD=("${prefix_ql[@]}" "${_SEGMENT_QLEAD[@]}")
         for sidx in ${_SEGMENT_SOFT[@]+"${_SEGMENT_SOFT[@]}"}; do soft_keep+=("$((sidx + rn))"); done
@@ -290,7 +298,8 @@ _note_wrapper_value() {
             _ccm_step "$_CCM_WBASE" "$_CCM_WBASE_BAD"
             _CCM_WDIR="$_CCM_STEP" _CCM_WDIR_BAD=$_CCM_STEPBAD ;;
         sudo:-R | sudo:--chroot) _CCM_CHROOT=1 ;;
-        env:-S | env:--split-string) _CCM_SPLIT_IDX=$4 _CCM_SPLIT_VAL="$3" _CCM_SPLIT_OPT=$5 ;;
+        env:-S | env:--split-string | flock:-c | flock:--command | su:-c | su:--command | script:-c | script:--command)
+            _CCM_SPLIT_IDX=$4 _CCM_SPLIT_VAL="$3" _CCM_SPLIT_OPT=$5 ;;
     esac
 }
 
@@ -386,6 +395,8 @@ _skip_prefix() {
             env) vals=' -u -C -S -a --unset --chdir --split-string --argv0 ' ;;
             sudo) vals=' -u -g -h -p -a -c -C -D -R -r -T -t -U --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from --command-timeout --login-class ' ;;
             doas) vals=' -a -u -C ' ;;
+            su) vals=' -c -g -G -s -w --command --group --supp-group --shell --whitelist-environment ' ;;
+            script) vals=' -c -E -I -O -T -m -o -t -B -a --command --echo --log-in --log-out --log-io --log-timing --logging-format --timing --output-limit ' ;;
             nice) vals=' -n --adjustment ' ;;
             ionice) vals=' -c -n -p -P -u --class --classdata --pid --pgid --uid ' ;;
             time) vals=' -f -o --format --output ' ;;
@@ -394,9 +405,9 @@ _skip_prefix() {
             xargs) vals=' -a -d -E -I -L -n -P -s --arg-file --delimiter --max-args --max-procs --max-chars --process-slot-var ' ;;
             stdbuf) vals=' -i -o -e --input --output --error ' ;;
             taskset | chrt) vals='' npos=1 ;;   # the CPU mask / the priority
-            flock) vals=' -w -E --timeout --conflict-exit-code ' npos=1 ;;   # the lock file
+            flock) vals=' -w -E -c --timeout --conflict-exit-code --command ' npos=1 ;;   # the lock file
             strace) vals=' -o -e -p -P -s -u -E -a -b -S -U -X -O -I --output --trace --attach --string-limit --user --env --signal --abbrev --status --inject --fault ' ;;
-            setsid | command | builtin | nohup) vals='' ;;
+            setsid | command | builtin | nohup | coproc) vals='' ;;
             *) break ;;
         esac
         wrap="${w##*/}" wseen=1
@@ -469,7 +480,8 @@ _ccm_try_split() {
     seg_w=(${_SEGMENT_WORDS[@]+"${_SEGMENT_WORDS[@]}"})
     seg_q=(${_SEGMENT_QLEAD[@]+"${_SEGMENT_QLEAD[@]}"})
     seg_s=(${_SEGMENT_SOFT[@]+"${_SEGMENT_SOFT[@]}"})
-    _tokenize_segment "$split_val"
+    # env -S splits on blanks and quotes only (`>` is text); a `-c` value is a real shell string
+    _tokenize_segment "$split_val" '' '' "$([[ "${saved_w[split_opt]}" == -c* || "${saved_w[split_opt]}" == --command* ]] || echo 1)"
     for k in "${!_SEGMENT_QLEAD[@]}"; do _SEGMENT_QLEAD[k]=$((_SEGMENT_QLEAD[k] & ~14)); done
     new_w=(${head_w[@]+"${head_w[@]}"} ${_SEGMENT_WORDS[@]+"${_SEGMENT_WORDS[@]}"} ${tail_w[@]+"${tail_w[@]}"})
     new_q=(${head_q[@]+"${head_q[@]}"} ${_SEGMENT_QLEAD[@]+"${_SEGMENT_QLEAD[@]}"} ${tail_q[@]+"${tail_q[@]}"})
@@ -590,6 +602,18 @@ _join_continuations() {
     sed -zE ':a; s/(^|[^\\])((\\\\)*)\\\n/\1\2/; ta'
 }
 
+# _unwrap_assign_subst
+# stdin -> stdout with the substitution of an assignment (`FOO=$(cmd)`, ``FOO=`cmd` ``) opened up into
+# `FOO= ; cmd ;`, so the command inside it reads as a command of its own (#1177). A reading to ADD to
+# the as-written one, never to replace it.
+# ponytail: one level, no nested `(` / backtick inside, and blind to quotes (`-m "a FOO=$(x)"` is
+# opened up too: the extra reading can only over-read). Upgrade to the tokenizer's `$(` tracking if
+# a nested substitution ever hides a commit.
+_unwrap_assign_subst() {
+    sed -E 's/(^|[;&|(){[:space:]])([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?)=\$\(([^()]*)\)/\1\2= ; \4 ;/g;
+            s/(^|[;&|(){[:space:]])([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?)=`([^`]*)`/\1\2= ; \4 ;/g'
+}
+
 # command_has_git_commit COMMAND
 # Return 0 if any segment of COMMAND (split on &&, ||, ; and |) is a git-commit invocation;
 # return 1 otherwise. On a match, COMMIT_COMMAND_GIT_DIR holds that invocation's `-C` directory
@@ -617,6 +641,9 @@ command_has_git_commit() {
     # readings 3 and 4 also rewrite `>|` inside quotes: fine for this yes/no answer, never reuse
     # them for message extraction.
     local -a readings=("$command" "$joined")
+    local unwrapped
+    unwrapped="$(printf '%s' "$command" | _unwrap_assign_subst)"
+    [[ "$unwrapped" == "$command" ]] || readings+=("$unwrapped")
     if [[ "$command" == *'>|'* || "$joined" == *'>|'* ]]; then
         readings+=("${command//>|/>}" "${joined//>|/>}")
     fi
@@ -626,13 +653,12 @@ command_has_git_commit() {
         done <<< "$(printf '%s' "$reading" | sed -E 's/(&&|\|\||\|&|;|\|)/\n/g')"
     done
 
-    # Last reading, only for a command with `>|`: the quote-aware split reader, which knows a
-    # `>|` from a pipe by what the tokenizer saw (the rewrites above cannot tell `a\>|` from `>|`).
-    if [[ "$command" == *'>|'* ]]; then
-        _CCM_HIT=0
-        _for_each_command "$command" _note_commit_hit
-        ((_CCM_HIT)) && return 0
-    fi
+    # Last reading: the quote-aware split reader, which knows a `>|` from a pipe by what the tokenizer
+    # saw (the rewrites above cannot tell `a\>|` from `>|`), and a `)` that ends a command (`case x in
+    # p) git commit;; esac`, `f() { git commit; }`, #1177) from a quoted one.
+    _CCM_HIT=0
+    _for_each_command "$command" _note_commit_hit
+    ((_CCM_HIT)) && return 0
 
     return 1
 }
@@ -1056,7 +1082,25 @@ commit_inline_messages() {
     local saved_dir="$COMMIT_COMMAND_GIT_DIR"
     COMMIT_MESSAGE_SETS=()
     COMMIT_MESSAGE_DIRS=()
-    _for_each_command "$(printf '%s' "$1" | _strip_heredoc_bodies)" _collect_commit_messages
+    local stripped unwrapped k j dup
+    local -a first_sets first_dirs
+    stripped="$(printf '%s' "$1" | _strip_heredoc_bodies)"
+    _for_each_command "$stripped" _collect_commit_messages
+    # A commit inside `FOO=$(..)` is a second reading (#1177); a set the first one holds is not repeated.
+    unwrapped="$(printf '%s' "$stripped" | _unwrap_assign_subst)"
+    if [[ "$unwrapped" != "$stripped" ]]; then
+        first_sets=("${COMMIT_MESSAGE_SETS[@]}") first_dirs=("${COMMIT_MESSAGE_DIRS[@]}")
+        COMMIT_MESSAGE_SETS=() COMMIT_MESSAGE_DIRS=()
+        _for_each_command "$unwrapped" _collect_commit_messages
+        for k in "${!COMMIT_MESSAGE_SETS[@]}"; do
+            dup=0
+            for j in "${!first_sets[@]}"; do
+                [[ "${first_sets[j]}" == "${COMMIT_MESSAGE_SETS[k]}" && "${first_dirs[j]}" == "${COMMIT_MESSAGE_DIRS[k]}" ]] && dup=1
+            done
+            ((dup)) || { first_sets+=("${COMMIT_MESSAGE_SETS[k]}"); first_dirs+=("${COMMIT_MESSAGE_DIRS[k]}"); }
+        done
+        COMMIT_MESSAGE_SETS=("${first_sets[@]}") COMMIT_MESSAGE_DIRS=("${first_dirs[@]}")
+    fi
     COMMIT_COMMAND_GIT_DIR="$saved_dir"
     return 0
 }
