@@ -18,6 +18,11 @@
 # Only Write/Edit *tool* calls are caught; the correct deploy step (`cp` via Bash) is not, so
 # "edit source, then cp into place" keeps working.
 #
+# Private include list (dotfiles-linux-dev#1183): a path covered by an entry in
+# <claude dir>/ai-state-sync.include (#1126) lives only in the private AI-state repo and has no
+# public source, so the guard lets it be written live: skills/, commands/ and agents/ only, never a
+# path with a public source, and never the include file itself. A missing include file or lib = blocked.
+#
 # Other clients (dotfiles-linux-dev#346): Qwen, Copilot and Kimi Code each get exactly one guarded file —
 # the shared AGENTS.md delivered by ai_clients/lib/shared_agents_md.sh, at whatever filename that CLI
 # actually reads (copilot-instructions.md for Copilot; AGENTS.md for the rest). Everything else in
@@ -54,6 +59,58 @@ normalize_path() {
 	printf '%s%s' "$lead" "${out[*]}"
 }
 
+# The dotfiles checkout, rendered at install; the override exists for the bats suite.
+DOTFILES_SRC="${CLAUDE_GUARD_DOTFILES_DIR:-@DOTFILES_DIR@}"
+
+# Succeeds when <rel> (skills/<name>/..., commands/<name>.md, agents/<name>.md) has a public source,
+# or when the checkout cannot be read (placeholder left unrendered, checkout moved): fail closed.
+public_counterpart() {
+    [[ -d "$DOTFILES_SRC" ]] || return 0
+    local type="${1%%/*}" name="${1#*/}"
+    name="${name%%/*}"
+    name="${name%.md}"
+    [[ -e "$DOTFILES_SRC/ai_clients/claude/$type/$name.md" || -e "$DOTFILES_SRC/ai_clients/claude/$type/$name" ]]
+}
+
+# Succeeds when <rel> equals or sits under an entry of the private include list. Only private
+# artifact kinds qualify (never hooks/, rules/, CLAUDE.md), and never one with a public source.
+# The parser is the sync's own (hooks/lib/ai_state_include.sh), sourced in a subshell so its names
+# cannot replace this guard's. No include file, or no readable lib, means not covered.
+private_include_covers() {
+    local rel="/$1" inc="$CLAUDE_DIR/ai-state-sync.include" d lib p
+    case "$rel" in
+        /skills/?* | /commands/?* | /agents/?*) ;;
+        *) return 1 ;;
+    esac
+    [[ -r "$inc" ]] || return 1
+    public_counterpart "$1" && return 1
+    for d in "$(dirname "${BASH_SOURCE[0]}")/lib" "$CLAUDE_DIR/hooks/lib"; do
+        lib="$d/ai_state_include.sh"
+        [[ -r "$lib" ]] || continue
+        while IFS= read -r p; do
+            p="${p%/}"
+            [[ "$rel" == "$p" || "$rel" == "$p"/* ]] && return 0
+        done < <(
+            # shellcheck source=lib/ai_state_include.sh
+            . "$lib" && ai_state_include_paths "$inc" 2>/dev/null
+        )
+        return 1
+    done
+    return 1
+}
+
+# The include list decides what this guard exempts, so it is not written through Write/Edit; the
+# owner appends to it from a terminal. (Bash can still write it, as it can write skills/ itself.)
+block_include_file() {
+    {
+        echo "BLOCKED: $1 widens what claude_artifact_source_guard lets be written live, so an agent"
+        echo "does not edit it. The owner writes it from a terminal, e.g. type in the prompt:"
+        echo
+        echo "  ! printf '%s\\n' /skills/<name>/ >> '$1'"
+    } >&2
+    exit 2
+}
+
 main() {
     local payload tool path
 
@@ -81,8 +138,10 @@ main() {
                 commands/* | skills/* | agents/* | rules/* | hooks/*) src="ai_clients/claude/$rel" ;;
                 CLAUDE.md) src="ai_clients/claude/config/CLAUDE.md" ;;
                 AGENTS.md) src="ai_clients/shared/AGENTS.md" ;;
+                ai-state-sync.include) block_include_file "$path" ;;
                 *) exit 0 ;;
             esac
+            private_include_covers "$rel" && exit 0
             ;;
         "$QWEN_DIR"/*)
             live_dir="$QWEN_DIR"; rel="${path#"$QWEN_DIR"/}"

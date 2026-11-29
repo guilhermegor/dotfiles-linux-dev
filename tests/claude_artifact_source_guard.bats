@@ -20,7 +20,8 @@ setup() {
     export HOME="$TEST_TMP/home"                    # Qwen's dir is plain $HOME/.qwen
     export COPILOT_HOME="$TEST_TMP/dot-copilot"
     export KIMI_CODE_HOME="$TEST_TMP/dot-kimi-code"
-    mkdir -p "$HOME"
+    export CLAUDE_GUARD_DOTFILES_DIR="$TEST_TMP/src"  # an empty checkout: no public sources
+    mkdir -p "$HOME" "$CLAUDE_GUARD_DOTFILES_DIR"
 }
 
 teardown() {
@@ -166,4 +167,112 @@ run_guard() {
     [ "$status" -eq 0 ]
     run run_guard Write "$HOME/.qwen/./settings.json"
     [ "$status" -eq 0 ]
+}
+
+# --- Private include list (#1183) ---------------------------------------------------------------
+
+write_include() {
+    mkdir -p "$CLAUDE_CONFIG_DIR"
+    printf '%s\n' "$@" >"$CLAUDE_CONFIG_DIR/ai-state-sync.include"
+}
+
+@test "allows a Write into a skill listed in the include file" {
+    write_include "# private" "" "/skills/example-private/"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 0 ]
+}
+
+@test "still blocks an unlisted skill when the include file exists" {
+    write_include "/skills/example-private/"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/other/SKILL.md"
+    [ "$status" -eq 2 ]
+}
+
+@test "blocks a skill as before when the include file is missing" {
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 2 ]
+}
+
+@test "include entry /skills/foo/ does not allow /skills/foobar/" {
+    write_include "/skills/foo/"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/foobar/SKILL.md"
+    [ "$status" -eq 2 ]
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/foo/SKILL.md"
+    [ "$status" -eq 0 ]
+}
+
+# --- Include list cannot widen itself or reach public/guard paths (#1184 review) -------------------
+
+@test "blocks a Write or Edit of the include file itself" {
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/ai-state-sync.include"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"from a terminal"* ]]
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/./ai-state-sync.include"
+    [ "$status" -eq 2 ]
+}
+
+@test "an include entry never exempts hooks/, rules/ or CLAUDE.md" {
+    write_include "/hooks/" "/rules/" "/CLAUDE.md" "/AGENTS.md"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/hooks/claude_artifact_source_guard.sh"
+    [ "$status" -eq 2 ]
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/hooks/lib/ai_state_include.sh"
+    [ "$status" -eq 2 ]
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/rules/bash.md"
+    [ "$status" -eq 2 ]
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/CLAUDE.md"
+    [ "$status" -eq 2 ]
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/AGENTS.md"
+    [ "$status" -eq 2 ]
+}
+
+@test "a broad include entry never exempts an artifact with a public source" {
+    export CLAUDE_GUARD_DOTFILES_DIR="$TEST_TMP/src"
+    mkdir -p "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/skills" "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/commands"
+    touch "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/skills/public.md" "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/commands/pub.md"
+    mkdir -p "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/agents"
+    touch "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/agents/helper.md"
+    write_include "/skills/" "/commands/" "/agents/"
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/agents/helper.md"
+    [ "$status" -eq 2 ]
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/agents/mine.md"
+    [ "$status" -eq 0 ]
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/public/SKILL.md"
+    [ "$status" -eq 2 ]
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/commands/pub.md"
+    [ "$status" -eq 2 ]
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/private/SKILL.md"
+    [ "$status" -eq 0 ]
+}
+
+@test "an entry below the target does not cover it, and Edit or a ./ path is covered" {
+    write_include "/skills/foo/bar/" "/skills/example-private/"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/foo"
+    [ "$status" -eq 2 ]
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/skills/./example-private/SKILL.md"
+    [ "$status" -eq 0 ]
+}
+
+@test "blocks a listed skill when no include lib is readable" {
+    mkdir -p "$TEST_TMP/hooks"
+    cp "$GUARD" "$TEST_TMP/hooks/"
+    write_include "/skills/example-private/"
+    run bash -c 'payload() { jq -nc --arg p "$1" "{tool_name:\"Write\",tool_input:{file_path:\$p}}"; }; payload "$2" | "$1"' _ "$TEST_TMP/hooks/claude_artifact_source_guard.sh" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 2 ]
+}
+
+@test "a listed skill is blocked when the dotfiles checkout cannot be read" {
+    write_include "/skills/example-private/"
+    CLAUDE_GUARD_DOTFILES_DIR="$TEST_TMP/no-such-checkout" run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 2 ]
+    unset CLAUDE_GUARD_DOTFILES_DIR   # the unrendered @DOTFILES_DIR@ placeholder
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 2 ]
+}
+
+@test "a .. path out of a listed skill is folded before the include check" {
+    write_include "/skills/example-private/"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/../../hooks/x.sh"
+    [ "$status" -eq 2 ]
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/skills/example-private/../other/SKILL.md"
+    [ "$status" -eq 2 ]
 }
