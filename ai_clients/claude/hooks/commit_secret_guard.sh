@@ -173,8 +173,9 @@ block_unresolved() {
             wrapper)
                 echo "Cause: the commit runs inside the -c string of su / runuser / flock / script, so an outer"
                 echo "env -C, GIT_DIR= or cd may change its repository, and this guard cannot tell which one."
-                echo "A git -C inside the -c string does not help. Run git -C /path commit ..."
-                echo "outside the wrapper, then re-run the SAME commit. $bypass"
+                echo "A git -C inside the -c string does not help. Keep the same user but run the commit"
+                echo "outside the wrapper's -c string, e.g. sudo -u USER git -C /path commit ..., then re-run"
+                echo "the SAME commit. $bypass"
                 ;;
             *)
                 echo "Cause: an expansion (\$VAR, \$(...), a glob) in the target path cannot be resolved"

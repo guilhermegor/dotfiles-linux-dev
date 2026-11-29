@@ -1426,6 +1426,18 @@ _msgs_of() {
     done
 }
 
+@test "#1177: a -c value is one shell word, and a comment or \$'..' quote flips no quote state" {
+    local c
+    for c in "su -c 'git '\"commit -m x\"" "su -c git' commit -m x'" 'su -c git\ commit\ -m\ x' \
+             "sudo su -c 'git '\"commit -m x\"" $'# don\'t\nsu -c \'git commit -m x\'' \
+             "echo \$'it\\'s'; su -c 'git commit -m x'"; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
 @test "#1177: case arms, function bodies and coproc run the commit" {
     _both_see_each 'case x in x) git commit -m x;; esac' 'f() { git commit -m x; }; f' 'coproc git commit -m x'
     _msgs_of 'case x in x) git commit -m x;; esac'

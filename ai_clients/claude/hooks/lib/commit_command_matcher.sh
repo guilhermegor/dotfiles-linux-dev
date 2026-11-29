@@ -658,6 +658,24 @@ _ccm_cut_string() {
     return 1
 }
 
+# _ccm_cut_word TEXT
+# TEXT starts at a shell word. Sets `_CCM_CUT` to the word's value with its quoting removed and
+# `_CCM_CUT_LEN` to its length in TEXT. Returns 1 on an empty word or a quote that never closes.
+_ccm_cut_word() {
+    local t="$1" j=0 n=${#1} c out=''
+    while ((j < n)); do
+        c="${t:j:1}"
+        case "$c" in
+            "'" | '"') _ccm_cut_string "${t:j+1}" "$c" || return 1; out+="$_CCM_CUT"; j=$((j + 1 + _CCM_CUT_LEN)) ;;
+            \\) out+="${t:j+1:1}"; j=$((j + 2)) ;;
+            [[:space:]\;\&\|\(\)\<\>]) break ;;
+            *) out+="$c"; j=$((j + 1)) ;;
+        esac
+    done
+    ((j > 0)) || return 1
+    _CCM_CUT="$out" _CCM_CUT_LEN=$j
+}
+
 # Words that may stand in front of a command: a wrapper, or a reserved word (see _unwrap_scan).
 _CCM_PFX_WORDS=' env sudo doas nice ionice time exec timeout xargs stdbuf taskset chrt flock strace setsid command builtin nohup coproc su runuser script export local declare readonly typeset ! { if then do else elif while until '
 
@@ -694,7 +712,7 @@ _unwrap_exec() {
 }
 
 _unwrap_scan() {
-    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 head=1 skip=0 pvopt=0 len rest m name after inner qc dq start tail norm base
+    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 head=1 skip=0 pvopt=0 len rest m name after inner dq start tail norm base
     local cw='' cwvals='' npos=0   # the wrapper whose arguments are being read, its value options, its operands left
     while ((i < n)); do
         c="${s:i:1}"
@@ -705,6 +723,20 @@ _unwrap_scan() {
         fi
         # a line continuation is no word: `sudo \<NL> su -c '..'` is one command to the shell
         if [[ "$c" == "\\" && "${s:i+1:1}" == $'\n' ]]; then i=$((i + 2)); continue; fi
+        # the apostrophe of `# don't` opens no quote: a comment runs to the end of its line
+        if ((ws)) && [[ "$c" == '#' ]]; then
+            while ((i < n)) && [[ "${s:i:1}" != $'\n' ]]; do i=$((i + 1)); done
+            continue
+        fi
+        # `$'it\'s'`: an ANSI-C string ends at the first `'` no backslash escapes
+        if [[ "$c" == '$' && "${s:i+1:1}" == "'" ]]; then
+            len=2
+            while ((i + len < n)) && [[ "${s:i+len:1}" != "'" ]]; do
+                [[ "${s:i+len:1}" == "\\" ]] && len=$((len + 1))
+                len=$((len + 1))
+            done
+            len=$((len + 1)); out+="${s:i:len}"; i=$((i + len)); ws=0; continue
+        fi
         if ((ws)) && [[ "$c" != [[:space:]\;\&\|\(\)] ]]; then
             rest="${s:i:256}"   # the regexes below need the word head only: a long tail made this quadratic
             if [[ "$rest" =~ ^([0-9]+|\&)?(\>\>|\>\||\>\&|\<\<\<|\<\<|\<\&|\<\>|\>|\<) ]]; then
@@ -763,10 +795,13 @@ _unwrap_scan() {
                     esac
                     pvopt=0
                 fi
-                if ((wrap)) && [[ "$rest" =~ ^(-[A-Za-z]*c[[:space:]]*|--command=|--command[[:space:]]+|--session-command(=|[[:space:]]+))([\'\"]) ]]; then
-                    qc="${BASH_REMATCH[3]}" start=$((i + ${#BASH_REMATCH[0]}))
+                # The value is one shell WORD, however it is quoted: `'git '"commit"`, `git\ commit` and
+                # `git' commit'` all run `git commit`. An attached bare value (`-cgit`) is not read.
+                if ((wrap)) && [[ "$rest" =~ ^(-[A-Za-z]*c[[:space:]]*|--command=|--command[[:space:]]+|--session-command(=|[[:space:]]+)) ]] \
+                    && [[ "${BASH_REMATCH[0]}" == *[[:space:]=] || "${rest:${#BASH_REMATCH[0]}:1}" == [\'\"] ]]; then
+                    start=$((i + ${#BASH_REMATCH[0]}))
                     tail="${s:start}"
-                    if _ccm_cut_string "$tail" "$qc"; then
+                    if _ccm_cut_word "$tail"; then
                         len=$_CCM_CUT_LEN inner="$_CCM_CUT"
                         _unwrap_scan "$inner"; inner="$_CCM_UNWRAPPED"
                         _ccm_has_commit_in "$inner" && _CCM_UNWRAP_C=1   # the opened-up text: assignments inside count
