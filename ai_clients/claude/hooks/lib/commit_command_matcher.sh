@@ -610,7 +610,8 @@ _join_continuations() {
 # ponytail: one level, no `(` / backtick nested in the substitution, and a `-c` string ends at the
 # next quote of its own kind. Upgrade to the tokenizer's `$(` tracking if a nested form hides a commit.
 _unwrap_exec() {
-    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 rest name after inner qc dq start tail word
+    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 head=1 rest name after inner qc dq start tail word
+    _CCM_UNWRAP_C=0
     while ((i < n)); do
         c="${s:i:1}"
         if [[ -n "$q" ]]; then
@@ -621,7 +622,7 @@ _unwrap_exec() {
         case "$c" in
             \\) out+="${s:i:2}"; i=$((i + 2)); ws=0; continue ;;
             "'" | '"') q="$c"; out+="$c"; i=$((i + 1)); ws=0; continue ;;
-            [\;\&\|$'\n'\(\)]) wrap=0 ws=1; out+="$c"; i=$((i + 1)); continue ;;
+            [\;\&\|$'\n'\(\)]) wrap=0 head=1 ws=1; out+="$c"; i=$((i + 1)); continue ;;
             [[:space:]]) ws=1; out+="$c"; i=$((i + 1)); continue ;;
         esac
         if ((ws)); then
@@ -638,13 +639,24 @@ _unwrap_exec() {
                 fi
             elif [[ "$rest" =~ ^[^[:space:]\;\&\|\(\)\'\"]+ ]]; then
                 word="${BASH_REMATCH[0]}"
-                case "${word##*/}" in su | flock | script) wrap=1 ;; esac
-                if ((wrap)) && [[ "$rest" =~ ^(-c[[:space:]]+|--command=)([\'\"]) ]]; then
+                # a wrapper opens a string only in command position: `echo su -c '..'` mentions it. The
+                # first word decides: a wrapper or reserved word lets every later word through (`env -C
+                # /r flock /l -c '..'`), anything else (`echo`) closes the command to wrappers.
+                if ((head == 1)); then
+                    case "${word##*/}" in
+                        env | sudo | doas | nice | ionice | time | exec | timeout | xargs | stdbuf | taskset | chrt \
+                            | flock | strace | setsid | command | builtin | nohup | coproc | su | script \
+                            | ! | '{' | if | then | do | else | elif | while | until) head=2 ;;
+                        *) head=0 ;;
+                    esac
+                fi
+                case "${word##*/}" in su | flock | script) ((head == 2)) && wrap=1 ;; esac
+                if ((wrap)) && [[ "$rest" =~ ^(-c[[:space:]]+|--command=|--command[[:space:]]+)([\'\"]) ]]; then
                     qc="${BASH_REMATCH[2]}" start=$((i + ${#BASH_REMATCH[0]}))
                     tail="${s:start}"
                     if [[ "$tail" == *"$qc"* ]]; then
                         inner="${tail%%"$qc"*}"
-                        out+=" ; $inner ;"
+                        out+=" ; $inner ;" _CCM_UNWRAP_C=1
                         i=$((start + ${#inner} + 1))
                         ws=0; continue
                     fi
@@ -663,6 +675,19 @@ _unwrap_exec() {
 # Two readings, a hit on EITHER counts: the text as written, and the text with every `\<NL>`
 # joined. Over-reading is the safe direction for a guard (see _join_continuations).
 command_has_git_commit() {
+    _command_has_git_commit "$1" || return 1
+    # A commit inside a `-c` string runs under the OUTER command's directory (`env -C /r flock l -c
+    # '..'`, `GIT_DIR=/o su -c '..'`), which the opened-up text no longer carries: unless the inner
+    # commit names an absolute directory of its own, it is not nameable here, and a guard must fail
+    # closed (#1177).
+    if ((_CCM_UNWRAP_C && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)) && [[ "$COMMIT_COMMAND_GIT_DIR" != /* ]]; then
+        # shellcheck disable=SC2034  # read by the hooks that source this file
+        COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=wrapper
+    fi
+    return 0
+}
+
+_command_has_git_commit() {
     local command="$1" segment reading joined
     joined="$(printf '%s' "$command" | _join_continuations)"
 
@@ -1113,6 +1138,7 @@ _collect_commit_messages() {
     ((${#msgs[@]})) || return 0
     COMMIT_MESSAGE_SETS+=("$(IFS="$_MSG_SEP"; printf '%s' "${msgs[*]}")")
     COMMIT_MESSAGE_DIRS+=("$COMMIT_COMMAND_GIT_DIR")
+    COMMIT_MESSAGE_UNRESOLVED+=("$COMMIT_COMMAND_GIT_DIR_UNRESOLVED")
 }
 
 # commit_inline_messages COMMAND
@@ -1125,25 +1151,31 @@ commit_inline_messages() {
     local saved_dir="$COMMIT_COMMAND_GIT_DIR"
     COMMIT_MESSAGE_SETS=()
     COMMIT_MESSAGE_DIRS=()
+    COMMIT_MESSAGE_UNRESOLVED=()
     local stripped unwrapped k j dup
-    local -a first_sets first_dirs
+    local -a first_sets first_dirs first_unres
     stripped="$(printf '%s' "$1" | _strip_heredoc_bodies)"
     _for_each_command "$stripped" _collect_commit_messages
     # A commit inside `FOO=$(..)` is a second reading (#1177); a set the first one holds is not repeated.
     _unwrap_exec "$stripped"
     unwrapped="$_CCM_UNWRAPPED"
     if [[ "$unwrapped" != "$stripped" ]]; then
-        first_sets=("${COMMIT_MESSAGE_SETS[@]}") first_dirs=("${COMMIT_MESSAGE_DIRS[@]}")
-        COMMIT_MESSAGE_SETS=() COMMIT_MESSAGE_DIRS=()
+        first_sets=("${COMMIT_MESSAGE_SETS[@]}") first_dirs=("${COMMIT_MESSAGE_DIRS[@]}") first_unres=("${COMMIT_MESSAGE_UNRESOLVED[@]}")
+        COMMIT_MESSAGE_SETS=() COMMIT_MESSAGE_DIRS=() COMMIT_MESSAGE_UNRESOLVED=()
         _for_each_command "$unwrapped" _collect_commit_messages
         for k in "${!COMMIT_MESSAGE_SETS[@]}"; do
             dup=0
             for j in "${!first_sets[@]}"; do
                 [[ "${first_sets[j]}" == "${COMMIT_MESSAGE_SETS[k]}" && "${first_dirs[j]}" == "${COMMIT_MESSAGE_DIRS[k]}" ]] && dup=1
             done
-            ((dup)) || { first_sets+=("${COMMIT_MESSAGE_SETS[k]}"); first_dirs+=("${COMMIT_MESSAGE_DIRS[k]}"); }
+            ((dup)) && continue
+            # a commit from a `-c` string has lost its outer directory (see command_has_git_commit)
+            if ((_CCM_UNWRAP_C)) && [[ "${COMMIT_MESSAGE_DIRS[k]}" != /* ]]; then
+                COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1
+            fi
+            first_sets+=("${COMMIT_MESSAGE_SETS[k]}"); first_dirs+=("${COMMIT_MESSAGE_DIRS[k]}"); first_unres+=("${COMMIT_MESSAGE_UNRESOLVED[k]}")
         done
-        COMMIT_MESSAGE_SETS=("${first_sets[@]}") COMMIT_MESSAGE_DIRS=("${first_dirs[@]}")
+        COMMIT_MESSAGE_SETS=("${first_sets[@]}") COMMIT_MESSAGE_DIRS=("${first_dirs[@]}") COMMIT_MESSAGE_UNRESOLVED=("${first_unres[@]}")
     fi
     COMMIT_COMMAND_GIT_DIR="$saved_dir"
     return 0
