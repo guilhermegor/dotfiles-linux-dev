@@ -318,7 +318,31 @@ make_renamed_push_worktree() {
     [ "$status" -eq 0 ]
     [[ "$output" != *"worktree wtR"* ]]
     [[ "$output" != *"RESUME"*"wtR"* ]]
-    [[ "$output" != *"branch worktree-agent-r1 pushed with NO PR"* ]]
+    [[ "$output" != *"branch worktree-agent-r1 pushed"* ]]
+}
+
+@test "no-upstream worktree pushed as HEAD:refs/heads/<other> with no PR is reported by that name" {
+    make_renamed_push_worktree
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch worktree-agent-r1 pushed as fix/1-renamed with NO PR"* ]]
+    [[ "$output" != *"worktree wtR: "*"never pushed"* ]]
+}
+
+@test "no-upstream worktree whose HEAD is already on origin/master is not reported" {
+    git -C "$work" worktree add --quiet -b worktree-agent-r3 "$BATS_TEST_TMPDIR/wtR3" master
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"worktree-agent-r3"* ]]
+    [[ "$output" != *"wtR3"* ]]
+}
+
+@test "the renamed-push check stays silent while the forge is unreadable" {
+    make_renamed_push_worktree
+    run fanout_worktrees "$work" 0 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"worktree-agent-r1 pushed"* ]]
+    [[ "$output" != *"worktree wtR: "*"never pushed"* ]]
 }
 
 @test "no-upstream worktree whose HEAD is on no remote ref is still reported" {
