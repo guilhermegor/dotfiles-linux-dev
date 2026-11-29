@@ -894,6 +894,9 @@ _command_has_git_commit() {
 
     # Last, the opened-up reading: a hit only here is a commit whose context the rewrite cut off.
     [[ "$unwrapped" != "$stripped" ]] && _ccm_reading_hits "$unwrapped" && _CCM_UNWRAP_HIT=1 && return 0
+    # The unwrap already found a commit in a -c string with the quote-aware reader (a `case` arm,
+    # a function body), which the line reader above cannot split: it is a commit all the same.
+    ((_CCM_CMD_UNWRAP_C)) && return 0
     return 1
 }
 

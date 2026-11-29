@@ -1811,3 +1811,14 @@ _answer_of() {
         [ "$output" = "n=1 m=x" ]
     done
 }
+
+@test "#1177: a commit only the quote-aware reader sees inside a -c string is still a commit" {
+    run bash -c 'source "$1"; command_has_git_commit "$2" && echo "u=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED r=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "su -c 'case x in x) git commit -m x;; esac'" </dev/null
+    [ "$status" -eq 0 ]
+    [ "$output" = "u=1 r=wrapper" ]
+    # A function body was already caught (an unquoted `}` reads as a prefix word): unresolved either way.
+    run bash -c 'source "$1"; command_has_git_commit "$2" && echo "u=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED"' _ "$MATCHER" "su -c 'f() { git commit -m x; }; f'" </dev/null
+    [ "$output" = "u=1" ]
+    run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "su -c 'case x in x) echo commit;; esac'" </dev/null
+    [ "$status" -ne 0 ]
+}

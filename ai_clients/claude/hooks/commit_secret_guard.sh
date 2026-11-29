@@ -175,7 +175,8 @@ block_unresolved() {
                 echo "env -C, GIT_DIR= or cd may change its repository, and this guard cannot tell which one."
                 echo "A git -C inside the -c string does not help. Run the commit outside the wrapper's -c string,"
                 echo "keeping what the wrapper was for: sudo -u USER git -C /path commit ... for su / runuser,"
-                echo "flock /lock git -C /path commit ... for flock. Then re-run the SAME commit. $bypass"
+                echo "flock /lock git -C /path commit ... for flock, the bare commit for script. Then re-run the"
+                echo "SAME commit. $bypass"
                 ;;
             substitution)
                 echo "Cause: the commit runs inside a \$(...) or \`...\` substitution, so a cd or env -C before"
