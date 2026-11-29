@@ -99,7 +99,7 @@ _BOUNDARY=$'\x1f'
 _tokenize_segment() {
     local segment="$1" split="${2:-}" nosub="${3:-}" literal="${4:-}" char quote='' current='' started=0 i
     local qpos=0 qcur='' qn=0 prefix_words=() gt=0 prev_gt lt=0 prev_lt soft_keep=() sidx
-    local qlead=0 wexp=0 wuq=0 pwexp=0 pwuq=0 ldpos=-1 qfirst=-1 prefix_ql=() curq=0 sd=0 sbt=0 spos=0 scur="" sn=0 rtext rn amp amq=0 prev_amq
+    local qlead=0 wexp=0 wuq=0 pwexp=0 pwuq=0 ldpos=-1 qfirst=-1 prefix_ql=() curq=0 sd=0 sbt=0 pd=0 spos=0 scur="" sn=0 rtext rn amp amq=0 prev_amq
     _SEGMENT_WORDS=()
     _SEGMENT_SOFT=()
     _SEGMENT_QLEAD=()
@@ -148,7 +148,7 @@ _tokenize_segment() {
             started=1 amq=1
         elif [[ -n "$split" && ( "$char" == [\;\&\|] || "$char" == $'\n' ) ]]; then
             ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1; }
-            sd=0 sbt=0   # a boundary ends any `$(` tracking: what follows is a command again
+            sd=0 sbt=0 pd=0   # a boundary ends any `$(` tracking: what follows is a command again
             # A `|` right after an unquoted, unescaped `>` is the clobber redirect `>|`, not a pipe
             # (#1158). It still cuts here, as it always did; where it cut is kept out of band (word
             # index of the boundary) so _for_each_command can put the command back together. The
@@ -156,7 +156,7 @@ _tokenize_segment() {
             [[ "$char" == '|' ]] && ((prev_gt)) && _SEGMENT_SOFT+=("${#_SEGMENT_WORDS[@]}")
             _SEGMENT_WORDS+=("$_BOUNDARY")
             _SEGMENT_QLEAD+=(0)
-        elif [[ -n "$split" && "$char" == ')' ]] && ((!sd && !sbt)); then
+        elif [[ -n "$split" && "$char" == ')' ]] && ((!sd && !sbt && !pd)); then
             # An unquoted `)` ends a command too (#1177): `(git commit -m x)`, `case x in p) git commit`,
             # `f() { git commit; }`. `;;` is already a boundary run. Segment mode never sees it.
             ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1; }
@@ -187,6 +187,9 @@ _tokenize_segment() {
             [[ "$char" == '>' ]] && gt=1
             [[ "$char" == '<' ]] && lt=1
             [[ "$char" == '&' ]] && amq=1
+            # an unquoted `$(..)` / `$((..))` keeps its own parens: only a bare `)` is a boundary (#1177)
+            if [[ "$char" == '(' ]] && { ((pd)) || [[ "$current" == *'$(' ]]; }; then pd=$((pd + 1))
+            elif [[ "$char" == ')' ]] && ((pd)); then pd=$((pd - 1)); fi
             # `$(..)` / backticks in an assignment value (`FOO=$(a b) git commit`, #1173): their blanks
             # do not split the word. Only boundaries still cut inside, so a `;` in there stays a
             # command boundary exactly as before. Unbalanced at the end: fail closed, see below.
@@ -394,8 +397,8 @@ _skip_prefix() {
             env) vals=' -u -C -S -a --unset --chdir --split-string --argv0 ' ;;
             sudo) vals=' -u -g -h -p -a -c -C -D -R -r -T -t -U --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from --command-timeout --login-class ' ;;
             doas) vals=' -a -u -C ' ;;
-            su) vals=' -c -g -G -s -w --command --group --supp-group --shell --whitelist-environment ' ;;
-            script) vals=' -c -E -I -O -T -m -o -t -B -a --command --echo --log-in --log-out --log-io --log-timing --logging-format --timing --output-limit ' ;;
+            su) vals=' -c -g -G -s -w --command --session-command --group --supp-group --shell --whitelist-environment ' npos=1 ;;   # the user
+            script) vals=' -c -E -I -O -T -m -o -B --command --echo --log-in --log-out --log-io --log-timing --logging-format --timing --output-limit ' npos=1 ;;   # the file
             nice) vals=' -n --adjustment ' ;;
             ionice) vals=' -c -n -p -P -u --class --classdata --pid --pgid --uid ' ;;
             time) vals=' -f -o --format --output ' ;;
@@ -625,6 +628,29 @@ _ccm_close_subst() {
     return 1
 }
 
+# _ccm_cut_string TEXT QUOTE
+# TEXT starts just after an opening QUOTE. Sets `_CCM_CUT` to the string's content and `_CCM_CUT_LEN` to
+# its length in TEXT with the closing quote. A `"` string honours `\"` and `\\` (undone in the content);
+# a `'` string ends at the next `'`. Returns 1 when the closing quote never comes.
+_ccm_cut_string() {
+    local t="$1" qc="$2" j=0 n=${#1} c out=''
+    if [[ "$qc" == "'" ]]; then
+        [[ "$t" == *"'"* ]] || return 1
+        _CCM_CUT="${t%%"'"*}" _CCM_CUT_LEN=$((${#_CCM_CUT} + 1))
+        return 0
+    fi
+    while ((j < n)); do
+        c="${t:j:1}"
+        if [[ "$c" == "\\" && "${t:j+1:1}" == [\\\"\$\`] ]]; then out+="${t:j+1:1}"; j=$((j + 2)); continue; fi
+        if [[ "$c" == '"' ]]; then _CCM_CUT="$out" _CCM_CUT_LEN=$((j + 1)); return 0; fi
+        out+="$c"; j=$((j + 1))
+    done
+    return 1
+}
+
+# Words that may stand in front of a command: a wrapper, or a reserved word (see _unwrap_scan).
+_CCM_PFX_WORDS=' env sudo doas nice ionice time exec timeout xargs stdbuf taskset chrt flock strace setsid command builtin nohup coproc su script ! { if then do else elif while until '
+
 # _ccm_has_commit_in TEXT: true when a simple command of TEXT is a git commit. Leaves the
 # COMMIT_COMMAND_* answer of the caller alone.
 _ccm_has_commit_in() {
@@ -648,7 +674,7 @@ _ccm_has_commit_in() {
 _unwrap_exec() {
     _CCM_UNWRAP_C=0
     # the scan is a bash loop over every character: skip it when nothing in the text can be opened up
-    if [[ "$1" != *'$('* && "$1" != *'`'* && "$1" != *' -c'* && "$1" != *--command* && "$1" != *'-c'[$'\t\n']* ]]; then
+    if [[ "$1" != *'$('* && "$1" != *'`'* && ! "$1" =~ (^|[[:space:]])-[A-Za-z]*c|-command ]]; then
         _CCM_UNWRAPPED="$1"
         return 0
     fi
@@ -656,7 +682,7 @@ _unwrap_exec() {
 }
 
 _unwrap_scan() {
-    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 head=1 skip=0 len rest m name after inner qc dq start tail norm base
+    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 head=1 skip=0 pvopt=0 len rest m name after inner qc dq start tail norm base
     while ((i < n)); do
         c="${s:i:1}"
         if [[ -n "$q" ]]; then
@@ -670,7 +696,7 @@ _unwrap_scan() {
                 # a redirection is no command word; a bare one takes the NEXT word as its target
                 m="${BASH_REMATCH[0]}"
                 [[ "${rest:${#m}:1}" =~ ^[^[:space:]\;\&\|\(\)]$ ]] || skip=1
-            elif [[ "$rest" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
+            elif ((head)) && [[ "$rest" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then   # not in argument position
                 name="${BASH_REMATCH[0]}" after="${s:i+${#BASH_REMATCH[0]}}" dq=0 inner='' len=0
                 if [[ "$after" == '"'* ]]; then dq=1 after="${after:1}"; fi
                 if [[ "$after" == '$('* ]]; then
@@ -682,39 +708,42 @@ _unwrap_scan() {
                     _unwrap_scan "$inner"; inner="$_CCM_UNWRAPPED"   # `FOO=$(su -c '..')`: nested
                     out+="$name ; $inner ;"
                     i=$((i + ${#name} + dq + len))
-                    ((dq)) && [[ "${s:i:1}" == '"' ]] && i=$((i + 1))
+                    if ((dq)); then
+                        # `FOO="$(cmd)/sub"`: the quote goes on past the substitution, so keep it balanced
+                        if [[ "${s:i:1}" == '"' ]]; then i=$((i + 1)); else out+=' "' q='"'; fi
+                    fi
                     ws=0; continue
                 fi
             elif [[ "$rest" =~ ^(\\.|\'[^\']*\'|\"[^\"]*\"|[^[:space:]\;\&\|\(\)\'\"\\])+ ]]; then
                 norm="${BASH_REMATCH[0]//[\\\'\"]/}" base="${norm##*/}"
                 if ((skip)); then skip=0
-                elif [[ "$norm" != -* ]]; then
+                elif [[ "$norm" == -* ]]; then pvopt=1
+                else
                     # a wrapper opens a string only in command position: `echo su -c '..'` mentions it. The
                     # first word decides: a wrapper or reserved word lets every later word through (`env -C
                     # /r flock /l -c '..'`), anything else (`echo`) closes the command to wrappers. A `git`
                     # word is the command itself, so a `-c` after it is git's (`flock /l git -c k=v commit`).
-                    if ((head == 1)); then
-                        case "$base" in
-                            env | sudo | doas | nice | ionice | time | exec | timeout | xargs | stdbuf | taskset | chrt \
-                                | flock | strace | setsid | command | builtin | nohup | coproc | su | script \
-                                | ! | '{' | if | then | do | else | elif | while | until) head=2 ;;
-                            *) head=0 ;;
-                        esac
+                    if [[ "$_CCM_PFX_WORDS" == *" $base "* ]]; then
+                        ((head == 1)) && head=2
+                    elif ((head == 1)); then head=0
+                    elif ((head == 2 && !wrap && !pvopt)) && [[ "$norm" != */* && ! "$norm" =~ ^[0-9]+$ && ! "$norm" =~ $_CCM_ASSIGN_RE ]]; then
+                        head=0   # `sudo echo su -c ..`: a bare word that is no option value or operand is the command
                     fi
                     case "$base" in
                         git | rtk) wrap=0 ;;
                         su | flock | script) ((head == 2)) && wrap=1 ;;
                     esac
+                    pvopt=0
                 fi
-                if ((wrap)) && [[ "$rest" =~ ^(-c[[:space:]]+|--command=|--command[[:space:]]+)([\'\"]) ]]; then
+                if ((wrap)) && [[ "$rest" =~ ^(-[A-Za-z]*c[[:space:]]*|--command=|--command[[:space:]]+|--session-command[[:space:]]+)([\'\"]) ]]; then
                     qc="${BASH_REMATCH[2]}" start=$((i + ${#BASH_REMATCH[0]}))
                     tail="${s:start}"
-                    if [[ "$tail" == *"$qc"* ]]; then
-                        inner="${tail%%"$qc"*}"
-                        _ccm_has_commit_in "$inner" && _CCM_UNWRAP_C=1
+                    if _ccm_cut_string "$tail" "$qc"; then
+                        len=$_CCM_CUT_LEN inner="$_CCM_CUT"
                         _unwrap_scan "$inner"; inner="$_CCM_UNWRAPPED"
+                        _ccm_has_commit_in "$inner" && _CCM_UNWRAP_C=1   # the opened-up text: assignments inside count
                         out+=" ; $inner ;"
-                        i=$((start + ${#inner} + 1))
+                        i=$((start + len))
                         ws=0; continue
                     fi
                 fi
@@ -1231,15 +1260,15 @@ commit_inline_messages() {
         COMMIT_MESSAGE_SETS=() COMMIT_MESSAGE_DIRS=() COMMIT_MESSAGE_UNRESOLVED=()
         _for_each_command "$unwrapped" _collect_commit_messages
         for k in "${!COMMIT_MESSAGE_SETS[@]}"; do
+            # a commit from a `-c` string has lost its outer directory (see command_has_git_commit); the
+            # mark goes on BEFORE the duplicate test, or an equal plain commit would swallow it
+            if ((_CCM_UNWRAP_C)); then COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1; fi
             dup=0
             for j in "${!first_sets[@]}"; do
-                [[ "${first_sets[j]}" == "${COMMIT_MESSAGE_SETS[k]}" && "${first_dirs[j]}" == "${COMMIT_MESSAGE_DIRS[k]}" ]] && dup=1
+                [[ "${first_sets[j]}" == "${COMMIT_MESSAGE_SETS[k]}" && "${first_dirs[j]}" == "${COMMIT_MESSAGE_DIRS[k]}" \
+                    && "${first_unres[j]}" == "${COMMIT_MESSAGE_UNRESOLVED[k]}" ]] && dup=1
             done
             ((dup)) && continue
-            # a commit from a `-c` string has lost its outer directory (see command_has_git_commit)
-            if ((_CCM_UNWRAP_C)) && [[ "${COMMIT_MESSAGE_DIRS[k]}" != /* ]]; then
-                COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1
-            fi
             first_sets+=("${COMMIT_MESSAGE_SETS[k]}"); first_dirs+=("${COMMIT_MESSAGE_DIRS[k]}"); first_unres+=("${COMMIT_MESSAGE_UNRESOLVED[k]}")
         done
         COMMIT_MESSAGE_SETS=(${first_sets[@]+"${first_sets[@]}"}) COMMIT_MESSAGE_DIRS=(${first_dirs[@]+"${first_dirs[@]}"}) COMMIT_MESSAGE_UNRESOLVED=(${first_unres[@]+"${first_unres[@]}"})
