@@ -300,6 +300,62 @@ make_unattached_commit() {
     [[ "$output" != *"branch sq1"* ]]
 }
 
+# --- dotfiles-linux-dev#1181: pushed under another name (`HEAD:refs/heads/<other>`) ---
+
+# A harness worktree on a no-upstream branch, one commit, published under another name.
+make_renamed_push_worktree() {
+    wtR="$BATS_TEST_TMPDIR/wtR"
+    git -C "$work" worktree add --quiet -b worktree-agent-r1 "$wtR" master
+    echo r1 >"$wtR/r1.txt"
+    git -C "$wtR" add r1.txt
+    git -C "$wtR" commit --quiet -m 'feat: add r1'
+    git -C "$wtR" push --quiet origin HEAD:refs/heads/fix/1-renamed
+}
+
+@test "no-upstream worktree pushed as HEAD:refs/heads/<other> is not reported" {
+    make_renamed_push_worktree
+    run fanout_worktrees "$work" 1 "$(pr_row OPEN fix/1-renamed "$(git -C "$wtR" rev-parse HEAD)")"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"worktree wtR"* ]]
+    [[ "$output" != *"RESUME"*"wtR"* ]]
+    [[ "$output" != *"branch worktree-agent-r1 pushed with NO PR"* ]]
+}
+
+@test "no-upstream worktree whose HEAD is on no remote ref is still reported" {
+    make_renamed_push_worktree
+    echo r2 >"$wtR/r2.txt"
+    git -C "$wtR" add r2.txt
+    git -C "$wtR" commit --quiet -m 'feat: add r2 after the push'
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"worktree wtR: 2 commit(s) never pushed — no upstream"* ]]
+    [[ "$output" == *"RESUME"*"wtR"* ]]
+}
+
+@test "unattached no-upstream branch pushed as HEAD:refs/heads/<other> is not reported" {
+    git -C "$work" branch --quiet noup6 master
+    make_unattached_commit noup6
+    git -C "$work" push --quiet origin refs/heads/noup6:refs/heads/fix/2-renamed
+    run fanout_worktrees "$work" 0 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"branch noup6"* ]]
+}
+
+@test "unattached no-upstream branch whose head is on no remote ref is still reported" {
+    git -C "$work" branch --quiet noup7 master
+    make_unattached_commit noup7
+    git -C "$work" push --quiet origin refs/heads/noup7:refs/heads/fix/3-renamed
+    tmp7="$BATS_TEST_TMPDIR/tmp-noup7-2"
+    git -C "$work" worktree add --quiet "$tmp7" noup7
+    echo later >"$tmp7/later.txt"
+    git -C "$tmp7" add later.txt
+    git -C "$tmp7" commit --quiet -m 'feat: commit after the push'
+    git -C "$work" worktree remove --force "$tmp7"
+    run fanout_worktrees "$work" 0 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch noup7 (no worktree): 2 commit(s) never pushed — no upstream"* ]]
+}
+
 # --- dotfiles-linux-dev#1080 gap 2: phantom dirty index ---
 
 # Worktree wtS sits on branch stale1 at commit S1; a second (throwaway) worktree then
