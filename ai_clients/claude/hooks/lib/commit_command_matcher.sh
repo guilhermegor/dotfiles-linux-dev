@@ -298,8 +298,7 @@ _note_wrapper_value() {
             _ccm_step "$_CCM_WBASE" "$_CCM_WBASE_BAD"
             _CCM_WDIR="$_CCM_STEP" _CCM_WDIR_BAD=$_CCM_STEPBAD ;;
         sudo:-R | sudo:--chroot) _CCM_CHROOT=1 ;;
-        env:-S | env:--split-string | flock:-c | flock:--command | su:-c | su:--command | script:-c | script:--command)
-            _CCM_SPLIT_IDX=$4 _CCM_SPLIT_VAL="$3" _CCM_SPLIT_OPT=$5 ;;
+        env:-S | env:--split-string) _CCM_SPLIT_IDX=$4 _CCM_SPLIT_VAL="$3" _CCM_SPLIT_OPT=$5 ;;
     esac
 }
 
@@ -480,8 +479,8 @@ _ccm_try_split() {
     seg_w=(${_SEGMENT_WORDS[@]+"${_SEGMENT_WORDS[@]}"})
     seg_q=(${_SEGMENT_QLEAD[@]+"${_SEGMENT_QLEAD[@]}"})
     seg_s=(${_SEGMENT_SOFT[@]+"${_SEGMENT_SOFT[@]}"})
-    # env -S splits on blanks and quotes only (`>` is text); a `-c` value is a real shell string
-    _tokenize_segment "$split_val" '' '' "$([[ "${saved_w[split_opt]}" == -c* || "${saved_w[split_opt]}" == --command* ]] || echo 1)"
+    # env -S splits on blanks and quotes only: `>` is text, not a redirection (#1177)
+    _tokenize_segment "$split_val" '' '' 1
     for k in "${!_SEGMENT_QLEAD[@]}"; do _SEGMENT_QLEAD[k]=$((_SEGMENT_QLEAD[k] & ~14)); done
     new_w=(${head_w[@]+"${head_w[@]}"} ${_SEGMENT_WORDS[@]+"${_SEGMENT_WORDS[@]}"} ${tail_w[@]+"${tail_w[@]}"})
     new_q=(${head_q[@]+"${head_q[@]}"} ${_SEGMENT_QLEAD[@]+"${_SEGMENT_QLEAD[@]}"} ${tail_q[@]+"${tail_q[@]}"})
@@ -602,16 +601,59 @@ _join_continuations() {
     sed -zE ':a; s/(^|[^\\])((\\\\)*)\\\n/\1\2/; ta'
 }
 
-# _unwrap_assign_subst
-# stdin -> stdout with the substitution of an assignment (`FOO=$(cmd)`, ``FOO=`cmd` ``) opened up into
-# `FOO= ; cmd ;`, so the command inside it reads as a command of its own (#1177). A reading to ADD to
-# the as-written one, never to replace it.
-# ponytail: one level, no nested `(` / backtick inside, and blind to quotes (`-m "a FOO=$(x)"` is
-# opened up too: the extra reading can only over-read). Upgrade to the tokenizer's `$(` tracking if
-# a nested substitution ever hides a commit.
-_unwrap_assign_subst() {
-    sed -E 's/(^|[;&|(){[:space:]])([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?)=\$\(([^()]*)\)/\1\2= ; \4 ;/g;
-            s/(^|[;&|(){[:space:]])([A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?)=`([^`]*)`/\1\2= ; \4 ;/g'
+# _unwrap_exec COMMAND
+# Sets `_CCM_UNWRAPPED` to COMMAND with two shapes that run a command inside a word opened up into
+# `NAME= ; cmd ;` (#1177): the substitution of an assignment (`FOO=$(cmd)`, `FOO="$(cmd)"`, backticks),
+# and the quoted shell string of `su` / `flock` / `script` `-c STRING` (`--command=STRING`), so each
+# command in it is read on its own. A reading to ADD to the as-written one, never to replace it.
+# Quote-aware: text inside '..' or ".." is never opened up (`echo 'FOO=$(x)'` stays a mention).
+# ponytail: one level, no `(` / backtick nested in the substitution, and a `-c` string ends at the
+# next quote of its own kind. Upgrade to the tokenizer's `$(` tracking if a nested form hides a commit.
+_unwrap_exec() {
+    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 rest name after inner qc dq start tail word
+    while ((i < n)); do
+        c="${s:i:1}"
+        if [[ -n "$q" ]]; then
+            if [[ "$c" == "\\" && "$q" == '"' ]]; then out+="${s:i:2}"; i=$((i + 2)); continue; fi
+            [[ "$c" == "$q" ]] && q=''
+            out+="$c"; i=$((i + 1)); continue
+        fi
+        case "$c" in
+            \\) out+="${s:i:2}"; i=$((i + 2)); ws=0; continue ;;
+            "'" | '"') q="$c"; out+="$c"; i=$((i + 1)); ws=0; continue ;;
+            [\;\&\|$'\n'\(\)]) wrap=0 ws=1; out+="$c"; i=$((i + 1)); continue ;;
+            [[:space:]]) ws=1; out+="$c"; i=$((i + 1)); continue ;;
+        esac
+        if ((ws)); then
+            rest="${s:i}"
+            if [[ "$rest" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
+                name="${BASH_REMATCH[0]}" after="${rest:${#BASH_REMATCH[0]}}" dq=0 inner=''
+                if [[ "$after" == '"'* ]]; then dq=1 after="${after:1}"; fi
+                if [[ "$after" =~ ^\$\(([^\(\)]*)\) || "$after" =~ ^\`([^\`]*)\` ]]; then
+                    inner="${BASH_REMATCH[1]}"
+                    out+="$name ; $inner ;"
+                    i=$((i + ${#name} + dq + ${#BASH_REMATCH[0]}))
+                    ((dq)) && [[ "${s:i:1}" == '"' ]] && i=$((i + 1))
+                    ws=0; continue
+                fi
+            elif [[ "$rest" =~ ^[^[:space:]\;\&\|\(\)\'\"]+ ]]; then
+                word="${BASH_REMATCH[0]}"
+                case "${word##*/}" in su | flock | script) wrap=1 ;; esac
+                if ((wrap)) && [[ "$rest" =~ ^(-c[[:space:]]+|--command=)([\'\"]) ]]; then
+                    qc="${BASH_REMATCH[2]}" start=$((i + ${#BASH_REMATCH[0]}))
+                    tail="${s:start}"
+                    if [[ "$tail" == *"$qc"* ]]; then
+                        inner="${tail%%"$qc"*}"
+                        out+=" ; $inner ;"
+                        i=$((start + ${#inner} + 1))
+                        ws=0; continue
+                    fi
+                fi
+            fi
+        fi
+        out+="$c"; i=$((i + 1)); ws=0
+    done
+    _CCM_UNWRAPPED="$out"
 }
 
 # command_has_git_commit COMMAND
@@ -642,7 +684,8 @@ command_has_git_commit() {
     # them for message extraction.
     local -a readings=("$command" "$joined")
     local unwrapped
-    unwrapped="$(printf '%s' "$command" | _unwrap_assign_subst)"
+    _unwrap_exec "$command"
+    unwrapped="$_CCM_UNWRAPPED"
     [[ "$unwrapped" == "$command" ]] || readings+=("$unwrapped")
     if [[ "$command" == *'>|'* || "$joined" == *'>|'* ]]; then
         readings+=("${command//>|/>}" "${joined//>|/>}")
@@ -1087,7 +1130,8 @@ commit_inline_messages() {
     stripped="$(printf '%s' "$1" | _strip_heredoc_bodies)"
     _for_each_command "$stripped" _collect_commit_messages
     # A commit inside `FOO=$(..)` is a second reading (#1177); a set the first one holds is not repeated.
-    unwrapped="$(printf '%s' "$stripped" | _unwrap_assign_subst)"
+    _unwrap_exec "$stripped"
+    unwrapped="$_CCM_UNWRAPPED"
     if [[ "$unwrapped" != "$stripped" ]]; then
         first_sets=("${COMMIT_MESSAGE_SETS[@]}") first_dirs=("${COMMIT_MESSAGE_DIRS[@]}")
         COMMIT_MESSAGE_SETS=() COMMIT_MESSAGE_DIRS=()

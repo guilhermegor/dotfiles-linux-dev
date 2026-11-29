@@ -1438,3 +1438,37 @@ _msgs_of() {
     run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "echo 'FOO=\$(git commit)'" </dev/null
     [ "$status" -ne 0 ]
 }
+
+@test "#1177: an assignment substitution inside quotes is only text" {
+    local c
+    for c in "echo 'example FOO=\$(git commit -m x)'" 'echo "ex FOO=$(git commit -m x)"' "echo 'ex FOO=\`git commit -m x\`'"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
+        [ "$status" -ne 0 ]
+        _msgs_of "$c"
+        [ "$output" = "n=0 m=" ]
+    done
+}
+
+@test "#1177: a double-quoted assignment substitution runs the commit" {
+    local c
+    for c in 'FOO="$(git commit -m x)"' 'FOO="`git commit -m x`"'; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: a -c string with several commands reads each one, a quoted ; stays message text" {
+    _msgs_of "su -c 'echo ready; git commit -m x'"
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of "su -c 'git commit -m x; true'"
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of "su -c \"git commit -m 'a;b'; true\""
+    [ "$output" = "n=1 m=a;b" ]
+    _msgs_of "su -c 'git commit -m x'"
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of "flock /tmp/l -c 'git commit -m a; git commit -m b'"
+    [ "$output" = "n=2 m=a|b" ]
+}
