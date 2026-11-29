@@ -240,3 +240,29 @@ run_guard() {
         [[ "$output" != *"an expansion"* ]]
     done
 }
+
+@test "#1179: a cd before the commit scans the directory it moves into, not the cwd" {
+    local elsewhere
+    elsewhere="$(mktemp -d)"
+    cd "$elsewhere"
+    run run_guard "cd $TEST_TMP && git commit -m wip"
+    rm -rf "$elsewhere"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"appear to contain a secret"* ]]
+}
+
+@test "#1179: an unreadable cd, GIT_WORK_TREE, GIT_INDEX_FILE and chroot block as unresolved" {
+    local c reason
+    while IFS='|' read -r reason c; do
+        run run_guard "$c"
+        [ "$status" -eq 2 ] || { echo "$c -> $status"; return 1; }
+        [[ "$output" == *"cannot tell which repository"* && "$output" == *"$reason"* ]] || { echo "$c -> $output"; return 1; }
+    done <<'CASES'
+GIT_WORK_TREE|GIT_WORK_TREE=/w git commit -m wip
+GIT_INDEX_FILE|GIT_INDEX_FILE=/i git commit -m wip
+chroot|chroot /jail git commit -m wip
+cd|cd - && git commit -m wip
+exported|export GIT_INDEX_FILE=/i && git commit -m wip
+several commits|git commit -m a && git -C /o commit -m b
+CASES
+}

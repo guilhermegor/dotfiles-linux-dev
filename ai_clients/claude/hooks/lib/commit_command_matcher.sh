@@ -155,13 +155,18 @@ _tokenize_segment() {
             # flag, not the word text: a quoted `'a>'|x` is a real pipe.
             [[ "$char" == '|' ]] && ((prev_gt)) && _SEGMENT_SOFT+=("${#_SEGMENT_WORDS[@]}")
             _SEGMENT_WORDS+=("$_BOUNDARY")
-            _SEGMENT_QLEAD+=(0)
+            # The boundary's own flag word (#1179): 32 a `|` (pipe or `||`), 64 a lone `&` (background),
+            # 0 any other. A pipe or a background job runs its left side in a subshell, and `||` makes
+            # the right side conditional, so a `cd` next to one cannot be trusted to move the next commit.
+            if [[ "$char" == '|' ]]; then _SEGMENT_QLEAD+=(32)
+            elif [[ "$char" == '&' && "${segment:i+1:1}" != '&' ]] && { ((i == 0)) || [[ "${segment:i-1:1}" != '&' ]]; }; then _SEGMENT_QLEAD+=(64)
+            else _SEGMENT_QLEAD+=(0); fi
         elif [[ -n "$split" && "$char" == ')' ]] && ((!sd && !sbt && !pd)); then
             # An unquoted `)` ends a command too (#1177): `(git commit -m x)`, `case x in p) git commit`,
             # `f() { git commit; }`. `;;` is already a boundary run. Segment mode never sees it.
             ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1; }
             _SEGMENT_WORDS+=("$_BOUNDARY")
-            _SEGMENT_QLEAD+=(0)
+            _SEGMENT_QLEAD+=(16)   # a `)` boundary (#1179): closes a subshell, so a `cd` inside it ends there
         elif [[ -z "$literal" && "$char" == [\<\>] ]] && ((started && !prev_gt && !prev_lt)) \
              && { ((curq)) || [[ ! "$current" =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$ ]]; }; then
             # A redirect glued to the word before it (`git>f commit`, #1173): that word ends here, unless
@@ -351,6 +356,7 @@ _ccm_wrapper_spec() {
         taskset | chrt) _CCM_WVALS='' _CCM_WNPOS=1 ;;   # the CPU mask / the priority
         flock) _CCM_WVALS=' -w -E -c --timeout --conflict-exit-code --command ' _CCM_WNPOS=1 ;;   # the lock file
         strace) _CCM_WVALS=' -o -e -p -P -s -u -E -a -b -S -U -X -O -I --output --trace --attach --string-limit --user --env --signal --abbrev --status --inject --fault ' ;;
+        chroot) _CCM_WVALS=' --userspec --groups ' _CCM_WNPOS=1 ;;   # the new root
         setsid | command | builtin | nohup | coproc) _CCM_WVALS='' ;;
         *) return 1 ;;
     esac
@@ -372,7 +378,7 @@ _ccm_wrapper_spec() {
 _skip_prefix() {
     local i=$1 w vals wrap='' wseen=0 pending=0 popt='' popt_i=-1 npos=0 rest
     _CCM_QUERY=0 _CCM_WDIR='' _CCM_WDIR_BAD=0 _CCM_SPLIT_IDX=-1 _CCM_SPLIT_VAL='' _CCM_SPLIT_OPT=-1
-    _CCM_PFX_EXP=0 _CCM_GITDIR_SET=0 _CCM_CHROOT=0 _CCM_WBASE='' _CCM_WBASE_BAD=0
+    _CCM_PFX_EXP=0 _CCM_GITDIR_SET=0 _CCM_CHROOT=0 _CCM_WBASE='' _CCM_WBASE_BAD=0 _CCM_WTREE=0 _CCM_INDEX=0
     # Bounded by the array, not by an empty word: an option's value may be '' (`env -S ''`)
     while ((i < ${#_CMD_WORDS[@]})); do
         w="${_CMD_WORDS[i]}"
@@ -411,6 +417,8 @@ _skip_prefix() {
         wrap=''
         if [[ "$w" =~ $_CCM_ASSIGN_RE || "$w" =~ ^([0-9]+-?|-)$ ]]; then
             [[ "$w" == GIT_DIR=* ]] && _ccm_note_gitdir "${w#GIT_DIR=}"
+            [[ "$w" == GIT_WORK_TREE=* ]] && _CCM_WTREE=1   # the commit reads its files from that tree (#1179)
+            [[ "$w" == GIT_INDEX_FILE=* ]] && _CCM_INDEX=1   # and commits whatever that index holds
             i=$((i + 1))
             continue
         fi
@@ -423,6 +431,7 @@ _skip_prefix() {
         _ccm_wrapper_spec "${w##*/}" || break
         vals="$_CCM_WVALS" npos=$_CCM_WNPOS
         wrap="${w##*/}" wseen=1
+        [[ "$wrap" == chroot ]] && _CCM_CHROOT=1   # its paths are the jail's, not the host's (#1179)
         _CCM_WBASE="$_CCM_WDIR" _CCM_WBASE_BAD=$_CCM_WDIR_BAD
         i=$((i + 1))
     done
@@ -548,6 +557,7 @@ _words_invoke_commit_once() {
         elif [[ "${words[i]:-}" != -* ]]; then break; fi
         flag="${words[i]}"
         [[ "$flag" == --git-dir=* ]] && _ccm_note_gitdir "${flag#--git-dir=}"
+        [[ "$flag" == --work-tree || "$flag" == --work-tree=* ]] && _CCM_WTREE=1
         i=$((i + 1))
         if [[ "$_GIT_VALUE_FLAGS" == *" $flag "* ]]; then
             # a redirection may sit between the option and its value: `git -C > f /tmp commit`
@@ -560,6 +570,7 @@ _words_invoke_commit_once() {
                 dir="$_CCM_STEP" dir_bad=$_CCM_STEPBAD
             fi
             [[ "$flag" == "--git-dir" ]] && _ccm_note_gitdir "${words[i]:-}"
+            [[ "$flag" == "-c" && "${words[i],,}" == core.worktree* ]] && _CCM_WTREE=1
             i=$((i + 1))
         fi
     done
@@ -583,6 +594,8 @@ _words_invoke_commit_once() {
     if ((_CCM_PFX_EXP)); then dir='' unres=1 reason=prefix; fi
     ((_CCM_GITDIR_SET)) && dir='' unres=1 reason=gitdir
     ((_CCM_CHROOT)) && dir='' unres=1 reason=chroot
+    ((_CCM_INDEX)) && dir='' unres=1 reason=index
+    ((_CCM_WTREE)) && dir='' unres=1 reason=worktree
     COMMIT_COMMAND_GIT_DIR="$dir"
     # shellcheck disable=SC2034  # read by the hooks that source this file
     COMMIT_COMMAND_GIT_DIR_UNRESOLVED=$unres
@@ -827,6 +840,116 @@ _unwrap_scan() {
     _CCM_UNWRAPPED="$out"
 }
 
+# --- where the commit really runs: cd, subshells, exported git variables (#1179) --------------------
+#
+# The directory a commit lands in is the shell's working directory when it runs, moved by every `cd`
+# before it, undone when a `( .. )` subshell ends, and overridden by exported `GIT_*` variables. The
+# walk below reads the commands in order and keeps that state. Anything it cannot read for certain
+# (`cd -`, an expanded path, a `cd` inside `if` / `case` / a function or next to `|`, `||`, `&`)
+# leaves the directory unknown, and a commit after it is unresolved.
+
+# _ccw_pop: a `)` ended a command: leave the subshell that command was in, if one is open.
+_ccw_pop() {
+    local top n=${#_CCW_STACK[@]}
+    ((n)) || return 0
+    top="${_CCW_STACK[n - 1]}"
+    unset "_CCW_STACK[n - 1]"
+    _CCW_CWD="${top%%$'\t'*}" _CCW_BAD="${top#*$'\t'}"
+}
+
+# _ccw_cd: the current `_CMD_WORDS` is a `cd`. A pipe or a background job next to it, or an enclosing
+# compound command, makes whether and where it ran uncertain.
+_ccw_cd() {
+    local k=1
+    _CCW_SEEN=1
+    if ((_CCW_COMPOUND || (_CMD_PREV | _CMD_END) & 96)); then _CCW_BAD=1; return 0; fi
+    [[ "${_CMD_WORDS[1]:-}" == -- ]] && k=2
+    if ((${#_CMD_WORDS[@]} != k + 1)) || [[ "${_CMD_WORDS[k]}" == -* ]]; then _CCW_BAD=1; return 0; fi
+    _ccm_dir_word "${_CMD_WORDS[k]}" "$k"
+    if ((_CCM_DIRBAD)); then _CCW_BAD=1; return 0; fi
+    _ccm_step "$_CCW_CWD" "$_CCW_BAD"
+    _CCW_CWD="$_CCM_STEP" _CCW_BAD=$_CCM_STEPBAD
+}
+
+# _ccw_commit: the current `_CMD_WORDS` is a commit. Compose its directory with the walk's, and merge
+# it into the answer for the whole command: a second commit that disagrees makes it unresolved.
+_ccw_commit() {
+    local dir="$COMMIT_COMMAND_GIT_DIR" unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
+    if ((!unres && _CCW_ENV)); then unres=1 reason=env; fi
+    if ((!unres && _CCW_BAD)); then unres=1 reason=cd; fi
+    if ((unres)); then dir=''
+    elif [[ -z "$dir" ]]; then dir="$_CCW_CWD"
+    elif [[ "$dir" != /* && -n "$_CCW_CWD" ]]; then dir="${_CCW_CWD%/}/$dir"; fi
+    if ((_CCW_N == 0)); then
+        _CCW_DIR="$dir" _CCW_UNRES=$unres _CCW_REASON="$reason"
+    elif ((unres || _CCW_UNRES)); then
+        _CCW_DIR='' _CCW_UNRES=1
+        [[ -n "$_CCW_REASON" ]] || _CCW_REASON="$reason"
+    elif [[ "$dir" != "$_CCW_DIR" ]]; then
+        _CCW_DIR='' _CCW_UNRES=1 _CCW_REASON=multiple
+    fi
+    _CCW_N=$((_CCW_N + 1))
+}
+
+# _ccw_note: _for_each_command callback of the walk.
+_ccw_note() {
+    local w rest opens=0 first k
+    # leading `(` are subshell openers: `(cd /r && ..)`, `( cd /r )`, `((cd /r); ..)`
+    while ((${#_CMD_WORDS[@]})) && (( !(${_CMD_QLEAD[0]:-0} & 1) )) && [[ "${_CMD_WORDS[0]}" == '('* ]]; do
+        w="${_CMD_WORDS[0]}"
+        rest="${w#"${w%%[!(]*}"}"
+        opens=$((opens + ${#w} - ${#rest}))
+        if [[ -z "$rest" ]]; then
+            _CMD_WORDS=("${_CMD_WORDS[@]:1}")
+            _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+        else
+            _CMD_WORDS[0]="$rest"
+            break
+        fi
+    done
+    for ((k = 0; k < opens; k++)); do _CCW_STACK+=("$_CCW_CWD"$'\t'"$_CCW_BAD"); done
+    first="${_CMD_WORDS[0]:-}"
+    while [[ -n "$first" && " ! { if then else elif while until do " == *" $first "* ]]; do
+        [[ "$first" == '!' || "$first" == '{' ]] || _CCW_COMPOUND=1
+        _CMD_WORDS=("${_CMD_WORDS[@]:1}")
+        _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+        first="${_CMD_WORDS[0]:-}"
+    done
+    case "$first" in
+        for | case | select | function | *'(') _CCW_COMPOUND=1 ;;   # `f()`: the `)` boundary left its `(`
+        cd) _ccw_cd ;;
+        pushd | popd) _CCW_SEEN=1 _CCW_BAD=1 ;;
+        export | declare | typeset | readonly)
+            [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*GIT_(DIR|WORK_TREE|INDEX_FILE)(=|\ ) ]] && _CCW_ENV=1 ;;
+        GIT_DIR=* | GIT_WORK_TREE=* | GIT_INDEX_FILE=*)
+            # a bare assignment sets nothing git sees until an `export`: read it as one
+            ((${#_CMD_WORDS[@]} == 1)) && _CCW_ENV=1 ;;
+    esac
+    if ((${#_CMD_WORDS[@]})) && _words_invoke_commit; then _ccw_commit; fi
+    if ((_CMD_END == 16)); then _ccw_pop; fi
+}
+
+# _ccm_walk_commits COMMAND
+# Re-reads COMMAND commit by commit when it can matter (a cd, an exported git variable, or more than one
+# commit), and replaces the matcher's answer by the composed one. A walk that finds no commit although a
+# cd or an exported variable is there cannot vouch for the answer: it is unresolved.
+_ccm_walk_commits() {
+    local text="$1" stripped none="${1//commit/}" saved_dir="$COMMIT_COMMAND_GIT_DIR" saved_reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
+    [[ "$text" == *cd* || "$text" == *pushd* || "$text" == *popd* || "$text" == *GIT_* ]] || ((${#text} - ${#none} > 6)) || return 0
+    stripped="$(printf '%s' "$text" | _strip_heredoc_bodies)"
+    _CCW_STACK=() _CCW_CWD='' _CCW_BAD=0 _CCW_COMPOUND=0 _CCW_SEEN=0 _CCW_ENV=0
+    _CCW_N=0 _CCW_DIR='' _CCW_UNRES=0 _CCW_REASON=''
+    _for_each_command "$stripped" _ccw_note
+    if ((_CCW_N)); then
+        COMMIT_COMMAND_GIT_DIR="$_CCW_DIR" COMMIT_COMMAND_GIT_DIR_UNRESOLVED=$_CCW_UNRES COMMIT_COMMAND_GIT_DIR_REASON="$_CCW_REASON"
+    elif ((_CCW_SEEN || _CCW_ENV)); then
+        COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=cd
+    else
+        COMMIT_COMMAND_GIT_DIR="$saved_dir" COMMIT_COMMAND_GIT_DIR_UNRESOLVED=0 COMMIT_COMMAND_GIT_DIR_REASON="$saved_reason"
+    fi
+    return 0
+}
+
 # command_has_git_commit COMMAND
 # Return 0 if any segment of COMMAND (split on &&, ||, ; and |) is a git-commit invocation;
 # return 1 otherwise. On a match, COMMIT_COMMAND_GIT_DIR holds that invocation's `-C` directory
@@ -846,6 +969,8 @@ command_has_git_commit() {
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=wrapper
     elif ((_CCM_UNWRAP_HIT)); then
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=substitution
+    else
+        _ccm_walk_commits "$1"
     fi
     return 0
 }
@@ -924,7 +1049,7 @@ _MSG_SEP=$'\x1f'
 # Tokenize COMMAND once with the quote-aware split mode and call CALLBACK with `_CMD_WORDS` set to
 # each simple command in turn. Quoted `;`/`&`/`|` never split, and nothing is evaluated.
 _for_each_command() {
-    local w cb="$2" i soft=" "
+    local w cb="$2" i soft=" " prev_bflag=0
     local -a all piece_words=() piece_len=() piece_ql=()
     _CMD_WORDS=()
     _CMD_QLEAD=()
@@ -946,6 +1071,9 @@ _for_each_command() {
         # A cut at `>|` is no command boundary (#1158): keep gathering. The group fires, in source
         # order and once, at its first real boundary.
         [[ "$soft" == *" $i "* ]] && continue
+        # What ended this command and what ended the one before it (see the boundary flags in the tokenizer)
+        _CMD_END="${_SEGMENT_QLEAD[i]:-0}" _CMD_PREV=$prev_bflag
+        prev_bflag=$_CMD_END
         _fire_group "$cb"
         piece_words=()
         piece_ql=()

@@ -1822,3 +1822,117 @@ _answer_of() {
     run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "su -c 'case x in x) echo commit;; esac'" </dev/null
     [ "$status" -ne 0 ]
 }
+
+# --- #1179: cd, subshells, GIT_WORK_TREE / GIT_INDEX_FILE, chroot, several commits ------------------
+
+_where() {
+    run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=${COMMIT_COMMAND_GIT_DIR_REASON:-}"' _ "$MATCHER" "$1" </dev/null
+}
+
+@test "#1179: a literal absolute cd before the commit names its directory" {
+    _where 'cd /r && git commit -m y'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    _where '(cd /r && git commit -m y)'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    _where 'cd /r; git commit -m y'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
+
+@test "#1179: cd composes: relative steps join, -C applies under the cd" {
+    _where 'cd /a && cd b && git commit -m y'
+    [ "$output" = "dir=[/a/b] unres=0 reason=" ]
+    _where 'cd /a && git -C b commit -m y'
+    [ "$output" = "dir=[/a/b] unres=0 reason=" ]
+    _where 'cd /a && git -C /b commit -m y'
+    [ "$output" = "dir=[/b] unres=0 reason=" ]
+}
+
+@test "#1179: a cd inside a finished subshell does not leak out" {
+    _where '(cd /x) && git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where '(cd /x); git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where '( cd /x ) && git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where '(cd /x && true) && git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+}
+
+@test "#1179: a cd after the commit, or none, leaves the directory alone" {
+    _where 'git commit -m y; cd /a'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where 'git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+}
+
+@test "#1179: a cd that cannot be read statically makes the commit unresolved" {
+    local c
+    for c in 'cd - && git commit -m y' 'cd $X && git commit -m y' 'cd && git commit -m y' \
+             'cd -P /a && git commit -m y' 'pushd /a && git commit -m y' \
+             'cd /a || true; git commit -m y' 'cd /a | cat; git commit -m y' 'cd /a & git commit -m y' \
+             'true || cd /a; git commit -m y' \
+             'if true; then cd /a; git commit -m y; fi' 'f() { cd /a; }; f; git commit -m y'; do
+        _where "$c"
+        [ "$output" = "dir=[] unres=1 reason=cd" ] || { echo "$c -> $output"; return 1; }
+    done
+}
+
+@test "#1179: GIT_WORK_TREE, --work-tree and core.worktree are unresolved" {
+    local c
+    for c in 'GIT_WORK_TREE=/w git commit -m y' 'git --work-tree=/w commit -m y' \
+             'git --work-tree /w commit -m y' 'git -c core.worktree=/w commit -m y' \
+             'env GIT_WORK_TREE=/w git commit -m y'; do
+        _where "$c"
+        [ "$output" = "dir=[] unres=1 reason=worktree" ] || { echo "$c -> $output"; return 1; }
+    done
+}
+
+@test "#1179: GIT_INDEX_FILE is unresolved" {
+    _where 'GIT_INDEX_FILE=/i git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=index" ]
+    _where 'git -C /r commit -m y && GIT_INDEX_FILE=/i git commit -m z'
+    [ "$output" = "dir=[] unres=1 reason=index" ]
+}
+
+@test "#1179: an exported GIT_* variable taints the commits after it" {
+    _where 'export GIT_INDEX_FILE=/i && git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=env" ]
+    _where 'export -n GIT_WORK_TREE=/w; git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=env" ]
+    _where 'GIT_DIR=/o; export GIT_DIR; git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=env" ]
+    _where 'export FOO=1 && git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+}
+
+@test "#1179: chroot is unresolved, like sudo -R" {
+    _where 'chroot /jail git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=chroot" ]
+    _where 'chroot --userspec=u:g /jail git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=chroot" ]
+    _where 'chroot --userspec u:g /jail /usr/bin/git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=chroot" ]
+}
+
+@test "#1179: every commit is read, and disagreeing ones publish no directory" {
+    _where 'git commit -m a && GIT_DIR=/o/.git git commit -m b'
+    [ "$output" = "dir=[] unres=1 reason=gitdir" ]
+    _where 'git commit -m a && git -C /o commit -m b'
+    [ "$output" = "dir=[] unres=1 reason=multiple" ]
+    _where 'git -C /a commit -m a && git -C /b commit -m b'
+    [ "$output" = "dir=[] unres=1 reason=multiple" ]
+    _where 'git -C /a commit -m a && git -C /a commit -m b'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+    _where 'git commit -m a && git commit -m b'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+}
+
+@test "#1179: a cd inside a message is data" {
+    _where 'git commit -m "cd /elsewhere && done"'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+}
+
+@test "#1179: a pipe AFTER the commit does not make an earlier cd unresolved" {
+    _where 'cd /r && git commit -m y | cat'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}

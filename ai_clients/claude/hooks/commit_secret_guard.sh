@@ -183,6 +183,30 @@ block_unresolved() {
                 echo "it may change its repository, and this guard cannot tell which one. Run"
                 echo "git -C /path commit ... as a command of its own, then re-run the SAME commit. $bypass"
                 ;;
+            worktree)
+                echo "Cause: GIT_WORK_TREE / --work-tree / core.worktree makes git read the commit's files from"
+                echo "another tree than the repository's own, so a scan of the repository would miss them."
+                echo "Run the commit without it, then re-run the SAME commit. $bypass"
+                ;;
+            index)
+                echo "Cause: GIT_INDEX_FILE makes the commit take its content from another index than the"
+                echo "default one, which is the only one this guard can scan. Run the commit without it,"
+                echo "then re-run the SAME commit. $bypass"
+                ;;
+            cd)
+                echo "Cause: a cd (or pushd / popd) before the commit, or one next to a pipe, ||, & or inside"
+                echo "if / case / a function, so the directory the commit runs in cannot be read statically."
+                echo "Use git -C /absolute/path commit ... and drop the cd, then re-run the SAME commit. $bypass"
+                ;;
+            env)
+                echo "Cause: GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE is exported before the commit, so it may"
+                echo "target another repository, tree or index. Run the commit without them, then re-run the"
+                echo "SAME commit. $bypass"
+                ;;
+            multiple)
+                echo "Cause: the command holds several commits that target different repositories, and only one"
+                echo "answer can be scanned. Run each commit as its own command, then re-run. $bypass"
+                ;;
             *)
                 echo "Cause: an expansion (\$VAR, \$(...), a glob) in the target path cannot be resolved"
                 echo "without running the command. Write the repository path literally"
