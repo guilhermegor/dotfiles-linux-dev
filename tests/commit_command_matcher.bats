@@ -2004,8 +2004,10 @@ _unres_cd() {
 @test "#1179 thread 4: cd X || exit leaves the commit resolved" {
     _where 'cd /r || exit 1; git commit -m x'
     [ "$output" = "dir=[/r] unres=0 reason=" ]
+    # `|| return` was asserted as resolved here at first. That was wrong (round 2 of the review): at
+    # the top level of `bash -c`, return only prints an error and the commit still runs in the old cwd.
     _where 'cd /r || return; git commit -m x'
-    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    [ "$output" = "dir=[] unres=1 reason=cd" ]
 }
 
 @test "#1179 thread 5: a second commit spelled with quotes or a backslash is still walked" {
@@ -2086,4 +2088,65 @@ _unres_cd() {
     [ "$status" -ne 0 ]
     run bash -c 'source "$1"; _tokenize_segment "$2" split; for i in "${!_SEGMENT_WORDS[@]}"; do [[ "${_SEGMENT_WORDS[i]}" == "$_BOUNDARY" ]] && echo "${_SEGMENT_QLEAD[i]}"; done | sort -n | uniq | tr "\n" " "' _ "$MATCHER" 'c; d && e || f | g & h )' </dev/null
     [ "$output" = "0 16 32 64 128 256 " ]
+}
+
+# --- #1179 review round 2: deferred bodies, `! cd`, `|| return`, fold, function reset, eval/source ---
+
+@test "#1179 round 2: a commit in a function or loop body runs after a later cd" {
+    _unres_cd 'f() { git commit -m x; }; cd /other && f' \
+              'function f() { git commit -m x; }; cd /other && f' \
+              'for i in 1 2; do git commit -m x; cd /other; done' \
+              'while true; do git commit -m x; cd /other; done'
+}
+
+@test "#1179 round 2: a function or loop body without any cd stays resolved" {
+    _where 'f() { git commit -m x; }; f'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where 'for i in 1 2; do git -C /a commit -m x; done'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+}
+
+@test "#1179 round 2: only a bare exit ends the list after cd X ||" {
+    _unres_cd 'cd /r || return; git commit -m x' \
+              'cd /r || (exit 1); git commit -m x' \
+              'cd /r || { echo no; exit 1; }; git commit -m x'
+    _where 'cd /r || exit; git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    _where 'cd /r || exit 1; git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
+
+@test "#1179 round 2: ! in front of cd inverts it" {
+    _unres_cd '! cd /r && git commit -m x' \
+              'if ! cd /r; then git commit -m x; fi'
+}
+
+@test "#1179 round 2: a quoted operand holding a newline folds as bash does" {
+    local c
+    printf -v c "cd '/a\nb/../c' && git commit -m y"
+    _where "$c"
+    [ "$output" = "dir=[/c] unres=0 reason=" ]
+}
+
+@test "#1179 round 2: a finished function definition does not taint a later cd" {
+    _where 'f() { :; }; cd /a && git commit -m y'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+}
+
+@test "#1179 round 2: |& and a final command with no trailing boundary" {
+    _unres_cd 'cd /a |& cat; git commit -m y' \
+              'cd /m && true; git commit -m y'
+}
+
+@test "#1179 round 2: eval, source and . are unreadable, local -x is an export" {
+    local c
+    for c in 'eval "cd /a"; git commit -m y' 'source ./e && git commit -m y' '. ./e; git commit -m y' \
+             'f() { local -x GIT_INDEX_FILE=/i; git commit -m y; }; f'; do
+        _where "$c"
+        [ "$output" = "dir=[] unres=1 reason=env" ] || { echo "$c -> $output"; return 1; }
+    done
+}
+
+@test "#1179 round 2: cdable_vars makes a relative cd unresolved like CDPATH" {
+    _unres_cd 'shopt -s cdable_vars; cd app && git commit -m x'
 }

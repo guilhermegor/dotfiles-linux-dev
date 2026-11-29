@@ -860,9 +860,12 @@ _unwrap_scan() {
 # The walk keeps a stack of open `( .. )` subshells and `{ .. }` groups. A frame holds the state to go
 # back to: cwd, whether it is unknown, whether a cd made it tentative, and whether the group is a
 # pipeline element (it then runs in a subshell).
-# _ccw_push KIND SUBSHELL: open a frame (KIND p subshell, g group) on the current state.
+# _ccw_push KIND SUBSHELL FUNCTION: open a frame (KIND p subshell, g group) on the current state. A
+# FUNCTION frame is a function body: its commands run later, wherever the function is called.
 _ccw_push() {
-    _CCW_FK+=("$1") _CCW_FC+=("$_CCW_CWD") _CCW_FB+=("$_CCW_BAD") _CCW_FT+=("$_CCW_TENT") _CCW_FS+=("$2")
+    _CCW_FK+=("$1") _CCW_FC+=("$_CCW_CWD") _CCW_FB+=("$_CCW_BAD") _CCW_FT+=("$_CCW_TENT") _CCW_FS+=("$2") _CCW_FF+=("${3:-0}")
+    ((${3:-0})) && _CCW_FUNC=$((_CCW_FUNC + 1))
+    return 0
 }
 
 # _ccw_pop KIND FORCE: close the top frame. A frame of the other kind is a stack the walk cannot keep
@@ -871,26 +874,28 @@ _ccw_push() {
 _ccw_pop() {
     local n=${#_CCW_FK[@]}
     if ((!n)); then
-        ((_CCW_CDEPTH || _CCW_FUNC)) || _CCW_DESYNC=1   # `f()` and a case pattern leave a `)` with nothing open
+        ((_CCW_CDEPTH || _CCW_FUNC || _CCW_FPEND)) || _CCW_DESYNC=1   # `f()` and a case pattern leave a `)` with nothing open
         return 0
     fi
     n=$((n - 1))
+    ((_CCW_FF[n])) && _CCW_FUNC=$((_CCW_FUNC - 1))
     if [[ "${_CCW_FK[n]}" != "$1" ]]; then
         _CCW_DESYNC=1
     elif [[ "$1" == p ]] || (($2 || _CCW_FS[n])); then
         _CCW_CWD="${_CCW_FC[n]}" _CCW_BAD="${_CCW_FB[n]}" _CCW_TENT="${_CCW_FT[n]}"
     fi
     _CCW_FK=("${_CCW_FK[@]:0:n}") _CCW_FC=("${_CCW_FC[@]:0:n}") _CCW_FB=("${_CCW_FB[@]:0:n}")
-    _CCW_FT=("${_CCW_FT[@]:0:n}") _CCW_FS=("${_CCW_FS[@]:0:n}")
+    _CCW_FT=("${_CCW_FT[@]:0:n}") _CCW_FS=("${_CCW_FS[@]:0:n}") _CCW_FF=("${_CCW_FF[@]:0:n}")
 }
 
 # _ccw_fold PATH: PATH with its `.` and `..` segments folded lexically into `_CCW_FOLDED`. That is where
 # bash's default `cd -L` stands: `cd /safe/link/..` is /safe, whatever the link points to.
 _ccw_fold() {
-    local -a parts out=()
-    local p n
-    IFS=/ read -ra parts <<< "$1"
-    for p in ${parts[@]+"${parts[@]}"}; do
+    local -a out=()
+    local rest="$1/" p n
+    while [[ -n "$rest" ]]; do
+        p="${rest%%/*}"
+        rest="${rest#*/}"
         case "$p" in
             '' | .) ;;
             ..) n=${#out[@]}; ((n)) && out=("${out[@]:0:n - 1}") ;;
@@ -908,7 +913,8 @@ _ccw_cd() {
     local k=1 op step
     _CCW_SEEN=1
     # a pipe on either side, a background job on its left, a conditional position, a compound command
-    if ((_CCW_CDEPTH || _CCW_FUNC || (_CMD_PREV & 288) || (_CMD_END & 96))); then _CCW_BAD=1; return 0; fi
+    # a `!` in front inverts it: `! cd /r && git commit` commits only when the cd FAILED
+    if ((_CCW_NEG || _CCW_CDEPTH || _CCW_FUNC || (_CMD_PREV & 288) || (_CMD_END & 96))); then _CCW_BAD=1; return 0; fi
     if (((_CMD_PREV & 128) && !_CCW_LISTPURE)); then _CCW_BAD=1; return 0; fi
     [[ "${_CMD_WORDS[1]:-}" == -- ]] && k=2
     if ((${#_CMD_WORDS[@]} != k + 1)) || [[ "${_CMD_WORDS[k]}" == -* ]]; then _CCW_BAD=1; return 0; fi
@@ -939,6 +945,8 @@ _ccw_commit() {
     # an absolute `-C` makes the working directory irrelevant: only a lost walk matters then
     if ((!unres && _CCW_DESYNC)); then unres=1 reason=cd; fi
     if ((!unres && _CCW_BAD)) && [[ "$dir" != /* ]]; then unres=1 reason=cd; fi
+    # a function or loop body runs later than its place in the text, maybe after a later cd
+    if ((!unres && _CCW_HASCD && (_CCW_FUNC || _CCW_LOOP))); then unres=1 reason=cd; fi
     if ((unres)); then dir=''
     elif [[ -z "$dir" ]]; then dir="$_CCW_CWD"
     elif [[ "$dir" != /* && -n "$_CCW_CWD" ]]; then dir="${_CCW_CWD%/}/$dir"; fi
@@ -956,16 +964,19 @@ _ccw_commit() {
 # _ccw_keyword WORD: compound-command bookkeeping for a command's first word.
 _ccw_keyword() {
     case "$1" in
-        '{') _ccw_push g $((_CMD_PREV & 32 ? 1 : 0)) ;;
+        '!') _CCW_NEG=1 ;;
+        '{') _ccw_push g $((_CMD_PREV & 32 ? 1 : 0)) "$_CCW_FPEND"; _CCW_FPEND=0 ;;
         '}') _ccw_pop g $((_CMD_END & 96 ? 1 : 0)) ;;
-        if | while | until | for | select) _CCW_CDEPTH=$((_CCW_CDEPTH + 1)) ;;
+        if) _CCW_CDEPTH=$((_CCW_CDEPTH + 1)) ;;
+        while | until | for | select) _CCW_CDEPTH=$((_CCW_CDEPTH + 1)) _CCW_LOOP=$((_CCW_LOOP + 1)) ;;
         case)
             ((${#_CCW_FK[@]})) && _CCW_DESYNC=1   # its patterns' `)` would pop an open subshell
             _CCW_CDEPTH=$((_CCW_CDEPTH + 1)) _CCW_CASE=$((_CCW_CASE + 1)) ;;
-        function | *'(') _CCW_FUNC=1 ;;   # `f()`: the `)` boundary left its `(`
+        function | *'(') _CCW_FPEND=1 ;;   # `f()` (the `)` boundary left its `(`): the next group is its body
     esac
     # the closers are tested apart: `esac)` and `fi)` are not valid case patterns
     if [[ "$1" == "fi" || "$1" == "done" || "$1" == "esac" ]] && ((_CCW_CDEPTH)); then _CCW_CDEPTH=$((_CCW_CDEPTH - 1)); fi
+    if [[ "$1" == "done" ]] && ((_CCW_LOOP)); then _CCW_LOOP=$((_CCW_LOOP - 1)); fi
     if [[ "$1" == "esac" ]] && ((_CCW_CASE)); then _CCW_CASE=$((_CCW_CASE - 1)); fi
     return 0
 }
@@ -995,8 +1006,10 @@ _ccw_note() {
     fi
     for ((k = 0; k < opens; k++)); do
         ((_CCW_CASE)) && _CCW_DESYNC=1   # a `)` of a case pattern cannot be told from a subshell's
-        _ccw_push p 0
+        _ccw_push p 0 "$_CCW_FPEND"
+        _CCW_FPEND=0
     done
+    _CCW_NEG=0
     first="${_CMD_WORDS[0]:-}"
     while [[ -n "$first" && " ! { } if then else elif while until do " == *" $first "* ]]; do
         _ccw_keyword "$first"
@@ -1008,7 +1021,9 @@ _ccw_note() {
     if ((${#_CMD_WORDS[@]})); then
         if ((_CCW_ORGUARD)); then
             _CCW_ORGUARD=0
-            if [[ "$first" == exit || "$first" == return ]]; then _CCW_TENT=0; else _CCW_BAD=1; fi
+            # only a bare `exit` ends the shell: `return` errors at the top level of `bash -c` and goes
+            # on, and `(exit 1)` leaves only its own subshell
+            if [[ "$first" == exit ]] && ((!opens)); then _CCW_TENT=0; else _CCW_BAD=1; fi
         fi
         # `builtin cd`, `command cd`, `time cd` are a cd all the same: read past them for the dispatch
         sw=("${_CMD_WORDS[@]}") sq=("${_CMD_QLEAD[@]}")
@@ -1031,7 +1046,8 @@ _ccw_note() {
         case "$first" in
             cd) _ccw_cd ;;
             pushd | popd) _CCW_SEEN=1 _CCW_BAD=1 ;;
-            export | declare | typeset | readonly)
+            eval | source | .) _CCW_SEEN=1 _CCW_BAD=1 _CCW_ENV=1 ;;   # unreadable: may cd or export anything
+            export | declare | typeset | readonly | local)
                 [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*GIT_(DIR|WORK_TREE|INDEX_FILE)(=|\ ) ]] && _CCW_ENV=1
                 [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*CDPATH(=|\ ) ]] && _CCW_CDPATH=1 ;;
             GIT_DIR=* | GIT_WORK_TREE=* | GIT_INDEX_FILE=*)
@@ -1053,13 +1069,16 @@ _ccw_note() {
 _ccm_walk_commits() {
     local text="$1" stripped none="${1//commit/}" saved_dir="$COMMIT_COMMAND_GIT_DIR"
     local saved_unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED saved_reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
-    [[ "$text" == *cd* || "$text" == *pushd* || "$text" == *popd* || "$text" == *GIT_* || "$text" == *[\\\"\']* ]] \
+    [[ "$text" == *cd* || "$text" == *pushd* || "$text" == *popd* || "$text" == *GIT_* || "$text" == *[\\\"\']* \
+        || "$text" == *eval* || "$text" == *source* || "$text" == '. '* || "$text" == *[\;\&\|\ ]'. '* ]] \
         || ((${#text} - ${#none} > 6)) || return 0
     stripped="$(printf '%s' "$text" | _strip_heredoc_bodies)"
-    _CCW_FK=() _CCW_FC=() _CCW_FB=() _CCW_FT=() _CCW_FS=()
+    _CCW_FK=() _CCW_FC=() _CCW_FB=() _CCW_FT=() _CCW_FS=() _CCW_FF=()
+    _CCW_LOOP=0 _CCW_FPEND=0 _CCW_NEG=0 _CCW_HASCD=0
     _CCW_CWD='' _CCW_BAD=0 _CCW_TENT=0 _CCW_LISTPURE=1 _CCW_ORGUARD=0 _CCW_CDEPTH=0 _CCW_CASE=0 _CCW_FUNC=0
     _CCW_DESYNC=0 _CCW_SEEN=0 _CCW_ENV=0 _CCW_CDPATH=0 _CCW_PHYSICAL=0 _CCW_N=0 _CCW_DIR='' _CCW_UNRES=0 _CCW_REASON=''
-    [[ "$stripped" == *CDPATH* ]] && _CCW_CDPATH=1
+    [[ "$stripped" == *CDPATH* || "$stripped" == *cdable_vars* ]] && _CCW_CDPATH=1
+    [[ "$stripped" == *cd* || "$stripped" == *pushd* || "$stripped" == *popd* || "$stripped" == *GIT_* ]] && _CCW_HASCD=1
     [[ "$stripped" =~ set[[:space:]]+-[a-zA-Z]*P || "$stripped" == *physical* ]] && _CCW_PHYSICAL=1
     _for_each_command "$stripped" _ccw_note
     if ((_CCW_N)); then
