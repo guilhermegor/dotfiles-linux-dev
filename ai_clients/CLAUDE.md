@@ -1197,8 +1197,11 @@ are escaped), and
 `..`, empty/`/`, or under `/projects/` are ignored (the parser notes them on stderr;
 the sync discards that stream, so run it by hand to see them). The file is itself whitelisted, so
 it syncs. Missing or unreadable file: exactly the previous behaviour. `deploy_drift.sh` only
-compares source to live, so a live-only private skill is never flagged. Tests:
-`tests/ai_state_include.bats`.
+compares source to live, so a live-only private skill is never flagged.
+`claude_artifact_source_guard.sh` also honors the list (#1183): a listed path is writable live
+through Write/Edit and never gets a public source path (covered = equals, sits under, or
+contains an entry, via `ai_state_include_covers`; a missing include file blocks as before).
+Tests: `tests/ai_state_include.bats`, `tests/claude_artifact_source_guard.bats`.
 
 **`issue-trackers.conf` lives in the state repo**, not here: it is owner-specific
 config (which trackers the owner's repos use), this repo is public, and a deployed copy

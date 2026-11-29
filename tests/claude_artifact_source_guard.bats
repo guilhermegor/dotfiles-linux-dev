@@ -167,3 +167,35 @@ run_guard() {
     run run_guard Write "$HOME/.qwen/./settings.json"
     [ "$status" -eq 0 ]
 }
+
+# --- Private include list (#1183) ---------------------------------------------------------------
+
+write_include() {
+    mkdir -p "$CLAUDE_CONFIG_DIR"
+    printf '%s\n' "$@" >"$CLAUDE_CONFIG_DIR/ai-state-sync.include"
+}
+
+@test "allows a Write into a skill listed in the include file" {
+    write_include "# private" "" "/skills/example-private/"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 0 ]
+}
+
+@test "still blocks an unlisted skill when the include file exists" {
+    write_include "/skills/example-private/"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/other/SKILL.md"
+    [ "$status" -eq 2 ]
+}
+
+@test "blocks a skill as before when the include file is missing" {
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 2 ]
+}
+
+@test "include entry /skills/foo/ does not allow /skills/foobar/" {
+    write_include "/skills/foo/"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/foobar/SKILL.md"
+    [ "$status" -eq 2 ]
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/foo/SKILL.md"
+    [ "$status" -eq 0 ]
+}

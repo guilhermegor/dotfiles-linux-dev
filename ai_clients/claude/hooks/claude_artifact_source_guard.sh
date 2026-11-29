@@ -18,6 +18,11 @@
 # Only Write/Edit *tool* calls are caught; the correct deploy step (`cp` via Bash) is not, so
 # "edit source, then cp into place" keeps working.
 #
+# Private include list (dotfiles-linux-dev#1183): a path covered by an entry in
+# <claude dir>/ai-state-sync.include (#1126) lives only in the private AI-state repo and has no
+# public source, so the guard lets it be written live. "Covered" is the sync's own
+# ai_state_include_covers (hooks/lib/ai_state_include.sh). A missing include file or lib = blocked.
+#
 # Other clients (dotfiles-linux-dev#346): Qwen, Copilot and Kimi Code each get exactly one guarded file —
 # the shared AGENTS.md delivered by ai_clients/lib/shared_agents_md.sh, at whatever filename that CLI
 # actually reads (copilot-instructions.md for Copilot; AGENTS.md for the rest). Everything else in
@@ -54,6 +59,19 @@ normalize_path() {
 	printf '%s%s' "$lead" "${out[*]}"
 }
 
+# Succeeds when <rel> is covered by the private include list. The lib sits in hooks/lib next to this
+# script, or under $CLAUDE_DIR/hooks/lib; neither readable (or no include file) means not covered.
+private_include_covers() {
+    local inc="$CLAUDE_DIR/ai-state-sync.include" d lib
+    [[ -r "$inc" ]] || return 1
+    for d in "$(dirname "${BASH_SOURCE[0]}")/lib" "$CLAUDE_DIR/hooks/lib"; do
+        lib="$d/ai_state_include.sh"
+        # shellcheck source=lib/ai_state_include.sh
+        [[ -r "$lib" ]] && { . "$lib"; ai_state_include_covers "$inc" "$1"; return; }
+    done
+    return 1
+}
+
 main() {
     local payload tool path
 
@@ -83,6 +101,7 @@ main() {
                 AGENTS.md) src="ai_clients/shared/AGENTS.md" ;;
                 *) exit 0 ;;
             esac
+            private_include_covers "$rel" && exit 0
             ;;
         "$QWEN_DIR"/*)
             live_dir="$QWEN_DIR"; rel="${path#"$QWEN_DIR"/}"
