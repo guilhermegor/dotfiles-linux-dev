@@ -806,11 +806,12 @@ _command_has_git_commit() {
     # readings 3 and 4 also rewrite `>|` inside quotes: fine for this yes/no answer, never reuse
     # them for message extraction.
     local -a readings=("$command" "$joined")
-    local unwrapped
+    local unwrapped stripped
     # heredoc bodies are data: a `su -c '..'` line in a commit message must not open a wrapper
-    _unwrap_exec "$(printf '%s' "$command" | _strip_heredoc_bodies)"
+    stripped="$(printf '%s' "$command" | _strip_heredoc_bodies)"
+    _unwrap_exec "$stripped"
     unwrapped="$_CCM_UNWRAPPED"
-    [[ "$unwrapped" == "$command" ]] || readings+=("$unwrapped")
+    [[ "$unwrapped" == "$stripped" ]] || readings+=("$unwrapped")
     if [[ "$command" == *'>|'* || "$joined" == *'>|'* ]]; then
         readings+=("${command//>|/>}" "${joined//>|/>}")
     fi
@@ -1245,7 +1246,9 @@ _collect_commit_messages() {
 # Fill the global array COMMIT_MESSAGE_SETS with one element per `git commit` in COMMAND (a script
 # body included) that carries inline -m messages: the messages joined by `_MSG_SEP` (\x1f). The
 # first message is the title, the rest are body paragraphs. COMMIT_MESSAGE_DIRS holds each commit's
-# `git -C` directory in the same order; COMMIT_COMMAND_GIT_DIR is preserved.
+# `git -C` directory and COMMIT_MESSAGE_UNRESOLVED its unresolved flag, index for index. The sets
+# of plain commits come in execution order; a commit opened from a substitution or a `-c` string
+# comes after them. COMMIT_COMMAND_GIT_DIR and its UNRESOLVED / REASON are preserved.
 commit_inline_messages() {
     local saved_dir="$COMMIT_COMMAND_GIT_DIR" saved_unres="${COMMIT_COMMAND_GIT_DIR_UNRESOLVED:-0}"
     local saved_reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"

@@ -1743,3 +1743,10 @@ _msgs_of() {
     run bash -c 'source "$1"; _unwrap_exec "$2"; [ "$_CCM_UNWRAPPED" = "$2" ] && echo same' _ "$MATCHER" "FOO=\$(date) bash -c 'echo hi'" </dev/null
     [ "$output" = "same" ]
 }
+
+@test "#1177: the matcher is safe under set -u, and a wrapper answer does not leak into the next call" {
+    run bash -uc 'source "$1"; command_has_git_commit "su -c '"'"'git commit -m x'"'"'; FOO=\$(git commit -m y)"; echo "a=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED/$COMMIT_COMMAND_GIT_DIR_REASON"; commit_inline_messages "su -c '"'"'git commit -m x'"'"'"; command_has_git_commit "git commit -m z"; echo "b=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED/$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" </dev/null
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "a=1/wrapper" ]
+    [ "${lines[1]}" = "b=0/" ]
+}
