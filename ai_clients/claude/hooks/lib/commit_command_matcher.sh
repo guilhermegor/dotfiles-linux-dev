@@ -673,8 +673,10 @@ _ccm_has_commit_in() {
 # the next quote of its own kind. Upgrade to the tokenizer's `$(` tracking if a nested form hides a commit.
 _unwrap_exec() {
     _CCM_UNWRAP_C=0
-    # the scan is a bash loop over every character: skip it when nothing in the text can be opened up
-    if [[ "$1" != *'$('* && "$1" != *'`'* && ! "$1" =~ (^|[[:space:]])-[A-Za-z]*c|-command ]]; then
+    # the scan is a bash loop over every character: skip it when nothing in the text can be opened up,
+    # or when no `commit` word exists to find in it.
+    # ponytail: a commit word split by quotes (`co""mmit`) inside a `-c` string is then not opened.
+    if [[ "$1" != *commit* ]] || [[ "$1" != *'$('* && "$1" != *'`'* && ! "$1" =~ (^|[[:space:]])-[A-Za-z]*c|-command ]]; then
         _CCM_UNWRAPPED="$1"
         return 0
     fi
@@ -805,7 +807,8 @@ _command_has_git_commit() {
     # them for message extraction.
     local -a readings=("$command" "$joined")
     local unwrapped
-    _unwrap_exec "$command"
+    # heredoc bodies are data: a `su -c '..'` line in a commit message must not open a wrapper
+    _unwrap_exec "$(printf '%s' "$command" | _strip_heredoc_bodies)"
     unwrapped="$_CCM_UNWRAPPED"
     [[ "$unwrapped" == "$command" ]] || readings+=("$unwrapped")
     if [[ "$command" == *'>|'* || "$joined" == *'>|'* ]]; then
@@ -1244,7 +1247,8 @@ _collect_commit_messages() {
 # first message is the title, the rest are body paragraphs. COMMIT_MESSAGE_DIRS holds each commit's
 # `git -C` directory in the same order; COMMIT_COMMAND_GIT_DIR is preserved.
 commit_inline_messages() {
-    local saved_dir="$COMMIT_COMMAND_GIT_DIR"
+    local saved_dir="$COMMIT_COMMAND_GIT_DIR" saved_unres="${COMMIT_COMMAND_GIT_DIR_UNRESOLVED:-0}"
+    local saved_reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
     COMMIT_MESSAGE_SETS=()
     COMMIT_MESSAGE_DIRS=()
     COMMIT_MESSAGE_UNRESOLVED=()
@@ -1276,6 +1280,7 @@ commit_inline_messages() {
         done
         COMMIT_MESSAGE_SETS=(${first_sets[@]+"${first_sets[@]}"}) COMMIT_MESSAGE_DIRS=(${first_dirs[@]+"${first_dirs[@]}"}) COMMIT_MESSAGE_UNRESOLVED=(${first_unres[@]+"${first_unres[@]}"})
     fi
-    COMMIT_COMMAND_GIT_DIR="$saved_dir"
+    # shellcheck disable=SC2034  # read by the hooks that source this file
+    COMMIT_COMMAND_GIT_DIR="$saved_dir" COMMIT_COMMAND_GIT_DIR_UNRESOLVED="$saved_unres" COMMIT_COMMAND_GIT_DIR_REASON="$saved_reason"
     return 0
 }

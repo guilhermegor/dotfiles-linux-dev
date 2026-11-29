@@ -1726,3 +1726,20 @@ _msgs_of() {
         [ "$output" = "n=1 m=x" ]
     done
 }
+
+@test "#1177: a su -c line inside a heredoc body is data, the commit stays resolved" {
+    local c
+    c=$'git commit -F - <<\'EOF\'\nfix: x\n\nsu -c \'git commit -m x\'\nEOF'
+    run bash -c 'source "$1"; command_has_git_commit "$2"; echo "rc=$? unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "$c" </dev/null
+    [ "$output" = "rc=0 unres=0 reason=" ]
+}
+
+@test "#1177: commit_inline_messages keeps the wrapper answer of command_has_git_commit" {
+    run bash -c 'source "$1"; command_has_git_commit "$2"; commit_inline_messages "$2"; echo "unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "su -c 'git commit -m x'" </dev/null
+    [ "$output" = "unres=1 reason=wrapper" ]
+}
+
+@test "#1177: text with no commit word skips the unwrap scan" {
+    run bash -c 'source "$1"; _unwrap_exec "$2"; [ "$_CCM_UNWRAPPED" = "$2" ] && echo same' _ "$MATCHER" "FOO=\$(date) bash -c 'echo hi'" </dev/null
+    [ "$output" = "same" ]
+}
