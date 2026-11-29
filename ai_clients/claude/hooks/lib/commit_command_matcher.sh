@@ -838,10 +838,14 @@ command_has_git_commit() {
     # A commit inside a `-c` string runs under the OUTER command's directory (`env -C /r flock l -c
     # '..'`, `GIT_DIR=/o su -c '..'`), which the opened-up text no longer carries. One answer is published
     # for the whole command, so it is not nameable here whichever commit came first (`git -C /a commit;
-    # su -c 'git commit'`), and a guard must fail closed (#1177).
-    if ((_CCM_CMD_UNWRAP_C && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
-        # shellcheck disable=SC2034  # read by the hooks that source this file
+    # su -c 'git commit'`), and a guard must fail closed (#1177). A commit only the opened-up reading
+    # sees (`cd /r && FOO=$(git commit ..)`) has lost the `cd` and prefix words before it the same way.
+    if ((COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then return 0; fi
+    # shellcheck disable=SC2034  # read by the hooks that source this file
+    if ((_CCM_CMD_UNWRAP_C)); then
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=wrapper
+    elif ((_CCM_UNWRAP_HIT)); then
+        COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=substitution
     fi
     return 0
 }
@@ -871,24 +875,34 @@ _command_has_git_commit() {
     # heredoc bodies are data: a `su -c '..'` line in a commit message must not open a wrapper
     stripped="$(printf '%s' "$command" | _strip_heredoc_bodies)"
     _unwrap_exec "$stripped"
-    unwrapped="$_CCM_UNWRAPPED" _CCM_CMD_UNWRAP_C=$_CCM_UNWRAP_C   # read by command_has_git_commit
-    [[ "$unwrapped" == "$stripped" ]] || readings+=("$unwrapped")
+    unwrapped="$_CCM_UNWRAPPED" _CCM_CMD_UNWRAP_C=$_CCM_UNWRAP_C _CCM_UNWRAP_HIT=0   # read by command_has_git_commit
     if [[ "$command" == *'>|'* || "$joined" == *'>|'* ]]; then
         readings+=("${command//>|/>}" "${joined//>|/>}")
     fi
     for reading in "${readings[@]}"; do
-        while IFS= read -r segment; do
-            _segment_invokes_commit "$segment" && return 0
-        done <<< "$(printf '%s' "$reading" | sed -E 's/(&&|\|\||\|&|;|\|)/\n/g')"
+        _ccm_reading_hits "$reading" && return 0
     done
 
-    # Last reading: the quote-aware split reader, which knows a `>|` from a pipe by what the tokenizer
-    # saw (the rewrites above cannot tell `a\>|` from `>|`), and a `)` that ends a command (`case x in
-    # p) git commit;; esac`, `f() { git commit; }`, #1177) from a quoted one.
+    # The quote-aware split reader, which knows a `>|` from a pipe by what the tokenizer saw (the
+    # rewrites above cannot tell `a\>|` from `>|`), and a `)` that ends a command (`case x in p) git
+    # commit;; esac`, `f() { git commit; }`, #1177) from a quoted one. It reads every character, so
+    # only text that names a commit at all, and without heredoc bodies, which are data.
+    [[ "$stripped" == *commit* ]] || return 1
     _CCM_HIT=0
-    _for_each_command "$command" _note_commit_hit
+    _for_each_command "$stripped" _note_commit_hit
     ((_CCM_HIT)) && return 0
 
+    # Last, the opened-up reading: a hit only here is a commit whose context the rewrite cut off.
+    [[ "$unwrapped" != "$stripped" ]] && _ccm_reading_hits "$unwrapped" && _CCM_UNWRAP_HIT=1 && return 0
+    return 1
+}
+
+# _ccm_reading_hits TEXT: true when a segment of TEXT, split on the shell's list operators, is a commit.
+_ccm_reading_hits() {
+    local segment
+    while IFS= read -r segment; do
+        _segment_invokes_commit "$segment" && return 0
+    done <<< "$(printf '%s' "$1" | sed -E 's/(&&|\|\||\|&|;|\|)/\n/g')"
     return 1
 }
 
@@ -1316,16 +1330,16 @@ commit_inline_messages() {
     COMMIT_MESSAGE_SETS=()
     COMMIT_MESSAGE_DIRS=()
     COMMIT_MESSAGE_UNRESOLVED=()
-    local stripped unwrapped unwrap_c k j dup nfirst
+    local stripped unwrapped k j dup nfirst
     local -a first_sets first_dirs first_unres used
     stripped="$(printf '%s' "$1" | _strip_heredoc_bodies)"
     _for_each_command "$stripped" _collect_commit_messages
     # A commit inside `FOO=$(..)` or a `-c` string is a second reading (#1177). It also re-reads every
     # plain commit, so each of its sets first consumes ONE equal set of the first reading (a multiset,
     # or `su -c 'git commit -m x; git commit -m x'` would collapse into one); what is left over came from
-    # inside the opened-up text. Only those leftovers lose their directory when a `-c` string holds a commit.
+    # inside the opened-up text, and loses its directory.
     _unwrap_exec "$stripped"
-    unwrapped="$_CCM_UNWRAPPED" unwrap_c=$_CCM_UNWRAP_C
+    unwrapped="$_CCM_UNWRAPPED"
     if [[ "$unwrapped" != "$stripped" ]]; then
         first_sets=(${COMMIT_MESSAGE_SETS[@]+"${COMMIT_MESSAGE_SETS[@]}"}) first_dirs=(${COMMIT_MESSAGE_DIRS[@]+"${COMMIT_MESSAGE_DIRS[@]}"}) first_unres=(${COMMIT_MESSAGE_UNRESOLVED[@]+"${COMMIT_MESSAGE_UNRESOLVED[@]}"})
         nfirst=${#first_sets[@]} used=()
@@ -1338,8 +1352,15 @@ commit_inline_messages() {
                 used[j]=1 dup=1
                 break
             done
+            # The same commit re-read without the prefix words the rewrite cut off (`GIT_DIR=$(..) git
+            # -C rel commit`) keeps its message but not its directory: a second pass matches on the set alone.
+            for ((j = 0; !dup && j < nfirst; j++)); do
+                [[ -z "${used[j]:-}" && "${first_sets[j]}" == "${COMMIT_MESSAGE_SETS[k]}" ]] || continue
+                used[j]=1 dup=1
+            done
             ((dup)) && continue
-            if ((unwrap_c)); then COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1; fi
+            # Left over: seen only inside the opened-up text, cut off from any `cd` or prefix before it.
+            COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1
             first_sets+=("${COMMIT_MESSAGE_SETS[k]}"); first_dirs+=("${COMMIT_MESSAGE_DIRS[k]}"); first_unres+=("${COMMIT_MESSAGE_UNRESOLVED[k]}")
         done
         COMMIT_MESSAGE_SETS=(${first_sets[@]+"${first_sets[@]}"}) COMMIT_MESSAGE_DIRS=(${first_dirs[@]+"${first_dirs[@]}"}) COMMIT_MESSAGE_UNRESOLVED=(${first_unres[@]+"${first_unres[@]}"})

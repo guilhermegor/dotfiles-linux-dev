@@ -1438,6 +1438,23 @@ _msgs_of() {
     done
 }
 
+_answer_of() {
+    run bash -c 'source "$1"; command_has_git_commit "$2" || { echo miss; exit 0; }
+        echo "u=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED r=$COMMIT_COMMAND_GIT_DIR_REASON"
+        commit_inline_messages "$2"
+        for k in "${!COMMIT_MESSAGE_SETS[@]}"; do echo "set=${COMMIT_MESSAGE_SETS[k]}|${COMMIT_MESSAGE_DIRS[k]}|${COMMIT_MESSAGE_UNRESOLVED[k]}"; done' \
+        _ "$MATCHER" "$1" </dev/null
+}
+
+@test "#1177: a commit only the opened-up text holds lost its cd, and a re-read is one commit" {
+    _answer_of 'cd /r && FOO=$(git commit -m x)'
+    [ "$output" = $'u=1 r=substitution\nset=x||1' ]
+    _answer_of 'GIT_DIR=$(echo /o) git -C rel commit -m m'
+    [ "$output" = $'u=1 r=gitdir\nset=m||1' ]
+    _answer_of 'FOO=$(true) git -C /r commit -m m'
+    [ "$output" = $'u=0 r=\nset=m|/r|0' ]
+}
+
 @test "#1177: case arms, function bodies and coproc run the commit" {
     _both_see_each 'case x in x) git commit -m x;; esac' 'f() { git commit -m x; }; f' 'coproc git commit -m x'
     _msgs_of 'case x in x) git commit -m x;; esac'
@@ -1722,8 +1739,10 @@ _msgs_of() {
 
 @test "#1177: a cd inside a subshell substitution or -c string moves nothing outside it" {
     run bash -c 'source "$1"; c="$2"; command_has_git_commit "$c" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED"; commit_inline_messages "$c"; echo "n=${#COMMIT_MESSAGE_SETS[@]} dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" 'FOO=$(cd /x) BAR=$(git commit -m m) true' </dev/null
-    [ "${lines[0]}" = "dir=[] unres=0" ]
-    [ "${lines[1]}" = "n=1 dirs=[] unres=[0]" ]
+    # The commit is seen only inside a substitution, so it fails closed (round 10): the matcher does not
+    # track subshell scope, and `cd /r && BAR=$(git commit ..)` reads the same.
+    [ "${lines[0]}" = "dir=[] unres=1" ]
+    [ "${lines[1]}" = "n=1 dirs=[] unres=[1]" ]
     run bash -c 'source "$1"; c="$2"; commit_inline_messages "$c"; echo "n=${#COMMIT_MESSAGE_SETS[@]} dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "su -c 'cd /x'; git commit -m y" </dev/null
     [ "$output" = "n=1 dirs=[] unres=[0]" ]
 }
