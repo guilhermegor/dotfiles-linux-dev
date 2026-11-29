@@ -168,6 +168,16 @@ merged_pr_covers_head() {
 	return 1
 }
 
+# True when <ref> at <path> IS the head of some MERGED PR, whatever that PR's branch was
+# named: a harness branch pushed as `HEAD:refs/heads/<other>` (#1181) never matches by name,
+# and once origin deletes and prunes that branch nothing else ties the two together. Report
+# suppression only; worktree_prune.sh keeps the name-keyed test above for deletion.
+merged_pr_head_is() {
+	local head
+	head="$(git -C "$1" rev-parse "${3:-HEAD}" 2>/dev/null)" || return 1
+	cut -f2 <<<"$2" | grep -qxF -- "$head"
+}
+
 # True when every path the worktree at <path> changed since it forked from origin/<default>
 # is byte-identical on origin/<default> — the work shipped, however it was squashed.
 # `git cherry` compares per-commit patch-ids, so a multi-commit branch squash-merged into
@@ -182,6 +192,58 @@ branch_content_shipped() {
 		| xargs -0 git -C "$path" --literal-pathspecs diff --quiet "origin/$db" "$ref" -- 2>/dev/null
 }
 
+# True when some origin remote-tracking ref already contains <ref>: the commits were pushed,
+# whatever name they went under. A harness worktree on `worktree-agent-<id>` is published as
+# `git push origin HEAD:refs/heads/<type>/<N>-<slug>`, so origin/<branch> never exists and the
+# name-based oracle read an open PR's head as "never pushed" (dotfiles-linux-dev#1181).
+# Local only, no `gh` call, and only as fresh as the last fetch. A commit pushed since then is
+# reported (fails toward reporting), but a remote branch deleted since then keeps its tracking
+# ref until `fetch --prune`, so its commits read as pushed. It reads the default fetch refspec
+# only: a `--single-branch` clone has no other refs, so it finds nothing and keeps reporting.
+# Sets _HEAD_REMOTE_REFS to the containing refs, `origin/` stripped (`HEAD` for origin/HEAD),
+# refs whose tip IS <ref> first, so a message names the pushed branch, not a descendant.
+head_on_remote() {
+	_HEAD_REMOTE_REFS="$({ git -C "$1" for-each-ref --points-at "${2:-HEAD}" \
+		--format='%(refname:lstrip=3)' refs/remotes/origin
+	git -C "$1" for-each-ref --contains "${2:-HEAD}" \
+		--format='%(refname:lstrip=3)' refs/remotes/origin; } 2>/dev/null | awk '!seen[$0]++')"
+	[ -n "$_HEAD_REMOTE_REFS" ]
+}
+
+# Prints the first name in REFS (head_on_remote's list) when no PR has any of those names and
+# none is origin/HEAD or the default branch, so the commits went out under a name with no PR.
+# Returns 1, printing nothing, when the work shipped or some name has a PR.
+renamed_push_without_pr() {
+	local refs="$1" default_branch="$2" pr_branches="$3" r first=""
+	while IFS= read -r r; do
+		[ -n "$r" ] || continue
+		if [ "$r" = HEAD ] || [ "$r" = "$default_branch" ] \
+			|| grep -qxF -- "$r" <<<"$pr_branches"; then
+			return 1
+		fi
+		[ -n "$first" ] || first="$r"
+	done <<<"$refs"
+	[ -n "$first" ] || return 1
+	printf '%s' "$first"
+}
+
+# renamed_push_report LABEL GITHUB_OK DEFAULT_BRANCH PR_BRANCHES (after head_on_remote).
+# Forge readable: prints "<LABEL> pushed as <name> with NO PR" when no PR has that name.
+# Forge unreadable: a tracking ref outlives its deleted remote branch until `fetch --prune`,
+# so "pushed" is unproven and the line says the PR state is unknown. It stays out of the
+# RESUME list either way. Silent when the HEAD is on origin/HEAD or the default branch.
+renamed_push_report() {
+	local label="$1" github_ok="$2" default_branch="$3" pr_branches="$4" renamed
+	if [ "$github_ok" = "1" ]; then
+		renamed="$(renamed_push_without_pr "$_HEAD_REMOTE_REFS" "$default_branch" "$pr_branches")" \
+			&& printf '[fan-out] %s pushed as %s with NO PR\n' "$label" "$renamed"
+		return 0
+	fi
+	renamed="$(renamed_push_without_pr "$_HEAD_REMOTE_REFS" "$default_branch" "")" \
+		&& printf '[fan-out] %s on origin as %s, PR state unknown (forge unreadable)\n' "$label" "$renamed"
+	return 0
+}
+
 # Second pass (dotfiles-linux-dev#1080): local branches checked out in NO worktree. The
 # worktree walk never sees them, yet a killed agent's commits can sit on one (opendata-rfb:
 # local `main` held an unpushed scaffold commit while the walk printed dirty=0 unpushed=0).
@@ -192,10 +254,13 @@ branch_content_shipped() {
 # same test as the worktree pass. Whichever counted, a merged PR or content already on
 # origin/<default> settles it as shipped. Every undecidable step falls toward reporting.
 # Reported only, never added to the RESUME list: there is no agent worktree to SendMessage to.
-# $3 is the newline-delimited set of branches the walk already covered.
+# $3 is the newline-delimited set of branches the walk already covered. A branch with no
+# upstream whose head is on some origin ref went out under another name (#1181): with the
+# forge readable ($5=1) and no PR for any of those names, it is reported as such.
 fanout_unattached_branches() {
 	local cwd="$1" default_branch="$2" attached="$3" merged_heads="$4"
-	local b upstream track ref n msg
+	local github_ok="${5:-0}" pr_branches="${6:-}"
+	local b upstream track ref n msg renamed
 
 	# `~` separates the fields: git forbids it in ref names, unlike `|`. `lstrip=2`, not
 	# `short`: a tag named like the branch makes `short` print "heads/<b>".
@@ -212,6 +277,11 @@ fanout_unattached_branches() {
 			msg='not pushed'
 		else
 			[ -n "$default_branch" ] && [ "$b" != "$default_branch" ] || continue
+			merged_pr_head_is "$cwd" "$merged_heads" "$ref" && continue
+			if head_on_remote "$cwd" "$ref"; then
+				renamed_push_report "branch $b (no worktree):" "$github_ok" "$default_branch" "$pr_branches"
+				continue
+			fi
 			n="$(git -C "$cwd" cherry "origin/$default_branch" "$ref" 2>/dev/null | grep -c '^+')"
 			msg='never pushed — no upstream'
 		fi
@@ -246,7 +316,7 @@ fanout_primary_bare_check() {
 fanout_worktrees() {
 	local cwd="$1" github_ok="$2" json="$3"
 	local pr_branches="" merged_heads="" default_branch path="" branch="" name uncommitted ahead pushed
-	local has_upstream never_pushed
+	local has_upstream never_pushed renamed
 	local -a interrupted_names=()
 	local attached=$'\n'
 
@@ -306,9 +376,22 @@ fanout_worktrees() {
 				# (dotfiles-linux-dev#606). The forge settles that case — a MERGED PR for this branch
 				# whose headRefOid is the local HEAD (or contains it as an ancestor) shipped what is here. With the
 				# forge unreadable (github_ok=0) merged_heads is empty, so it keeps reporting.
+				# A HEAD already on some origin ref was pushed under another name (#1181): not
+				# "never pushed". With the forge readable it gets #457's NO-PR check, keyed by
+				# that name. A HEAD that IS a merged PR's head is settled by sha, whatever the
+				# PR's branch was called (its remote branch may be deleted and pruned by now).
+				# The string-only merged-PR tests run first, before the ref walk.
 				if [ "$has_upstream" = "0" ] && [ "$pushed" = "0" ] && [ -n "$branch" ] \
 					&& [ -n "$default_branch" ] && [ "$branch" != "$default_branch" ] \
-					&& ! merged_pr_covers_head "$path" "$branch" "$merged_heads"; then
+					&& { merged_pr_covers_head "$path" "$branch" "$merged_heads" \
+						|| merged_pr_head_is "$path" "$merged_heads"; }; then
+					:
+				elif [ "$has_upstream" = "0" ] && [ "$pushed" = "0" ] && [ -n "$branch" ] \
+					&& [ -n "$default_branch" ] && [ "$branch" != "$default_branch" ] \
+					&& head_on_remote "$path" HEAD; then
+					renamed_push_report "branch $branch" "$github_ok" "$default_branch" "$pr_branches"
+				elif [ "$has_upstream" = "0" ] && [ "$pushed" = "0" ] && [ -n "$branch" ] \
+					&& [ -n "$default_branch" ] && [ "$branch" != "$default_branch" ]; then
 					never_pushed="$(git -C "$path" cherry "origin/$default_branch" HEAD 2>/dev/null \
 						| grep -c '^+')"
 					[ -n "$never_pushed" ] || never_pushed=0
@@ -360,7 +443,8 @@ fanout_worktrees() {
 		esac
 	done < <(git -C "$cwd" worktree list --porcelain 2>/dev/null; printf '\n')
 
-	fanout_unattached_branches "$cwd" "$default_branch" "$attached" "$merged_heads"
+	fanout_unattached_branches "$cwd" "$default_branch" "$attached" "$merged_heads" \
+		"$github_ok" "$pr_branches"
 
 	if [ "${#interrupted_names[@]}" -gt 0 ]; then
 		local joined

@@ -300,6 +300,144 @@ make_unattached_commit() {
     [[ "$output" != *"branch sq1"* ]]
 }
 
+# --- dotfiles-linux-dev#1181: pushed under another name (`HEAD:refs/heads/<other>`) ---
+
+# A harness worktree on a no-upstream branch, one commit, published under another name.
+make_renamed_push_worktree() {
+    wtR="$BATS_TEST_TMPDIR/wtR"
+    git -C "$work" worktree add --quiet -b worktree-agent-r1 "$wtR" master
+    echo r1 >"$wtR/r1.txt"
+    git -C "$wtR" add r1.txt
+    git -C "$wtR" commit --quiet -m 'feat: add r1'
+    git -C "$wtR" push --quiet origin HEAD:refs/heads/fix/1-renamed
+}
+
+@test "no-upstream worktree pushed as HEAD:refs/heads/<other> is not reported" {
+    make_renamed_push_worktree
+    run fanout_worktrees "$work" 1 "$(pr_row OPEN fix/1-renamed "$(git -C "$wtR" rev-parse HEAD)")"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"worktree wtR"* ]]
+    [[ "$output" != *"RESUME"*"wtR"* ]]
+    [[ "$output" != *"branch worktree-agent-r1 pushed"* ]]
+}
+
+@test "no-upstream worktree pushed as HEAD:refs/heads/<other> with no PR is reported by that name" {
+    make_renamed_push_worktree
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch worktree-agent-r1 pushed as fix/1-renamed with NO PR"* ]]
+    [[ "$output" != *"worktree wtR: "*"never pushed"* ]]
+}
+
+@test "no-upstream worktree whose HEAD is already on origin/master is not reported" {
+    git -C "$work" worktree add --quiet -b worktree-agent-r3 "$BATS_TEST_TMPDIR/wtR3" master
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"worktree-agent-r3"* ]]
+    [[ "$output" != *"wtR3"* ]]
+}
+
+@test "with the forge unreadable a renamed push says PR state unknown, outside RESUME" {
+    make_renamed_push_worktree
+    run fanout_worktrees "$work" 0 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch worktree-agent-r1 on origin as fix/1-renamed, PR state unknown"* ]]
+    [[ "$output" != *"worktree-agent-r1 pushed as"* ]]
+    [[ "$output" != *"worktree wtR: "*"never pushed"* ]]
+    [[ "$output" != *"RESUME"*"wtR"* ]]
+}
+
+@test "a tracking ref left by a remote delete, not pruned, is still reported" {
+    make_renamed_push_worktree
+    git -C "$bare" branch --quiet -D fix/1-renamed
+    git -C "$work" rev-parse --verify --quiet refs/remotes/origin/fix/1-renamed
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch worktree-agent-r1 pushed as fix/1-renamed with NO PR"* ]]
+    run fanout_worktrees "$work" 0 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch worktree-agent-r1 on origin as fix/1-renamed, PR state unknown"* ]]
+}
+
+@test "no-upstream worktree whose HEAD is on no remote ref is still reported" {
+    make_renamed_push_worktree
+    echo r2 >"$wtR/r2.txt"
+    git -C "$wtR" add r2.txt
+    git -C "$wtR" commit --quiet -m 'feat: add r2 after the push'
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"worktree wtR: 2 commit(s) never pushed — no upstream"* ]]
+    [[ "$output" == *"RESUME"*"wtR"* ]]
+}
+
+@test "unattached no-upstream branch pushed as HEAD:refs/heads/<other> is not reported as never pushed" {
+    git -C "$work" branch --quiet noup6 master
+    make_unattached_commit noup6
+    git -C "$work" push --quiet origin refs/heads/noup6:refs/heads/fix/2-renamed
+    run fanout_worktrees "$work" 0 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch noup6 (no worktree): on origin as fix/2-renamed, PR state unknown"* ]]
+    [[ "$output" != *"branch noup6 (no worktree): "*"never pushed"* ]]
+    run fanout_worktrees "$work" 1 "$(pr_row OPEN fix/2-renamed "$(git -C "$work" rev-parse noup6)")"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"branch noup6"* ]]
+}
+
+@test "unattached no-upstream branch whose head is on no remote ref is still reported" {
+    git -C "$work" branch --quiet noup7 master
+    make_unattached_commit noup7
+    git -C "$work" push --quiet origin refs/heads/noup7:refs/heads/fix/3-renamed
+    tmp7="$BATS_TEST_TMPDIR/tmp-noup7-2"
+    git -C "$work" worktree add --quiet "$tmp7" noup7
+    echo later >"$tmp7/later.txt"
+    git -C "$tmp7" add later.txt
+    git -C "$tmp7" commit --quiet -m 'feat: commit after the push'
+    git -C "$work" worktree remove --force "$tmp7"
+    run fanout_worktrees "$work" 0 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch noup7 (no worktree): 2 commit(s) never pushed — no upstream"* ]]
+}
+
+@test "unattached no-upstream branch pushed under another name with no PR is reported by that name" {
+    git -C "$work" branch --quiet noup8 master
+    make_unattached_commit noup8
+    git -C "$work" push --quiet origin refs/heads/noup8:refs/heads/fix/4-renamed
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch noup8 (no worktree): pushed as fix/4-renamed with NO PR"* ]]
+    [[ "$output" != *"branch noup8 (no worktree): "*"never pushed"* ]]
+    run fanout_worktrees "$work" 1 "$(pr_row OPEN fix/4-renamed "$(git -C "$work" rev-parse noup8)")"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"branch noup8"* ]]
+}
+
+@test "renamed push squash-merged, its remote branch deleted and pruned, is not reported" {
+    make_renamed_push_worktree
+    headR="$(git -C "$wtR" rev-parse HEAD)"
+    git -C "$work" branch --quiet noup9 master
+    make_unattached_commit noup9
+    git -C "$work" push --quiet origin refs/heads/noup9:refs/heads/fix/5-renamed
+    headU="$(git -C "$work" rev-parse noup9)"
+    git -C "$work" push --quiet origin --delete fix/1-renamed fix/5-renamed
+    git -C "$work" fetch --quiet --prune origin
+    rows="$(printf '[{"number":9,"state":"MERGED","headRefName":"fix/1-renamed","headRefOid":"%s"},{"number":10,"state":"MERGED","headRefName":"fix/5-renamed","headRefOid":"%s"}]' "$headR" "$headU")"
+    run fanout_worktrees "$work" 1 "$rows"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"worktree wtR: "*"never pushed"* ]]
+    [[ "$output" != *"RESUME"*"wtR"* ]]
+    [[ "$output" != *"branch noup9"* ]]
+}
+
+@test "the NO-PR message names the pushed ref, not a descendant that sorts first" {
+    make_renamed_push_worktree
+    git -C "$wtR" commit --quiet --allow-empty -m 'chore: stacked on top'
+    git -C "$wtR" push --quiet origin HEAD:refs/heads/a-descendant
+    git -C "$wtR" reset --quiet --hard HEAD~1
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch worktree-agent-r1 pushed as fix/1-renamed with NO PR"* ]]
+}
+
 # --- dotfiles-linux-dev#1080 gap 2: phantom dirty index ---
 
 # Worktree wtS sits on branch stale1 at commit S1; a second (throwaway) worktree then
