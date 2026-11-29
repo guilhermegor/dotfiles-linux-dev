@@ -218,13 +218,30 @@ renamed_push_without_pr() {
 	while IFS= read -r r; do
 		[ -n "$r" ] || continue
 		if [ "$r" = HEAD ] || [ "$r" = "$default_branch" ] \
-			|| printf '%s\n' "$pr_branches" | grep -qxF -- "$r"; then
+			|| grep -qxF -- "$r" <<<"$pr_branches"; then
 			return 1
 		fi
 		[ -n "$first" ] || first="$r"
 	done <<<"$refs"
 	[ -n "$first" ] || return 1
 	printf '%s' "$first"
+}
+
+# renamed_push_report LABEL GITHUB_OK DEFAULT_BRANCH PR_BRANCHES (after head_on_remote).
+# Forge readable: prints "<LABEL> pushed as <name> with NO PR" when no PR has that name.
+# Forge unreadable: a tracking ref outlives its deleted remote branch until `fetch --prune`,
+# so "pushed" is unproven and the line says the PR state is unknown. It stays out of the
+# RESUME list either way. Silent when the HEAD is on origin/HEAD or the default branch.
+renamed_push_report() {
+	local label="$1" github_ok="$2" default_branch="$3" pr_branches="$4" renamed
+	if [ "$github_ok" = "1" ]; then
+		renamed="$(renamed_push_without_pr "$_HEAD_REMOTE_REFS" "$default_branch" "$pr_branches")" \
+			&& printf '[fan-out] %s pushed as %s with NO PR\n' "$label" "$renamed"
+		return 0
+	fi
+	renamed="$(renamed_push_without_pr "$_HEAD_REMOTE_REFS" "$default_branch" "")" \
+		&& printf '[fan-out] %s on origin as %s, PR state unknown (forge unreadable)\n' "$label" "$renamed"
+	return 0
 }
 
 # Second pass (dotfiles-linux-dev#1080): local branches checked out in NO worktree. The
@@ -262,9 +279,7 @@ fanout_unattached_branches() {
 			[ -n "$default_branch" ] && [ "$b" != "$default_branch" ] || continue
 			merged_pr_head_is "$cwd" "$merged_heads" "$ref" && continue
 			if head_on_remote "$cwd" "$ref"; then
-				[ "$github_ok" = "1" ] && renamed="$(renamed_push_without_pr \
-					"$_HEAD_REMOTE_REFS" "$default_branch" "$pr_branches")" \
-					&& printf '[fan-out] branch %s (no worktree): pushed as %s with NO PR\n' "$b" "$renamed"
+				renamed_push_report "branch $b (no worktree):" "$github_ok" "$default_branch" "$pr_branches"
 				continue
 			fi
 			n="$(git -C "$cwd" cherry "origin/$default_branch" "$ref" 2>/dev/null | grep -c '^+')"
@@ -374,10 +389,7 @@ fanout_worktrees() {
 				elif [ "$has_upstream" = "0" ] && [ "$pushed" = "0" ] && [ -n "$branch" ] \
 					&& [ -n "$default_branch" ] && [ "$branch" != "$default_branch" ] \
 					&& head_on_remote "$path" HEAD; then
-					if [ "$github_ok" = "1" ] && renamed="$(renamed_push_without_pr \
-						"$_HEAD_REMOTE_REFS" "$default_branch" "$pr_branches")"; then
-						printf '[fan-out] branch %s pushed as %s with NO PR\n' "$branch" "$renamed"
-					fi
+					renamed_push_report "branch $branch" "$github_ok" "$default_branch" "$pr_branches"
 				elif [ "$has_upstream" = "0" ] && [ "$pushed" = "0" ] && [ -n "$branch" ] \
 					&& [ -n "$default_branch" ] && [ "$branch" != "$default_branch" ]; then
 					never_pushed="$(git -C "$path" cherry "origin/$default_branch" HEAD 2>/dev/null \

@@ -337,12 +337,26 @@ make_renamed_push_worktree() {
     [[ "$output" != *"wtR3"* ]]
 }
 
-@test "the renamed-push check stays silent while the forge is unreadable" {
+@test "with the forge unreadable a renamed push says PR state unknown, outside RESUME" {
     make_renamed_push_worktree
     run fanout_worktrees "$work" 0 '[]'
     [ "$status" -eq 0 ]
-    [[ "$output" != *"worktree-agent-r1 pushed"* ]]
+    [[ "$output" == *"branch worktree-agent-r1 on origin as fix/1-renamed, PR state unknown"* ]]
+    [[ "$output" != *"worktree-agent-r1 pushed as"* ]]
     [[ "$output" != *"worktree wtR: "*"never pushed"* ]]
+    [[ "$output" != *"RESUME"*"wtR"* ]]
+}
+
+@test "a tracking ref left by a remote delete, not pruned, is still reported" {
+    make_renamed_push_worktree
+    git -C "$bare" branch --quiet -D fix/1-renamed
+    git -C "$work" rev-parse --verify --quiet refs/remotes/origin/fix/1-renamed
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch worktree-agent-r1 pushed as fix/1-renamed with NO PR"* ]]
+    run fanout_worktrees "$work" 0 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch worktree-agent-r1 on origin as fix/1-renamed, PR state unknown"* ]]
 }
 
 @test "no-upstream worktree whose HEAD is on no remote ref is still reported" {
@@ -356,11 +370,15 @@ make_renamed_push_worktree() {
     [[ "$output" == *"RESUME"*"wtR"* ]]
 }
 
-@test "unattached no-upstream branch pushed as HEAD:refs/heads/<other> is not reported" {
+@test "unattached no-upstream branch pushed as HEAD:refs/heads/<other> is not reported as never pushed" {
     git -C "$work" branch --quiet noup6 master
     make_unattached_commit noup6
     git -C "$work" push --quiet origin refs/heads/noup6:refs/heads/fix/2-renamed
     run fanout_worktrees "$work" 0 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch noup6 (no worktree): on origin as fix/2-renamed, PR state unknown"* ]]
+    [[ "$output" != *"branch noup6 (no worktree): "*"never pushed"* ]]
+    run fanout_worktrees "$work" 1 "$(pr_row OPEN fix/2-renamed "$(git -C "$work" rev-parse noup6)")"
     [ "$status" -eq 0 ]
     [[ "$output" != *"branch noup6"* ]]
 }
