@@ -397,7 +397,7 @@ _skip_prefix() {
             env) vals=' -u -C -S -a --unset --chdir --split-string --argv0 ' ;;
             sudo) vals=' -u -g -h -p -a -c -C -D -R -r -T -t -U --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from --command-timeout --login-class ' ;;
             doas) vals=' -a -u -C ' ;;
-            su) vals=' -c -g -G -s -w --command --session-command --group --supp-group --shell --whitelist-environment ' npos=1 ;;   # the user
+            su | runuser) vals=' -c -g -G -s -w --command --session-command --group --supp-group --shell --whitelist-environment ' npos=1 ;;   # the user
             script) vals=' -c -E -I -O -T -m -o -B --command --echo --log-in --log-out --log-io --log-timing --logging-format --timing --output-limit ' npos=1 ;;   # the file
             nice) vals=' -n --adjustment ' ;;
             ionice) vals=' -c -n -p -P -u --class --classdata --pid --pgid --uid ' ;;
@@ -649,7 +649,7 @@ _ccm_cut_string() {
 }
 
 # Words that may stand in front of a command: a wrapper, or a reserved word (see _unwrap_scan).
-_CCM_PFX_WORDS=' env sudo doas nice ionice time exec timeout xargs stdbuf taskset chrt flock strace setsid command builtin nohup coproc su script ! { if then do else elif while until '
+_CCM_PFX_WORDS=' env sudo doas nice ionice time exec timeout xargs stdbuf taskset chrt flock strace setsid command builtin nohup coproc su runuser script export local declare readonly typeset ! { if then do else elif while until '
 
 # _ccm_has_commit_in TEXT: true when a simple command of TEXT is a git commit. Leaves the
 # COMMIT_COMMAND_* answer of the caller alone.
@@ -726,17 +726,17 @@ _unwrap_scan() {
                     if [[ "$_CCM_PFX_WORDS" == *" $base "* ]]; then
                         ((head == 1)) && head=2
                     elif ((head == 1)); then head=0
-                    elif ((head == 2 && !wrap && !pvopt)) && [[ "$norm" != */* && ! "$norm" =~ ^[0-9]+$ && ! "$norm" =~ $_CCM_ASSIGN_RE ]]; then
+                    elif ((head == 2 && !wrap && !pvopt)) && [[ "$norm" != */* && ! "$norm" =~ ^[0-9] && ! "$norm" =~ $_CCM_ASSIGN_RE ]]; then
                         head=0   # `sudo echo su -c ..`: a bare word that is no option value or operand is the command
                     fi
                     case "$base" in
                         git | rtk) wrap=0 ;;
-                        su | flock | script) ((head == 2)) && wrap=1 ;;
+                        su | runuser | flock | script) ((head == 2)) && wrap=1 ;;
                     esac
                     pvopt=0
                 fi
-                if ((wrap)) && [[ "$rest" =~ ^(-[A-Za-z]*c[[:space:]]*|--command=|--command[[:space:]]+|--session-command[[:space:]]+)([\'\"]) ]]; then
-                    qc="${BASH_REMATCH[2]}" start=$((i + ${#BASH_REMATCH[0]}))
+                if ((wrap)) && [[ "$rest" =~ ^(-[A-Za-z]*c[[:space:]]*|--command=|--command[[:space:]]+|--session-command(=|[[:space:]]+))([\'\"]) ]]; then
+                    qc="${BASH_REMATCH[3]}" start=$((i + ${#BASH_REMATCH[0]}))
                     tail="${s:start}"
                     if _ccm_cut_string "$tail" "$qc"; then
                         len=$_CCM_CUT_LEN inner="$_CCM_CUT"
@@ -1248,27 +1248,30 @@ commit_inline_messages() {
     COMMIT_MESSAGE_SETS=()
     COMMIT_MESSAGE_DIRS=()
     COMMIT_MESSAGE_UNRESOLVED=()
-    local stripped unwrapped k j dup
-    local -a first_sets first_dirs first_unres
+    local stripped unwrapped k j dup nfirst
+    local -a first_sets first_dirs first_unres used
     stripped="$(printf '%s' "$1" | _strip_heredoc_bodies)"
     _for_each_command "$stripped" _collect_commit_messages
-    # A commit inside `FOO=$(..)` is a second reading (#1177); a set the first one holds is not repeated.
+    # A commit inside `FOO=$(..)` or a `-c` string is a second reading (#1177). It also re-reads every
+    # plain commit, so each of its sets first consumes ONE equal set of the first reading (a multiset,
+    # or `su -c 'git commit -m x; git commit -m x'` would collapse into one); what is left over came from
+    # inside the opened-up text. Only those leftovers lose their directory when a `-c` string holds a commit.
     _unwrap_exec "$stripped"
     unwrapped="$_CCM_UNWRAPPED"
     if [[ "$unwrapped" != "$stripped" ]]; then
         first_sets=(${COMMIT_MESSAGE_SETS[@]+"${COMMIT_MESSAGE_SETS[@]}"}) first_dirs=(${COMMIT_MESSAGE_DIRS[@]+"${COMMIT_MESSAGE_DIRS[@]}"}) first_unres=(${COMMIT_MESSAGE_UNRESOLVED[@]+"${COMMIT_MESSAGE_UNRESOLVED[@]}"})
+        nfirst=${#first_sets[@]} used=()
         COMMIT_MESSAGE_SETS=() COMMIT_MESSAGE_DIRS=() COMMIT_MESSAGE_UNRESOLVED=()
         _for_each_command "$unwrapped" _collect_commit_messages
         for k in "${!COMMIT_MESSAGE_SETS[@]}"; do
-            # a commit from a `-c` string has lost its outer directory (see command_has_git_commit); the
-            # mark goes on BEFORE the duplicate test, or an equal plain commit would swallow it
-            if ((_CCM_UNWRAP_C)); then COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1; fi
             dup=0
-            for j in "${!first_sets[@]}"; do
-                [[ "${first_sets[j]}" == "${COMMIT_MESSAGE_SETS[k]}" && "${first_dirs[j]}" == "${COMMIT_MESSAGE_DIRS[k]}" \
-                    && "${first_unres[j]}" == "${COMMIT_MESSAGE_UNRESOLVED[k]}" ]] && dup=1
+            for ((j = 0; j < nfirst; j++)); do
+                [[ -z "${used[j]:-}" && "${first_sets[j]}" == "${COMMIT_MESSAGE_SETS[k]}" && "${first_dirs[j]}" == "${COMMIT_MESSAGE_DIRS[k]}" ]] || continue
+                used[j]=1 dup=1
+                break
             done
             ((dup)) && continue
+            if ((_CCM_UNWRAP_C)); then COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1; fi
             first_sets+=("${COMMIT_MESSAGE_SETS[k]}"); first_dirs+=("${COMMIT_MESSAGE_DIRS[k]}"); first_unres+=("${COMMIT_MESSAGE_UNRESOLVED[k]}")
         done
         COMMIT_MESSAGE_SETS=(${first_sets[@]+"${first_sets[@]}"}) COMMIT_MESSAGE_DIRS=(${first_dirs[@]+"${first_dirs[@]}"}) COMMIT_MESSAGE_UNRESOLVED=(${first_unres[@]+"${first_unres[@]}"})

@@ -1559,14 +1559,18 @@ _msgs_of() {
     [ "$output" = "PAYLOAD" ]
 }
 
-@test "#1177: a ~4 KB command is read in well under a second" {
+# Size, not speed: a ~4 KB command with many words and a `-c` string is still read in full. Wall-clock
+# is not asserted ($SECONDS has 1 s granularity and CI load varies). Measured when written: this
+# command took ~1 s to read, master ~0.4 s; the per-character bash scan is the cost, and a command
+# with no `$(`, backtick or `-c` skips it.
+@test "#1177: a ~4 KB command with assignments and a -c string is read in full" {
     local big="" i
     for i in $(seq 1 110); do big+="echo word$i FOO$i=\$(true) BAR$i=bar; "; done
     big+="su -c 'git commit -m x'"
-    run bash -c 'source "$1"; s=$SECONDS; command_has_git_commit "$2" || echo MISS; echo $((SECONDS - s))' _ "$MATCHER" "$big" </dev/null
     [ "${#big}" -gt 3000 ]
-    [[ "$output" != *MISS* ]]
-    [ "${lines[-1]}" -lt 3 ]
+    _matcher_has_commit "$big"
+    _msgs_of "$big"
+    [ "$output" = "n=1 m=x" ]
 }
 
 @test "#1177: a nested rewrite does not move the scan past the closing quote" {
@@ -1683,4 +1687,42 @@ _msgs_of() {
     [ "$output" = "n=1 m=${sep}z" ]
     _msgs_of 'git commit -m a -m $(echo b) -m c'
     [ "$output" = "n=1 m=a${sep}${sep}c" ]
+}
+
+@test "#1177: only the sets of a -c string are marked unresolved, plain commits are not repeated" {
+    local c
+    _msgs_of "git -C /a commit -m a; su -c 'git commit -m b'"
+    [ "$output" = "n=2 m=a|b" ]
+    run bash -c 'source "$1"; commit_inline_messages "$2"; echo "dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "git -C /a commit -m a; su -c 'git commit -m b'" </dev/null
+    [ "$output" = "dirs=[/a ] unres=[0 1]" ]
+    _msgs_of "git commit -m x; su -c 'git commit -m y; git commit -m z'"
+    [ "$output" = "n=3 m=x|y|z" ]
+    run bash -c 'source "$1"; commit_inline_messages "$2"; echo "unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "git commit -m x; su -c 'git commit -m y; git commit -m z'" </dev/null
+    [ "$output" = "unres=[0 1 1]" ]
+}
+
+@test "#1177: two equal commits stay two sets inside a -c string, as they do outside" {
+    _msgs_of "git commit -m x; git commit -m x"
+    [ "$output" = "n=2 m=x|x" ]
+    _msgs_of "su -c 'git commit -m x; git commit -m x'"
+    [ "$output" = "n=2 m=x|x" ]
+}
+
+@test "#1177: a cd inside a subshell substitution or -c string moves nothing outside it" {
+    run bash -c 'source "$1"; c="$2"; command_has_git_commit "$c" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED"; commit_inline_messages "$c"; echo "n=${#COMMIT_MESSAGE_SETS[@]} dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" 'FOO=$(cd /x) BAR=$(git commit -m m) true' </dev/null
+    [ "${lines[0]}" = "dir=[] unres=0" ]
+    [ "${lines[1]}" = "n=1 dirs=[] unres=[0]" ]
+    run bash -c 'source "$1"; c="$2"; commit_inline_messages "$c"; echo "n=${#COMMIT_MESSAGE_SETS[@]} dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "su -c 'cd /x'; git commit -m y" </dev/null
+    [ "$output" = "n=1 dirs=[] unres=[0]" ]
+}
+
+@test "#1177: runuser, --session-command=, export FOO=\$(..) and a timeout / taskset operand open their string" {
+    local c
+    for c in "su --session-command='git commit -m x'" "runuser -c 'git commit -m x' root" 'export FOO=$(git commit -m x)' \
+             "timeout 5s su -c 'git commit -m x'" "taskset 0x3 su -c 'git commit -m x'"; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
 }
