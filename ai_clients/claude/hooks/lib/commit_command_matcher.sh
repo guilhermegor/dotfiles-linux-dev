@@ -97,9 +97,9 @@ _BOUNDARY=$'\x1f'
 # and the rest is tokenized again, so every command after it stays visible to the guards (they
 # over-read, never under-read). The shell itself would reject such a command anyway.
 _tokenize_segment() {
-    local segment="$1" split="${2:-}" nosub="${3:-}" char quote='' current='' started=0 i
+    local segment="$1" split="${2:-}" nosub="${3:-}" literal="${4:-}" char quote='' current='' started=0 i
     local qpos=0 qcur='' qn=0 prefix_words=() gt=0 prev_gt lt=0 prev_lt soft_keep=() sidx
-    local qlead=0 wexp=0 wuq=0 pwexp=0 pwuq=0 ldpos=-1 qfirst=-1 prefix_ql=() curq=0 sd=0 sbt=0 spos=0 scur="" sn=0 rtext rn amp amq=0 prev_amq
+    local qlead=0 wexp=0 wuq=0 pwexp=0 pwuq=0 ldpos=-1 qfirst=-1 prefix_ql=() curq=0 sd=0 sbt=0 pd=0 spos=0 scur="" sn=0 rtext rn amp amq=0 prev_amq
     _SEGMENT_WORDS=()
     _SEGMENT_SOFT=()
     _SEGMENT_QLEAD=()
@@ -120,6 +120,8 @@ _tokenize_segment() {
                 current+="$char"
                 [[ "$quote" == '"' && "$char" == [\$\`] ]] && wexp=1
             fi
+        elif [[ "$char" == "\\" && "${segment:i+1:1}" == $'\n' ]]; then
+            i=$((i + 1))   # a line continuation is removed by the shell: it quotes nothing (#1177)
         elif [[ "$char" == "\\" ]]; then
             ((started)) || qlead=1
             started=1 curq=1
@@ -146,7 +148,7 @@ _tokenize_segment() {
             started=1 amq=1
         elif [[ -n "$split" && ( "$char" == [\;\&\|] || "$char" == $'\n' ) ]]; then
             ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1; }
-            sd=0 sbt=0   # a boundary ends any `$(` tracking: what follows is a command again
+            sd=0 sbt=0 pd=0   # a boundary ends any `$(` tracking: what follows is a command again
             # A `|` right after an unquoted, unescaped `>` is the clobber redirect `>|`, not a pipe
             # (#1158). It still cuts here, as it always did; where it cut is kept out of band (word
             # index of the boundary) so _for_each_command can put the command back together. The
@@ -154,7 +156,13 @@ _tokenize_segment() {
             [[ "$char" == '|' ]] && ((prev_gt)) && _SEGMENT_SOFT+=("${#_SEGMENT_WORDS[@]}")
             _SEGMENT_WORDS+=("$_BOUNDARY")
             _SEGMENT_QLEAD+=(0)
-        elif [[ "$char" == [\<\>] ]] && ((started && !prev_gt && !prev_lt)) \
+        elif [[ -n "$split" && "$char" == ')' ]] && ((!sd && !sbt && !pd)); then
+            # An unquoted `)` ends a command too (#1177): `(git commit -m x)`, `case x in p) git commit`,
+            # `f() { git commit; }`. `;;` is already a boundary run. Segment mode never sees it.
+            ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1; }
+            _SEGMENT_WORDS+=("$_BOUNDARY")
+            _SEGMENT_QLEAD+=(0)
+        elif [[ -z "$literal" && "$char" == [\<\>] ]] && ((started && !prev_gt && !prev_lt)) \
              && { ((curq)) || [[ ! "$current" =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$ ]]; }; then
             # A redirect glued to the word before it (`git>f commit`, #1173): that word ends here, unless
             # it is an unquoted fd prefix (`2>f`, `{fd}>f`). A quoted empty word (`-C ''>f`) is a word of
@@ -179,6 +187,9 @@ _tokenize_segment() {
             [[ "$char" == '>' ]] && gt=1
             [[ "$char" == '<' ]] && lt=1
             [[ "$char" == '&' ]] && amq=1
+            # an unquoted `$(..)` / `$((..))` keeps its own parens: only a bare `)` is a boundary (#1177)
+            if [[ "$char" == '(' ]] && { ((pd)) || [[ "$current" == *'$(' ]]; }; then pd=$((pd + 1))
+            elif [[ "$char" == ')' ]] && ((pd)); then pd=$((pd - 1)); fi
             # `$(..)` / backticks in an assignment value (`FOO=$(a b) git commit`, #1173): their blanks
             # do not split the word. Only boundaries still cut inside, so a `;` in there stays a
             # command boundary exactly as before. Unbalanced at the end: fail closed, see below.
@@ -205,7 +216,7 @@ _tokenize_segment() {
         prefix_words=("${_SEGMENT_WORDS[@]:0:rn}")
         prefix_ql=("${_SEGMENT_QLEAD[@]:0:rn}")
         for sidx in ${_SEGMENT_SOFT[@]+"${_SEGMENT_SOFT[@]}"}; do ((sidx < rn)) && soft_keep+=("$sidx"); done
-        _tokenize_segment "$rtext" "$split" "$nosub"
+        _tokenize_segment "$rtext" "$split" "$nosub" "$literal"
         _SEGMENT_WORDS=("${prefix_words[@]}" "${_SEGMENT_WORDS[@]}")
         _SEGMENT_QLEAD=("${prefix_ql[@]}" "${_SEGMENT_QLEAD[@]}")
         for sidx in ${_SEGMENT_SOFT[@]+"${_SEGMENT_SOFT[@]}"}; do soft_keep+=("$((sidx + rn))"); done
@@ -282,6 +293,7 @@ _ccm_note_gitdir() {
 # A relative directory resolves against the one an earlier wrapper set; an absolute one replaces it.
 # `-S` also records the index of its option word, so the re-split can replace both option and value.
 _note_wrapper_value() {
+    (($4 >= 0)) || return 0   # INDEX -1: _unwrap_scan only asks whether the option takes the next word
     case "$1:$2" in
         env:-C | env:--chdir | sudo:-D | sudo:--chdir)
             _ccm_dir_word "$3" "$4"
@@ -316,6 +328,32 @@ _scan_wrapper_option() {
         else _CCM_PENDING=1 _CCM_POPT="-$ch"; fi
         return 0
     done
+}
+
+# _ccm_wrapper_spec NAME
+# Sets `_CCM_WVALS` (the options of wrapper NAME that take a value) and `_CCM_WNPOS` (how many operands
+# come before its command). Returns 1 when NAME is no wrapper. Shared by _skip_prefix and _unwrap_scan.
+_ccm_wrapper_spec() {
+    _CCM_WNPOS=0
+    case "$1" in
+        env) _CCM_WVALS=' -u -C -S -a --unset --chdir --split-string --argv0 ' ;;
+        sudo) _CCM_WVALS=' -u -g -h -p -a -c -C -D -R -r -T -t -U --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from --command-timeout --login-class ' ;;
+        doas) _CCM_WVALS=' -a -u -C ' ;;
+        su | runuser) _CCM_WVALS=' -c -g -G -s -w --command --session-command --group --supp-group --shell --whitelist-environment ' _CCM_WNPOS=1 ;;   # the user
+        script) _CCM_WVALS=' -c -E -I -O -T -m -o -B --command --echo --log-in --log-out --log-io --log-timing --logging-format --timing --output-limit ' _CCM_WNPOS=1 ;;   # the file
+        nice) _CCM_WVALS=' -n --adjustment ' ;;
+        ionice) _CCM_WVALS=' -c -n -p -P -u --class --classdata --pid --pgid --uid ' ;;
+        time) _CCM_WVALS=' -f -o --format --output ' ;;
+        exec) _CCM_WVALS=' -a ' ;;
+        timeout) _CCM_WVALS=' -s -k --signal --kill-after ' _CCM_WNPOS=1 ;;
+        xargs) _CCM_WVALS=' -a -d -E -I -L -n -P -s --arg-file --delimiter --max-args --max-procs --max-chars --process-slot-var ' ;;
+        stdbuf) _CCM_WVALS=' -i -o -e --input --output --error ' ;;
+        taskset | chrt) _CCM_WVALS='' _CCM_WNPOS=1 ;;   # the CPU mask / the priority
+        flock) _CCM_WVALS=' -w -E -c --timeout --conflict-exit-code --command ' _CCM_WNPOS=1 ;;   # the lock file
+        strace) _CCM_WVALS=' -o -e -p -P -s -u -E -a -b -S -U -X -O -I --output --trace --attach --string-limit --user --env --signal --abbrev --status --inject --fault ' ;;
+        setsid | command | builtin | nohup | coproc) _CCM_WVALS='' ;;
+        *) return 1 ;;
+    esac
 }
 
 # _skip_prefix I
@@ -382,23 +420,8 @@ _skip_prefix() {
             if [[ -z "$rest" ]]; then i=$((i + 1)); else _CMD_WORDS[i]="$rest"; fi
             continue
         fi
-        case "${w##*/}" in
-            env) vals=' -u -C -S -a --unset --chdir --split-string --argv0 ' ;;
-            sudo) vals=' -u -g -h -p -a -c -C -D -R -r -T -t -U --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from --command-timeout --login-class ' ;;
-            doas) vals=' -a -u -C ' ;;
-            nice) vals=' -n --adjustment ' ;;
-            ionice) vals=' -c -n -p -P -u --class --classdata --pid --pgid --uid ' ;;
-            time) vals=' -f -o --format --output ' ;;
-            exec) vals=' -a ' ;;
-            timeout) vals=' -s -k --signal --kill-after ' npos=1 ;;
-            xargs) vals=' -a -d -E -I -L -n -P -s --arg-file --delimiter --max-args --max-procs --max-chars --process-slot-var ' ;;
-            stdbuf) vals=' -i -o -e --input --output --error ' ;;
-            taskset | chrt) vals='' npos=1 ;;   # the CPU mask / the priority
-            flock) vals=' -w -E --timeout --conflict-exit-code ' npos=1 ;;   # the lock file
-            strace) vals=' -o -e -p -P -s -u -E -a -b -S -U -X -O -I --output --trace --attach --string-limit --user --env --signal --abbrev --status --inject --fault ' ;;
-            setsid | command | builtin | nohup) vals='' ;;
-            *) break ;;
-        esac
+        _ccm_wrapper_spec "${w##*/}" || break
+        vals="$_CCM_WVALS" npos=$_CCM_WNPOS
         wrap="${w##*/}" wseen=1
         _CCM_WBASE="$_CCM_WDIR" _CCM_WBASE_BAD=$_CCM_WDIR_BAD
         i=$((i + 1))
@@ -469,7 +492,8 @@ _ccm_try_split() {
     seg_w=(${_SEGMENT_WORDS[@]+"${_SEGMENT_WORDS[@]}"})
     seg_q=(${_SEGMENT_QLEAD[@]+"${_SEGMENT_QLEAD[@]}"})
     seg_s=(${_SEGMENT_SOFT[@]+"${_SEGMENT_SOFT[@]}"})
-    _tokenize_segment "$split_val"
+    # env -S splits on blanks and quotes only: `>` is text, not a redirection (#1177)
+    _tokenize_segment "$split_val" '' '' 1
     for k in "${!_SEGMENT_QLEAD[@]}"; do _SEGMENT_QLEAD[k]=$((_SEGMENT_QLEAD[k] & ~14)); done
     new_w=(${head_w[@]+"${head_w[@]}"} ${_SEGMENT_WORDS[@]+"${_SEGMENT_WORDS[@]}"} ${tail_w[@]+"${tail_w[@]}"})
     new_q=(${head_q[@]+"${head_q[@]}"} ${_SEGMENT_QLEAD[@]+"${_SEGMENT_QLEAD[@]}"} ${tail_q[@]+"${tail_q[@]}"})
@@ -590,6 +614,219 @@ _join_continuations() {
     sed -zE ':a; s/(^|[^\\])((\\\\)*)\\\n/\1\2/; ta'
 }
 
+# _ccm_close_subst TEXT
+# TEXT is what follows a `$(`. Sets `_CCM_SUB_INNER` to the text up to the matching `)` and
+# `_CCM_SUB_LEN` to its length with that `)`; a `(` / `)` inside quotes does not count (`$(git commit -m
+# "fix(x): y")`). Returns 1 when the `)` never comes.
+_ccm_close_subst() {
+    local t="$1" n=${#1} j=0 d=1 q='' c
+    while ((j < n)); do
+        c="${t:j:1}"
+        if [[ -n "$q" ]]; then
+            if [[ "$c" == "\\" && "$q" == '"' ]]; then j=$((j + 2)); continue; fi
+            [[ "$c" == "$q" ]] && q=''
+        else
+            case "$c" in
+                \\) j=$((j + 2)); continue ;;
+                "'" | '"') q="$c" ;;
+                '(') d=$((d + 1)) ;;
+                ')') d=$((d - 1)); if ((d == 0)); then _CCM_SUB_INNER="${t:0:j}" _CCM_SUB_LEN=$((j + 1)); return 0; fi ;;
+            esac
+        fi
+        j=$((j + 1))
+    done
+    return 1
+}
+
+# _ccm_cut_string TEXT QUOTE
+# TEXT starts just after an opening QUOTE. Sets `_CCM_CUT` to the string's content and `_CCM_CUT_LEN` to
+# its length in TEXT with the closing quote. A `"` string honours `\"` and `\\` (undone in the content);
+# a `'` string ends at the next `'`. Returns 1 when the closing quote never comes.
+_ccm_cut_string() {
+    local t="$1" qc="$2" j=0 n=${#1} c out=''
+    if [[ "$qc" == "'" ]]; then
+        [[ "$t" == *"'"* ]] || return 1
+        _CCM_CUT="${t%%"'"*}" _CCM_CUT_LEN=$((${#_CCM_CUT} + 1))
+        return 0
+    fi
+    while ((j < n)); do
+        c="${t:j:1}"
+        if [[ "$c" == "\\" && "${t:j+1:1}" == [\\\"\$\`] ]]; then out+="${t:j+1:1}"; j=$((j + 2)); continue; fi
+        if [[ "$c" == '"' ]]; then _CCM_CUT="$out" _CCM_CUT_LEN=$((j + 1)); return 0; fi
+        out+="$c"; j=$((j + 1))
+    done
+    return 1
+}
+
+# _ccm_cut_word TEXT
+# TEXT starts at a shell word. Sets `_CCM_CUT` to the word's value with its quoting removed and
+# `_CCM_CUT_LEN` to its length in TEXT. Returns 1 on an empty word or a quote that never closes.
+_ccm_cut_word() {
+    local t="$1" j=0 n=${#1} c out=''
+    while ((j < n)); do
+        c="${t:j:1}"
+        case "$c" in
+            "'" | '"') _ccm_cut_string "${t:j+1}" "$c" || return 1; out+="$_CCM_CUT"; j=$((j + 1 + _CCM_CUT_LEN)) ;;
+            \\) out+="${t:j+1:1}"; j=$((j + 2)) ;;
+            [[:space:]\;\&\|\(\)\<\>]) break ;;
+            *) out+="$c"; j=$((j + 1)) ;;
+        esac
+    done
+    ((j > 0)) || return 1
+    _CCM_CUT="$out" _CCM_CUT_LEN=$j
+}
+
+# Words that may stand in front of a command: a wrapper, or a reserved word (see _unwrap_scan).
+_CCM_PFX_WORDS=' env sudo doas nice ionice time exec timeout xargs stdbuf taskset chrt flock strace setsid command builtin nohup coproc su runuser script export local declare readonly typeset ! { if then do else elif while until '
+
+# _ccm_has_commit_in TEXT: true when a simple command of TEXT is a git commit. Leaves the
+# COMMIT_COMMAND_* answer of the caller alone.
+_ccm_has_commit_in() {
+    local sd="$COMMIT_COMMAND_GIT_DIR" su="$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" sr="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
+    _CCM_HIT=0
+    _for_each_command "$1" _note_commit_hit
+    COMMIT_COMMAND_GIT_DIR="$sd" COMMIT_COMMAND_GIT_DIR_UNRESOLVED="$su" COMMIT_COMMAND_GIT_DIR_REASON="$sr"
+    ((_CCM_HIT))
+}
+
+# _unwrap_exec COMMAND
+# Sets `_CCM_UNWRAPPED` to COMMAND with two shapes that run a command inside a word opened up into
+# `NAME= ; cmd ;` (#1177): the substitution of an assignment (`FOO=$(cmd)`, `FOO="$(cmd)"`, backticks),
+# and the quoted shell string of `su` / `flock` / `script` `-c STRING` (`--command STRING`), so each
+# command in it is read on its own. A reading to ADD to the as-written one, never to replace it.
+# Sets `_CCM_UNWRAP_C=1` when a `-c` string holds a git commit: it runs under the OUTER command's
+# directory, which the opened-up text no longer carries (see command_has_git_commit).
+# Quote-aware: text inside '..' or ".." is never opened up (`echo 'FOO=$(x)'` stays a mention).
+# ponytail: a backtick substitution ends at the next backtick (no nesting), and a `-c` string ends at
+# the next quote of its own kind. Upgrade to the tokenizer's `$(` tracking if a nested form hides a commit.
+_unwrap_exec() {
+    _CCM_UNWRAP_C=0
+    # the scan is a bash loop over every character: skip it when nothing in the text can be opened up,
+    # or when no `commit` word exists to find in it.
+    # ponytail: a commit word split by quotes (`co""mmit`) inside a `-c` string is then not opened.
+    if [[ "$1" != *commit* ]] || [[ "$1" != *'$('* && "$1" != *'`'* && ! "$1" =~ (^|[[:space:]])-[A-Za-z]*c|-command ]]; then
+        _CCM_UNWRAPPED="$1"
+        return 0
+    fi
+    _unwrap_scan "$1"
+}
+
+_unwrap_scan() {
+    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 head=1 skip=0 pvopt=0 len rest m name after inner dq start tail norm base
+    local cw='' cwvals='' npos=0   # the wrapper whose arguments are being read, its value options, its operands left
+    while ((i < n)); do
+        c="${s:i:1}"
+        if [[ -n "$q" ]]; then
+            if [[ "$c" == "\\" && "$q" == '"' ]]; then out+="${s:i:2}"; i=$((i + 2)); continue; fi
+            [[ "$c" == "$q" ]] && q=''
+            out+="$c"; i=$((i + 1)); continue
+        fi
+        # a line continuation is no word: `sudo \<NL> su -c '..'` is one command to the shell
+        if [[ "$c" == "\\" && "${s:i+1:1}" == $'\n' ]]; then i=$((i + 2)); continue; fi
+        # the apostrophe of `# don't` opens no quote: a comment runs to the end of its line
+        if ((ws)) && [[ "$c" == '#' ]]; then
+            while ((i < n)) && [[ "${s:i:1}" != $'\n' ]]; do i=$((i + 1)); done
+            continue
+        fi
+        # `$'it\'s'`: an ANSI-C string ends at the first `'` no backslash escapes
+        if [[ "$c" == '$' && "${s:i+1:1}" == "'" ]]; then
+            len=2
+            while ((i + len < n)) && [[ "${s:i+len:1}" != "'" ]]; do
+                [[ "${s:i+len:1}" == "\\" ]] && len=$((len + 1))
+                len=$((len + 1))
+            done
+            len=$((len + 1)); out+="${s:i:len}"; i=$((i + len)); ws=0; continue
+        fi
+        if ((ws)) && [[ "$c" != [[:space:]\;\&\|\(\)] ]]; then
+            rest="${s:i:256}"   # the regexes below need the word head only: a long tail made this quadratic
+            if [[ "$rest" =~ ^([0-9]+|\&)?(\>\>|\>\||\>\&|\<\<\<|\<\<|\<\&|\<\>|\>|\<) ]]; then
+                # a redirection is no command word; a bare one takes the NEXT word as its target
+                m="${BASH_REMATCH[0]}"
+                [[ "${rest:${#m}:1}" =~ ^[^[:space:]\;\&\|\(\)]$ ]] || skip=1
+            elif ((head)) && [[ "$rest" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then   # not in argument position
+                name="${BASH_REMATCH[0]}" after="${s:i+${#BASH_REMATCH[0]}}" dq=0 inner='' len=0
+                if [[ "$after" == '"'* ]]; then dq=1 after="${after:1}"; fi
+                if [[ "$after" == '$('* ]]; then
+                    if _ccm_close_subst "${after:2}"; then inner="$_CCM_SUB_INNER" len=$((2 + _CCM_SUB_LEN)); fi
+                elif [[ "$after" =~ ^\`([^\`]*)\` ]]; then
+                    inner="${BASH_REMATCH[1]}" len=${#BASH_REMATCH[0]}
+                fi
+                if ((len)); then
+                    _unwrap_scan "$inner"; inner="$_CCM_UNWRAPPED"   # `FOO=$(su -c '..')`: nested
+                    out+="$name ; $inner ;"
+                    i=$((i + ${#name} + dq + len))
+                    if ((dq)); then
+                        # `FOO="$(cmd)/sub"`: the quote goes on past the substitution, so keep it balanced
+                        if [[ "${s:i:1}" == '"' ]]; then i=$((i + 1)); else out+=' "' q='"'; fi
+                    fi
+                    ws=0; continue
+                fi
+            elif [[ "$rest" =~ ^(\\.|\'[^\']*\'|\"[^\"]*\"|[^[:space:]\;\&\|\(\)\'\"\\])+ ]]; then
+                norm="${BASH_REMATCH[0]//[\\\'\"]/}" base="${norm##*/}"
+                if ((skip)); then skip=0
+                elif [[ "$norm" == -* ]]; then
+                    # only an option of the wrapper's own table takes the next word (`env -i echo` does not)
+                    pvopt=1
+                    if [[ -n "$cw" ]]; then _scan_wrapper_option "$cw" "$cwvals" "$norm" -1; pvopt=$_CCM_PENDING; fi
+                else
+                    # a wrapper opens a string only in command position: `echo su -c '..'` mentions it. The
+                    # first word decides: a wrapper or reserved word lets every later word through (`env -C
+                    # /r flock /l -c '..'`), anything else (`echo`) closes the command to wrappers. A `git`
+                    # word is the command itself, so a `-c` after it is git's (`flock /l git -c k=v commit`).
+                    if ((pvopt)); then :   # the value of the option before
+                    elif [[ "$_CCM_PFX_WORDS" == *" $base "* ]]; then
+                        ((head == 1)) && head=2
+                        if ((head == 2)); then
+                            cw='' cwvals='' npos=0
+                            _ccm_wrapper_spec "$base" && cw="$base" cwvals="$_CCM_WVALS" npos=$_CCM_WNPOS
+                        fi
+                    elif ((head == 1)); then head=0
+                    elif ((head == 2 && npos > 0)); then npos=$((npos - 1))   # su's user, flock's lock file
+                    elif { ((head == 2)) && [[ "$cw" == flock ]]; } \
+                        || { ((head == 2 && !wrap)) && [[ "$norm" != */* && ! "$norm" =~ ^[0-9] && ! "$norm" =~ $_CCM_ASSIGN_RE ]]; }; then
+                        # `sudo echo su -c ..`: a bare word that is no option value or operand is the command.
+                        # After flock's lock file it always is (`flock /l grep -c '..'`): flock reads `-c` only
+                        # right after the file. su and script permute their options, so they stay open.
+                        head=0 wrap=0
+                    fi
+                    case "$base" in
+                        git | rtk) wrap=0 ;;
+                        su | runuser | flock | script) ((head == 2)) && wrap=1 ;;
+                    esac
+                    pvopt=0
+                fi
+                # The value is one shell WORD, however it is quoted: `'git '"commit"`, `git\ commit` and
+                # `git' commit'` all run `git commit`. An attached bare value (`-cgit`) is not read.
+                if ((wrap)) && [[ "$rest" =~ ^(-[A-Za-z]*c[[:space:]]*|--command=|--command[[:space:]]+|--session-command(=|[[:space:]]+)) ]] \
+                    && [[ "${BASH_REMATCH[0]}" == *[[:space:]=] || "${rest:${#BASH_REMATCH[0]}:1}" == [\'\"] ]]; then
+                    start=$((i + ${#BASH_REMATCH[0]}))
+                    tail="${s:start}"
+                    if _ccm_cut_word "$tail"; then
+                        len=$_CCM_CUT_LEN inner="$_CCM_CUT"
+                        _unwrap_scan "$inner"; inner="$_CCM_UNWRAPPED"
+                        _ccm_has_commit_in "$inner" && _CCM_UNWRAP_C=1   # the opened-up text: assignments inside count
+                        out+=" ; $inner ;"
+                        i=$((start + len))
+                        ws=0; continue
+                    fi
+                fi
+            fi
+        fi
+        # `>&2`, `<&3`, `&>f`: the `&` belongs to a redirection, it is no boundary
+        if [[ "$c" == '&' && ( "${out: -1}" == [\<\>] || "${s:i+1:1}" == '>' ) ]]; then
+            out+="$c"; i=$((i + 1)); ws=0; continue
+        fi
+        case "$c" in
+            \\) out+="${s:i:2}"; i=$((i + 2)); ws=0; continue ;;
+            "'" | '"') q="$c"; out+="$c"; i=$((i + 1)); ws=0; continue ;;
+            [\;\&\|$'\n'\(\)]) wrap=0 head=1 skip=0 ws=1 cw='' cwvals='' npos=0 pvopt=0; out+="$c"; i=$((i + 1)); continue ;;
+            [[:space:]]) ws=1; out+="$c"; i=$((i + 1)); continue ;;
+        esac
+        out+="$c"; i=$((i + 1)); ws=0
+    done
+    _CCM_UNWRAPPED="$out"
+}
+
 # command_has_git_commit COMMAND
 # Return 0 if any segment of COMMAND (split on &&, ||, ; and |) is a git-commit invocation;
 # return 1 otherwise. On a match, COMMIT_COMMAND_GIT_DIR holds that invocation's `-C` directory
@@ -597,6 +834,23 @@ _join_continuations() {
 # Two readings, a hit on EITHER counts: the text as written, and the text with every `\<NL>`
 # joined. Over-reading is the safe direction for a guard (see _join_continuations).
 command_has_git_commit() {
+    _command_has_git_commit "$1" || return 1
+    # A commit inside a `-c` string runs under the OUTER command's directory (`env -C /r flock l -c
+    # '..'`, `GIT_DIR=/o su -c '..'`), which the opened-up text no longer carries. One answer is published
+    # for the whole command, so it is not nameable here whichever commit came first (`git -C /a commit;
+    # su -c 'git commit'`), and a guard must fail closed (#1177). A commit only the opened-up reading
+    # sees (`cd /r && FOO=$(git commit ..)`) has lost the `cd` and prefix words before it the same way.
+    if ((COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then return 0; fi
+    # shellcheck disable=SC2034  # read by the hooks that source this file
+    if ((_CCM_CMD_UNWRAP_C)); then
+        COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=wrapper
+    elif ((_CCM_UNWRAP_HIT)); then
+        COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=substitution
+    fi
+    return 0
+}
+
+_command_has_git_commit() {
     local command="$1" segment reading joined
     joined="$(printf '%s' "$command" | _join_continuations)"
 
@@ -613,27 +867,45 @@ command_has_git_commit() {
     # shellcheck disable=SC2034  # read by the hooks that source this file
     COMMIT_COMMAND_GIT_DIR_REASON=''
     # The last two readings turn the clobber redirect `>|` into `>` (#1158): the `|` of `>|f git
-    # commit` is no pipe, but the split below cannot tell. Added to the first two, never instead.
-    # readings 3 and 4 also rewrite `>|` inside quotes: fine for this yes/no answer, never reuse
-    # them for message extraction.
+    # commit` is no pipe, but the split below cannot tell. Added to the others, never instead.
+    # They also rewrite `>|` inside quotes: fine for this yes/no answer, never reuse them for
+    # message extraction.
     local -a readings=("$command" "$joined")
+    local unwrapped stripped
+    # heredoc bodies are data: a `su -c '..'` line in a commit message must not open a wrapper
+    stripped="$(printf '%s' "$command" | _strip_heredoc_bodies)"
+    _unwrap_exec "$stripped"
+    unwrapped="$_CCM_UNWRAPPED" _CCM_CMD_UNWRAP_C=$_CCM_UNWRAP_C _CCM_UNWRAP_HIT=0   # read by command_has_git_commit
     if [[ "$command" == *'>|'* || "$joined" == *'>|'* ]]; then
         readings+=("${command//>|/>}" "${joined//>|/>}")
     fi
     for reading in "${readings[@]}"; do
-        while IFS= read -r segment; do
-            _segment_invokes_commit "$segment" && return 0
-        done <<< "$(printf '%s' "$reading" | sed -E 's/(&&|\|\||\|&|;|\|)/\n/g')"
+        _ccm_reading_hits "$reading" && return 0
     done
 
-    # Last reading, only for a command with `>|`: the quote-aware split reader, which knows a
-    # `>|` from a pipe by what the tokenizer saw (the rewrites above cannot tell `a\>|` from `>|`).
-    if [[ "$command" == *'>|'* ]]; then
-        _CCM_HIT=0
-        _for_each_command "$command" _note_commit_hit
-        ((_CCM_HIT)) && return 0
-    fi
+    # The quote-aware split reader, which knows a `>|` from a pipe by what the tokenizer saw (the
+    # rewrites above cannot tell `a\>|` from `>|`), and a `)` that ends a command (`case x in p) git
+    # commit;; esac`, `f() { git commit; }`, #1177) from a quoted one. It reads every character, so
+    # only text that names a commit at all, and without heredoc bodies, which are data.
+    [[ "$stripped" == *commit* ]] || return 1
+    _CCM_HIT=0
+    _for_each_command "$stripped" _note_commit_hit
+    ((_CCM_HIT)) && return 0
 
+    # Last, the opened-up reading: a hit only here is a commit whose context the rewrite cut off.
+    [[ "$unwrapped" != "$stripped" ]] && _ccm_reading_hits "$unwrapped" && _CCM_UNWRAP_HIT=1 && return 0
+    # The unwrap already found a commit in a -c string with the quote-aware reader (a `case` arm,
+    # a function body), which the line reader above cannot split: it is a commit all the same.
+    ((_CCM_CMD_UNWRAP_C)) && return 0
+    return 1
+}
+
+# _ccm_reading_hits TEXT: true when a segment of TEXT, split on the shell's list operators, is a commit.
+_ccm_reading_hits() {
+    local segment
+    while IFS= read -r segment; do
+        _segment_invokes_commit "$segment" && return 0
+    done <<< "$(printf '%s' "$1" | sed -E 's/(&&|\|\||\|&|;|\|)/\n/g')"
     return 1
 }
 
@@ -1044,6 +1316,7 @@ _collect_commit_messages() {
     ((${#msgs[@]})) || return 0
     COMMIT_MESSAGE_SETS+=("$(IFS="$_MSG_SEP"; printf '%s' "${msgs[*]}")")
     COMMIT_MESSAGE_DIRS+=("$COMMIT_COMMAND_GIT_DIR")
+    COMMIT_MESSAGE_UNRESOLVED+=("$COMMIT_COMMAND_GIT_DIR_UNRESOLVED")
 }
 
 # commit_inline_messages COMMAND
@@ -1051,12 +1324,51 @@ _collect_commit_messages() {
 # Fill the global array COMMIT_MESSAGE_SETS with one element per `git commit` in COMMAND (a script
 # body included) that carries inline -m messages: the messages joined by `_MSG_SEP` (\x1f). The
 # first message is the title, the rest are body paragraphs. COMMIT_MESSAGE_DIRS holds each commit's
-# `git -C` directory in the same order; COMMIT_COMMAND_GIT_DIR is preserved.
+# `git -C` directory and COMMIT_MESSAGE_UNRESOLVED its unresolved flag, index for index. The sets
+# of plain commits come in execution order; a commit opened from a substitution or a `-c` string
+# comes after them. COMMIT_COMMAND_GIT_DIR and its UNRESOLVED / REASON are preserved.
 commit_inline_messages() {
-    local saved_dir="$COMMIT_COMMAND_GIT_DIR"
+    local saved_dir="$COMMIT_COMMAND_GIT_DIR" saved_unres="${COMMIT_COMMAND_GIT_DIR_UNRESOLVED:-0}"
+    local saved_reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
     COMMIT_MESSAGE_SETS=()
     COMMIT_MESSAGE_DIRS=()
-    _for_each_command "$(printf '%s' "$1" | _strip_heredoc_bodies)" _collect_commit_messages
-    COMMIT_COMMAND_GIT_DIR="$saved_dir"
+    COMMIT_MESSAGE_UNRESOLVED=()
+    local stripped unwrapped k j dup nfirst
+    local -a first_sets first_dirs first_unres used
+    stripped="$(printf '%s' "$1" | _strip_heredoc_bodies)"
+    _for_each_command "$stripped" _collect_commit_messages
+    # A commit inside `FOO=$(..)` or a `-c` string is a second reading (#1177). It also re-reads every
+    # plain commit, so each of its sets first consumes ONE equal set of the first reading (a multiset,
+    # or `su -c 'git commit -m x; git commit -m x'` would collapse into one); what is left over came from
+    # inside the opened-up text, and loses its directory.
+    _unwrap_exec "$stripped"
+    unwrapped="$_CCM_UNWRAPPED"
+    if [[ "$unwrapped" != "$stripped" ]]; then
+        first_sets=(${COMMIT_MESSAGE_SETS[@]+"${COMMIT_MESSAGE_SETS[@]}"}) first_dirs=(${COMMIT_MESSAGE_DIRS[@]+"${COMMIT_MESSAGE_DIRS[@]}"}) first_unres=(${COMMIT_MESSAGE_UNRESOLVED[@]+"${COMMIT_MESSAGE_UNRESOLVED[@]}"})
+        nfirst=${#first_sets[@]} used=()
+        COMMIT_MESSAGE_SETS=() COMMIT_MESSAGE_DIRS=() COMMIT_MESSAGE_UNRESOLVED=()
+        _for_each_command "$unwrapped" _collect_commit_messages
+        for k in "${!COMMIT_MESSAGE_SETS[@]}"; do
+            dup=0
+            for ((j = 0; j < nfirst; j++)); do
+                [[ -z "${used[j]:-}" && "${first_sets[j]}" == "${COMMIT_MESSAGE_SETS[k]}" && "${first_dirs[j]}" == "${COMMIT_MESSAGE_DIRS[k]}" ]] || continue
+                used[j]=1 dup=1
+                break
+            done
+            # The same commit re-read without the prefix words the rewrite cut off (`GIT_DIR=$(..) git
+            # -C rel commit`) keeps its message but not its directory: a second pass matches on the set alone.
+            for ((j = 0; !dup && j < nfirst; j++)); do
+                [[ -z "${used[j]:-}" && "${first_sets[j]}" == "${COMMIT_MESSAGE_SETS[k]}" ]] || continue
+                used[j]=1 dup=1
+            done
+            ((dup)) && continue
+            # Left over: seen only inside the opened-up text, cut off from any `cd` or prefix before it.
+            COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1
+            first_sets+=("${COMMIT_MESSAGE_SETS[k]}"); first_dirs+=("${COMMIT_MESSAGE_DIRS[k]}"); first_unres+=("${COMMIT_MESSAGE_UNRESOLVED[k]}")
+        done
+        COMMIT_MESSAGE_SETS=(${first_sets[@]+"${first_sets[@]}"}) COMMIT_MESSAGE_DIRS=(${first_dirs[@]+"${first_dirs[@]}"}) COMMIT_MESSAGE_UNRESOLVED=(${first_unres[@]+"${first_unres[@]}"})
+    fi
+    # shellcheck disable=SC2034  # read by the hooks that source this file
+    COMMIT_COMMAND_GIT_DIR="$saved_dir" COMMIT_COMMAND_GIT_DIR_UNRESOLVED="$saved_unres" COMMIT_COMMAND_GIT_DIR_REASON="$saved_reason"
     return 0
 }

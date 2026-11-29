@@ -546,7 +546,7 @@ _source_found() {
     local c
     for c in '>o git commit -m x 2>|e' '2>&1 git commit -m x >|e' '>|f git commit -m x 2>|e'; do
         echo "case: $c"
-        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "sets=${#COMMIT_MESSAGE_SETS[@]}"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "sets=${#COMMIT_MESSAGE_SETS[@]}"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"sets=1"* ]]
     done
 }
@@ -635,7 +635,7 @@ _cd_dir_of() {
     local c
     for c in '>/dev/null echo git commit' 'git status >/dev/null' '>f cat git commit' '2>&1 echo "git commit"'; do
         echo "case: $c"
-        run bash -c 'source "$1" && command_has_git_commit "$2"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1" && command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
         [ "$status" -ne 0 ]
     done
 }
@@ -843,7 +843,7 @@ _inline_sets() {
     for c in 'command -v git commit -m x' 'command -p -v git commit -m x' 'command -V git commit' \
              'command -pv git commit' 'command >f -v git commit -m x'; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
         [ "$status" -ne 0 ]
         _split_run "$c"
         [[ "$output" != *SEEN* ]]
@@ -876,7 +876,7 @@ _inline_sets() {
              'env FOO=1 git status' 'command -v git commit' 'nice -n 1 echo git commit' \
              'FOO=1 echo git commit' 'git 2>f status'; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
         [ "$status" -ne 0 ]
         _split_run "$c"
         [[ "$output" != *SEEN* ]]
@@ -953,7 +953,7 @@ _both_see_each() {
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"dir=[$want]"* ]]
     done <<'CASES'
 env -C /tmp/r git commit -m x|/tmp/r
@@ -984,7 +984,7 @@ CASES
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"dir=[${want//@HOME@/$HOME}]"* ]]
     done <<'CASES'
 env -C "$PWD" git commit -m x|
@@ -1051,7 +1051,7 @@ CASES
 @test "GAP11 review: only an unquoted, unescaped & joins a glued >" {
     local c m
     for c in "git commit -m 'a&'>/dev/null" 'git commit -m a\&>/dev/null' 'git commit -m "a&">/dev/null'; do
-        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "m=${COMMIT_MESSAGE_SETS[0]}"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "m=${COMMIT_MESSAGE_SETS[0]}"' _ "$MATCHER" "$c" </dev/null
         echo "case: $c -> $output"
         [ "$output" = "m=a&" ]
     done
@@ -1066,7 +1066,7 @@ CASES
              'env -C /tmp git status' 'flock /tmp/l git log' 'echo commit' 'if true; then echo git commit; fi' \
              'FOO=$(a b) git status' 'chrt 10 echo git commit'; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
         [ "$status" -ne 0 ]
         _split_run "$c"
         [[ "$output" != *SEEN* ]]
@@ -1083,7 +1083,7 @@ _dir_cases() {
     local c want unres
     while IFS='|' read -r c want unres; do
         echo "case: $c"
-        run env HOME=/home/t bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=[$COMMIT_COMMAND_GIT_DIR_UNRESOLVED]"' _ "$MATCHER" "$c"
+        run env HOME=/home/t bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=[$COMMIT_COMMAND_GIT_DIR_UNRESOLVED]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"dir=[${want//@HOME@//home/t}] unres=[$unres]"* ]]
     done
 }
@@ -1207,7 +1207,7 @@ CASES
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "reason=[$COMMIT_COMMAND_GIT_DIR_REASON]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "reason=[$COMMIT_COMMAND_GIT_DIR_REASON]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"reason=[$want]"* ]]
     done <<'CASES'
 git -C "$X" commit -m x|expansion
@@ -1259,7 +1259,7 @@ CASES
     for c in 'git -C "$X" commit -m a >| /dev/null' 'git >| /dev/null -C "$X" commit -m a' \
              'git -C "$X" commit -m a >|f'; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=[$COMMIT_COMMAND_GIT_DIR_UNRESOLVED]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=[$COMMIT_COMMAND_GIT_DIR_UNRESOLVED]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"dir=[] unres=[1]"* ]]
     done
 }
@@ -1290,7 +1290,7 @@ CASES
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "reason=[$COMMIT_COMMAND_GIT_DIR_REASON]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "reason=[$COMMIT_COMMAND_GIT_DIR_REASON]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"reason=[$want]"* ]]
     done <<'CASES'
 sudo -u $USER git commit -m x|prefix
@@ -1347,7 +1347,7 @@ CASES
     local c want
     while IFS='|' read -r c want; do
         echo "case: $c"
-        run bash -c 'source "$1"; commit_source_dir "$2" file; echo "found=$COMMIT_SOURCE_FOUND dir=[$COMMIT_SOURCE_DIR]"' _ "$MATCHER" "$c"
+        run bash -c 'source "$1"; commit_source_dir "$2" file; echo "found=$COMMIT_SOURCE_FOUND dir=[$COMMIT_SOURCE_DIR]"' _ "$MATCHER" "$c" </dev/null
         [[ "$output" == *"$want"* ]]
     done <<'CASES'
 git --git-dir=/t/.git -C /t commit -F msg|found=0
@@ -1364,4 +1364,461 @@ git commit -F a; git --git-dir=/t/.git commit -F b|found=0
 git -C "$X" commit -F a; git commit -F /abs/b|found=0
 git commit -F a; git -C /t commit -F b|found=0
 CASES
+}
+
+# --- #1177: message reading and commit shapes still missed after #1174 / #1178 ----------------------
+
+# _msgs_of COMMAND: sets $output to "n=<sets> m=<sets joined with |>", stdin closed
+_msgs_of() {
+    run bash -c 'source "$1"; commit_inline_messages "$2"; echo "n=${#COMMIT_MESSAGE_SETS[@]} m=$(IFS="|"; echo "${COMMIT_MESSAGE_SETS[*]}")"' _ "$MATCHER" "$1" </dev/null
+}
+
+@test "#1177: a subshell paren is not part of the last message" {
+    _msgs_of '(git commit -m "feat: x")'
+    [ "$output" = "n=1 m=feat: x" ]
+    _msgs_of '(cd r && git commit -m y)'
+    [ "$output" = "n=1 m=y" ]
+    _msgs_of '(git commit -m "feat: x)")'
+    [ "$output" = "n=1 m=feat: x)" ]
+}
+
+@test "#1177: env -S keeps a > or < in the value, env only splits blanks and quotes" {
+    _msgs_of "env -S 'git commit -m a>b'"
+    [ "$output" = "n=1 m=a>b" ]
+    _msgs_of "env -S 'git commit -m a<b'"
+    [ "$output" = "n=1 m=a<b" ]
+}
+
+@test "#1177: an env -S commit followed by a second commit gives two message sets" {
+    _msgs_of "env -S 'git commit -m a'; git commit -m b"
+    [ "$output" = "n=2 m=a|b" ]
+}
+
+@test "#1177: a line continuation before a redirect leaves the redirect a redirect" {
+    _msgs_of $'git \\\n2>/dev/null commit -m x'
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of $'git -C /d \\\n2>/dev/null commit -m x'
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of $'git commit \\\n2>/dev/null -m x'
+    [ "$output" = "n=1 m=x" ]
+}
+
+@test "#1177: a commit inside an assignment's substitution is seen" {
+    local c
+    for c in 'FOO=$(git commit -m x)' 'FOO=`git commit -m x`' 'A=1 FOO=$(git commit -m x) true'; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+    done
+    _msgs_of 'FOO=$(git commit -m x)'
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of 'FOO=`git commit -m x`'
+    [ "$output" = "n=1 m=x" ]
+}
+
+@test "#1177: the -c shell string of flock, su and script is read as a command" {
+    local c
+    for c in "flock /tmp/l -c 'git commit -m x'" "su -c 'git commit -m x'" "script -c 'git commit -m x' /dev/null" \
+             "flock /tmp/l --command='git commit -m x'"; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: a -c value is one shell word, and a comment or \$'..' quote flips no quote state" {
+    local c
+    for c in "su -c 'git '\"commit -m x\"" "su -c git' commit -m x'" 'su -c git\ commit\ -m\ x' \
+             "sudo su -c 'git '\"commit -m x\"" $'# don\'t\nsu -c \'git commit -m x\'' \
+             "echo \$'it\\'s'; su -c 'git commit -m x'"; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+_answer_of() {
+    run bash -c 'source "$1"; command_has_git_commit "$2" || { echo miss; exit 0; }
+        echo "u=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED r=$COMMIT_COMMAND_GIT_DIR_REASON"
+        commit_inline_messages "$2"
+        for k in "${!COMMIT_MESSAGE_SETS[@]}"; do echo "set=${COMMIT_MESSAGE_SETS[k]}|${COMMIT_MESSAGE_DIRS[k]}|${COMMIT_MESSAGE_UNRESOLVED[k]}"; done' \
+        _ "$MATCHER" "$1" </dev/null
+}
+
+@test "#1177: a commit only the opened-up text holds lost its cd, and a re-read is one commit" {
+    _answer_of 'cd /r && FOO=$(git commit -m x)'
+    [ "$output" = $'u=1 r=substitution\nset=x||1' ]
+    _answer_of 'GIT_DIR=$(echo /o) git -C rel commit -m m'
+    [ "$output" = $'u=1 r=gitdir\nset=m||1' ]
+    _answer_of 'FOO=$(true) git -C /r commit -m m'
+    [ "$output" = $'u=0 r=\nset=m|/r|0' ]
+}
+
+@test "#1177: case arms, function bodies and coproc run the commit" {
+    _both_see_each 'case x in x) git commit -m x;; esac' 'f() { git commit -m x; }; f' 'coproc git commit -m x'
+    _msgs_of 'case x in x) git commit -m x;; esac'
+    [ "$output" = "n=1 m=x" ]
+}
+
+@test "#1177: a mention inside quotes still does not match" {
+    run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" 'echo "case x in x) git commit"' </dev/null
+    [ "$status" -ne 0 ]
+    run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "echo 'FOO=\$(git commit)'" </dev/null
+    [ "$status" -ne 0 ]
+}
+
+@test "#1177: an assignment substitution inside quotes is only text" {
+    local c
+    for c in "echo 'example FOO=\$(git commit -m x)'" "echo 'ex FOO=\`git commit -m x\`'"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
+        [ "$status" -ne 0 ]
+        _msgs_of "$c"
+        [ "$output" = "n=0 m=" ]
+    done
+}
+
+@test "#1177: a double-quoted assignment substitution runs the commit" {
+    local c
+    for c in 'FOO="$(git commit -m x)"' 'FOO="`git commit -m x`"'; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: a -c string with several commands reads each one, a quoted ; stays message text" {
+    _msgs_of "su -c 'echo ready; git commit -m x'"
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of "su -c 'git commit -m x; true'"
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of "su -c \"git commit -m 'a;b'; true\""
+    [ "$output" = "n=1 m=a;b" ]
+    _msgs_of "su -c 'git commit -m x'"
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of "flock /tmp/l -c 'git commit -m a; git commit -m b'"
+    [ "$output" = "n=2 m=a|b" ]
+}
+
+@test "#1177: a wrapper name in argument position opens nothing" {
+    local c
+    for c in "echo su -c 'git commit -m x'" "printf %s flock -c 'git commit -m x'" "echo --command 'git commit -m x'"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
+        [ "$status" -ne 0 ]
+        _msgs_of "$c"
+        [ "$output" = "n=0 m=" ]
+    done
+    _msgs_of "su -c 'git commit -m x'"
+    [ "$output" = "n=1 m=x" ]
+    _msgs_of "env -C /r flock /tmp/l -c 'git commit -m x'"
+    [ "$output" = "n=1 m=x" ]
+}
+
+@test "#1177: su --command STRING (blank-separated) is read like -c and --command=" {
+    local c
+    for c in "su --command 'git commit -m x'" "su -c 'git commit -m x'" "su --command='git commit -m x'" \
+             "flock /tmp/l --command 'git commit -m x'"; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: a commit inside a -c string inherits no outer directory, so it is unresolved" {
+    local c
+    for c in "env -C /repo flock /tmp/l -c 'git commit -m x'" "GIT_DIR=/o su -c 'git commit -m x'" \
+             "sudo -D /repo su -c 'git commit -m x'" "su -c 'git -C rel commit -m x'"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "$c" </dev/null
+        [ "$output" = "dir=[] unres=1 reason=wrapper" ]
+        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "$c" </dev/null
+        [ "$output" = "dirs=[] unres=[1]" ]
+    done
+    # a plain commit keeps resolved
+    run bash -c 'source "$1"; commit_inline_messages "$2"; echo "unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "git -C /abs commit -m x" </dev/null
+    [ "$output" = "unres=[0]" ]
+}
+
+@test "#1177: a quoted paren inside an assignment substitution neither hides nor truncates the commit" {
+    _msgs_of 'FOO=$(git commit -m "fix(hooks): x")'
+    [ "$output" = "n=1 m=fix(hooks): x" ]
+    _msgs_of 'FOO=$(git commit -m "a)b")'
+    [ "$output" = "n=1 m=a)b" ]
+    _matcher_has_commit 'FOO=$(git commit -m "fix(hooks): x")'
+}
+
+@test "#1177: a wrapper after a redirect, an escape or a quote opens its -c string, nested ones too" {
+    local c
+    for c in ">/dev/null su -c 'git commit -m x'" "2>&1 flock /l -c 'git commit -m x'" "> /dev/null su -c 'git commit -m x'" \
+             "\\su -c 'git commit -m x'" "\"su\" -c 'git commit -m x'" "'su' -c 'git commit -m x'" \
+             "FOO=\$(su -c 'git commit -m x')" "FOO=\"\$(flock /l -c 'git commit -m x')\""; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: any -c commit makes the whole answer unresolved, an absolute commit before it included" {
+    local c
+    for c in "git -C /abs commit -m a; su -c 'git commit -m b'" "su -c 'git -C /abs commit -m x'"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "$c" </dev/null
+        [ "$output" = "dir=[] unres=1 reason=wrapper" ]
+    done
+}
+
+@test "#1177: a -c that holds no commit leaves the answer alone, so does git's own -c" {
+    local c
+    for c in "git commit -m x; su -c 'true'" "flock /l git -c 'user.name=A B' commit -m x" "env -C /r echo su -c 'true'; git commit -m x"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED"' _ "$MATCHER" "$c" </dev/null
+        [ "$output" = "dir=[] unres=0" ]
+        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "$c" </dev/null
+        [ "$output" = "unres=[0]" ]
+    done
+}
+
+@test "#1177: the matcher never reads stdin, which carries the hook payload" {
+    run bash -c 'source "$1"; command_has_git_commit "su -c '"'"'git commit -m x'"'"'; git commit -m y"; commit_inline_messages "FOO=\$(git commit -m x); git commit -m y"; cat' _ "$MATCHER" < <(printf PAYLOAD)
+    [ "$output" = "PAYLOAD" ]
+}
+
+# Size, not speed: a ~4 KB command with many words and a `-c` string is still read in full. Wall-clock
+# is not asserted ($SECONDS has 1 s granularity and CI load varies). Measured when written: this
+# command took ~1 s to read, master ~0.4 s; the per-character bash scan is the cost, and a command
+# with no `$(`, backtick or `-c` skips it.
+@test "#1177: a ~4 KB command with assignments and a -c string is read in full" {
+    local big="" i
+    for i in $(seq 1 110); do big+="echo word$i FOO$i=\$(true) BAR$i=bar; "; done
+    big+="su -c 'git commit -m x'"
+    [ "${#big}" -gt 3000 ]
+    _matcher_has_commit "$big"
+    _msgs_of "$big"
+    [ "$output" = "n=1 m=x" ]
+}
+
+@test "#1177: a nested rewrite does not move the scan past the closing quote" {
+    local c="su -c 'A=\$(true)' \"x\"; su -c 'git commit -m y'"
+    _matcher_has_commit "$c"
+    _msgs_of "$c"
+    [ "$output" = "n=1 m=y" ]
+}
+
+@test "#1177: a commit inside an assignment inside a -c string makes the answer unresolved" {
+    local c="env -C /repo su -c 'X=\$(git commit -m x)'"
+    run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "$c" </dev/null
+    [ "$output" = "dir=[] unres=1 reason=wrapper" ]
+    run bash -c 'source "$1"; commit_inline_messages "$2"; echo "n=${#COMMIT_MESSAGE_SETS[@]} unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "$c" </dev/null
+    [ "$output" = "n=1 unres=[1]" ]
+}
+
+@test "#1177: text after a quoted substitution in the same quotes keeps the quote state" {
+    local c
+    for c in 'DIR="$(pwd)/sub"; su -c '"'git commit -m x'" 'DIR="a$(pwd)b$(date)c" su -c '"'git commit -m x'"; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: a -c commit with the same message as a plain one stays unresolved" {
+    _msgs_of "git commit -m x; su -c 'git commit -m x'"
+    [ "$output" = "n=2 m=x|x" ]
+    run bash -c 'source "$1"; commit_inline_messages "$2"; echo "unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "git commit -m x; su -c 'git commit -m x'" </dev/null
+    [ "$output" = "unres=[0 1]" ]
+}
+
+@test "#1177: both APIs fail closed on an absolute -C inside a -c string" {
+    local c
+    for c in "su -c 'git -C /abs commit -m x'" "GIT_DIR=/o su -c 'git -C /abs commit -m x'"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; commit_inline_messages "$2"; echo "dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "$c" </dev/null
+        [ "$output" = "dirs=[] unres=[1]" ]
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED"' _ "$MATCHER" "$c" </dev/null
+        [ "$output" = "dir=[] unres=1" ]
+    done
+}
+
+@test "#1177: an assignment-looking argument is not an assignment" {
+    _msgs_of 'git commit -m FOO=$(cmd)'
+    [ "$output" = "n=1 m=" ]
+}
+
+@test "#1177: a command word closes the wrapper scope, an option value or operand does not" {
+    local c
+    for c in "sudo echo su -c 'git commit -m x'" "if echo su -c 'git commit -m x'; then :; fi"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
+        [ "$status" -ne 0 ]
+    done
+    for c in "sudo -u root su -c 'git commit -m x'" "env -u X su -c 'git commit -m x'" "su root -c 'git commit -m x'" \
+             "nice -n 5 su -c 'git commit -m x'" "env -C /r FOO=1 flock /l -c 'git commit -m x'"; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: an escaped quote inside a double-quoted -c string is unescaped, not a cut" {
+    _msgs_of 'su -c "git commit -m \"a b\""'
+    [ "$output" = "n=1 m=a b" ]
+}
+
+@test "#1177: the positional of su and script is a user and a file, never the command" {
+    local c
+    for c in "script git commit -m x" "su git commit -m x"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
+        [ "$status" -ne 0 ]
+    done
+}
+
+@test "#1177: bundled, glued and long spellings of the -c option, blanks of any kind" {
+    local c
+    for c in "su -lc 'git commit -m x'" "su -c'git commit -m x'" "su --session-command 'git commit -m x'" \
+             "script -qc 'git commit -m x' /dev/null" $'flock\t/l\t-c \'git commit -m x\''; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: a ) boundary leaves no expansion or redirect state behind" {
+    run bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED"' _ "$MATCHER" '(echo $X *) && git -C /d commit -m ok' </dev/null
+    [ "$output" = "dir=[/d] unres=0" ]
+    _msgs_of '(echo $X > f) && git commit -m ok'
+    [ "$output" = "n=1 m=ok" ]
+}
+
+@test "#1177: env -S with a spaced redirect character passes it as an argument" {
+    _msgs_of "env -S 'git commit -m a > b'"
+    [ "$output" = "n=1 m=a" ]
+    _msgs_of "env -S 'git commit -m \"a > b\"'"
+    [ "$output" = "n=1 m=a > b" ]
+}
+
+@test "#1177: commit_source_dir never reads stdin either" {
+    run bash -c 'source "$1"; commit_source_dir "git -C /d commit -F x" file; cat' _ "$MATCHER" < <(printf PAYLOAD)
+    [[ "$output" == *PAYLOAD ]]
+}
+
+@test "#1177: an unquoted \$(..) / \$((..)) inside a word is no command boundary" {
+    local sep=$'\x1f'
+    _msgs_of 'git commit -m x$((1+2)) -m z'
+    [ "$output" = "n=1 m=${sep}z" ]
+    _msgs_of 'git commit -m a -m $(echo b) -m c'
+    [ "$output" = "n=1 m=a${sep}${sep}c" ]
+}
+
+@test "#1177: only the sets of a -c string are marked unresolved, plain commits are not repeated" {
+    local c
+    _msgs_of "git -C /a commit -m a; su -c 'git commit -m b'"
+    [ "$output" = "n=2 m=a|b" ]
+    run bash -c 'source "$1"; commit_inline_messages "$2"; echo "dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "git -C /a commit -m a; su -c 'git commit -m b'" </dev/null
+    [ "$output" = "dirs=[/a ] unres=[0 1]" ]
+    _msgs_of "git commit -m x; su -c 'git commit -m y; git commit -m z'"
+    [ "$output" = "n=3 m=x|y|z" ]
+    run bash -c 'source "$1"; commit_inline_messages "$2"; echo "unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "git commit -m x; su -c 'git commit -m y; git commit -m z'" </dev/null
+    [ "$output" = "unres=[0 1 1]" ]
+}
+
+@test "#1177: two equal commits stay two sets inside a -c string, as they do outside" {
+    _msgs_of "git commit -m x; git commit -m x"
+    [ "$output" = "n=2 m=x|x" ]
+    _msgs_of "su -c 'git commit -m x; git commit -m x'"
+    [ "$output" = "n=2 m=x|x" ]
+}
+
+@test "#1177: a cd inside a subshell substitution or -c string moves nothing outside it" {
+    run bash -c 'source "$1"; c="$2"; command_has_git_commit "$c" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED"; commit_inline_messages "$c"; echo "n=${#COMMIT_MESSAGE_SETS[@]} dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" 'FOO=$(cd /x) BAR=$(git commit -m m) true' </dev/null
+    # The commit is seen only inside a substitution, so it fails closed (round 10): the matcher does not
+    # track subshell scope, and `cd /r && BAR=$(git commit ..)` reads the same.
+    [ "${lines[0]}" = "dir=[] unres=1" ]
+    [ "${lines[1]}" = "n=1 dirs=[] unres=[1]" ]
+    run bash -c 'source "$1"; c="$2"; commit_inline_messages "$c"; echo "n=${#COMMIT_MESSAGE_SETS[@]} dirs=[${COMMIT_MESSAGE_DIRS[*]}] unres=[${COMMIT_MESSAGE_UNRESOLVED[*]}]"' _ "$MATCHER" "su -c 'cd /x'; git commit -m y" </dev/null
+    [ "$output" = "n=1 dirs=[] unres=[0]" ]
+}
+
+@test "#1177: runuser, --session-command=, export FOO=\$(..) and a timeout / taskset operand open their string" {
+    local c
+    for c in "su --session-command='git commit -m x'" "runuser -c 'git commit -m x' root" 'export FOO=$(git commit -m x)' \
+             "timeout 5s su -c 'git commit -m x'" "taskset 0x3 su -c 'git commit -m x'"; do
+        echo "case: $c"
+        _matcher_has_commit "$c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: a su -c line inside a heredoc body is data, the commit stays resolved" {
+    local c
+    c=$'git commit -F - <<\'EOF\'\nfix: x\n\nsu -c \'git commit -m x\'\nEOF'
+    run bash -c 'source "$1"; command_has_git_commit "$2"; echo "rc=$? unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "$c" </dev/null
+    [ "$output" = "rc=0 unres=0 reason=" ]
+}
+
+@test "#1177: commit_inline_messages keeps the wrapper answer of command_has_git_commit" {
+    run bash -c 'source "$1"; command_has_git_commit "$2"; commit_inline_messages "$2"; echo "unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "su -c 'git commit -m x'" </dev/null
+    [ "$output" = "unres=1 reason=wrapper" ]
+}
+
+@test "#1177: text with no commit word skips the unwrap scan" {
+    run bash -c 'source "$1"; _unwrap_exec "$2"; [ "$_CCM_UNWRAPPED" = "$2" ] && echo same' _ "$MATCHER" "FOO=\$(date) bash -c 'echo hi'" </dev/null
+    [ "$output" = "same" ]
+}
+
+@test "#1177: the matcher is safe under set -u, and a wrapper answer does not leak into the next call" {
+    run bash -uc 'source "$1"; command_has_git_commit "su -c '"'"'git commit -m x'"'"'; FOO=\$(git commit -m y)"; echo "a=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED/$COMMIT_COMMAND_GIT_DIR_REASON"; commit_inline_messages "su -c '"'"'git commit -m x'"'"'"; command_has_git_commit "git commit -m z"; echo "b=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED/$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" </dev/null
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "a=1/wrapper" ]
+    [ "${lines[1]}" = "b=0/" ]
+}
+
+@test "#1177: a line continuation before a wrapper keeps its -c string open" {
+    local c
+    for c in $'sudo \\\n  su -c \'git commit -m x\'' $'nice -n 5 \\\nsu -c \'git commit -m x\'' \
+             $'env -C /r \\\n  flock /l -c \'git commit -m x\''; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "$c" </dev/null
+        [ "$output" = "unres=1 reason=wrapper" ]
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: the command after flock's lock file, or after a no-value option, closes the wrapper" {
+    local c
+    for c in "flock /tmp/l grep -c 'git commit' log" "flock /l wc -c 'git commit'" \
+             "flock /l python3 -c 'print(\"git commit\")'" "env -i echo su -c 'git commit -m x'"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
+        [ "$status" -ne 0 ]
+        _msgs_of "$c"
+        [ "$output" = "n=0 m=" ]
+    done
+    # flock's own options and lock file still lead to its -c
+    for c in "flock -w 5 /l -c 'git commit -m x'" "flock -n /l -c 'git commit -m x'" "env -i su -c 'git commit -m x'"; do
+        echo "case: $c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: a commit only the quote-aware reader sees inside a -c string is still a commit" {
+    run bash -c 'source "$1"; command_has_git_commit "$2" && echo "u=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED r=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "su -c 'case x in x) git commit -m x;; esac'" </dev/null
+    [ "$status" -eq 0 ]
+    [ "$output" = "u=1 r=wrapper" ]
+    # A function body was already caught (an unquoted `}` reads as a prefix word): unresolved either way.
+    run bash -c 'source "$1"; command_has_git_commit "$2" && echo "u=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED"' _ "$MATCHER" "su -c 'f() { git commit -m x; }; f'" </dev/null
+    [ "$output" = "u=1" ]
+    run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "su -c 'case x in x) echo commit;; esac'" </dev/null
+    [ "$status" -ne 0 ]
 }
