@@ -20,7 +20,8 @@ setup() {
     export HOME="$TEST_TMP/home"                    # Qwen's dir is plain $HOME/.qwen
     export COPILOT_HOME="$TEST_TMP/dot-copilot"
     export KIMI_CODE_HOME="$TEST_TMP/dot-kimi-code"
-    mkdir -p "$HOME"
+    export CLAUDE_GUARD_DOTFILES_DIR="$TEST_TMP/src"  # an empty checkout: no public sources
+    mkdir -p "$HOME" "$CLAUDE_GUARD_DOTFILES_DIR"
 }
 
 teardown() {
@@ -228,7 +229,13 @@ write_include() {
     export CLAUDE_GUARD_DOTFILES_DIR="$TEST_TMP/src"
     mkdir -p "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/skills" "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/commands"
     touch "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/skills/public.md" "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/commands/pub.md"
-    write_include "/skills/" "/commands/"
+    mkdir -p "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/agents"
+    touch "$CLAUDE_GUARD_DOTFILES_DIR/ai_clients/claude/agents/helper.md"
+    write_include "/skills/" "/commands/" "/agents/"
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/agents/helper.md"
+    [ "$status" -eq 2 ]
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/agents/mine.md"
+    [ "$status" -eq 0 ]
     run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/public/SKILL.md"
     [ "$status" -eq 2 ]
     run run_guard "Edit" "$CLAUDE_CONFIG_DIR/commands/pub.md"
@@ -250,5 +257,22 @@ write_include() {
     cp "$GUARD" "$TEST_TMP/hooks/"
     write_include "/skills/example-private/"
     run bash -c 'payload() { jq -nc --arg p "$1" "{tool_name:\"Write\",tool_input:{file_path:\$p}}"; }; payload "$2" | "$1"' _ "$TEST_TMP/hooks/claude_artifact_source_guard.sh" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 2 ]
+}
+
+@test "a listed skill is blocked when the dotfiles checkout cannot be read" {
+    write_include "/skills/example-private/"
+    CLAUDE_GUARD_DOTFILES_DIR="$TEST_TMP/no-such-checkout" run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 2 ]
+    unset CLAUDE_GUARD_DOTFILES_DIR   # the unrendered @DOTFILES_DIR@ placeholder
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/SKILL.md"
+    [ "$status" -eq 2 ]
+}
+
+@test "a .. path out of a listed skill is folded before the include check" {
+    write_include "/skills/example-private/"
+    run run_guard "Write" "$CLAUDE_CONFIG_DIR/skills/example-private/../../hooks/x.sh"
+    [ "$status" -eq 2 ]
+    run run_guard "Edit" "$CLAUDE_CONFIG_DIR/skills/example-private/../other/SKILL.md"
     [ "$status" -eq 2 ]
 }

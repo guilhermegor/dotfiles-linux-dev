@@ -1202,8 +1202,9 @@ compares source to live, so a live-only private skill is never flagged.
 an entry is writable live through Write/Edit, but only under `skills/`, `commands/` or `agents/`,
 and never when the dotfiles checkout has a public source for it. `hooks/`, `rules/` and
 `CLAUDE.md` are never exempt, and the include file itself is blocked for Write/Edit: it decides
-what the guard exempts, so the owner writes it from a terminal. A missing include file or lib
-blocks as before.
+what the guard exempts, so the owner appends to it from a terminal (Bash can still write it, as it
+can write `skills/` itself). A missing include file or lib, or a dotfiles checkout it cannot read
+(placeholder unrendered, checkout moved), blocks as before.
 Tests: `tests/ai_state_include.bats`, `tests/claude_artifact_source_guard.bats`.
 
 **`issue-trackers.conf` lives in the state repo**, not here: it is owner-specific

@@ -62,8 +62,10 @@ normalize_path() {
 # The dotfiles checkout, rendered at install; the override exists for the bats suite.
 DOTFILES_SRC="${CLAUDE_GUARD_DOTFILES_DIR:-@DOTFILES_DIR@}"
 
-# Succeeds when <rel> (skills/<name>/..., commands/<name>.md, agents/<name>.md) has a public source.
+# Succeeds when <rel> (skills/<name>/..., commands/<name>.md, agents/<name>.md) has a public source,
+# or when the checkout cannot be read (placeholder left unrendered, checkout moved): fail closed.
 public_counterpart() {
+    [[ -d "$DOTFILES_SRC" ]] || return 0
     local type="${1%%/*}" name="${1#*/}"
     name="${name%%/*}"
     name="${name%.md}"
@@ -97,13 +99,14 @@ private_include_covers() {
     return 1
 }
 
-# The include list decides what this guard exempts, so only the owner writes it, from a terminal.
+# The include list decides what this guard exempts, so it is not written through Write/Edit; the
+# owner appends to it from a terminal. (Bash can still write it, as it can write skills/ itself.)
 block_include_file() {
     {
         echo "BLOCKED: $1 widens what claude_artifact_source_guard lets be written live, so an agent"
         echo "does not edit it. The owner writes it from a terminal, e.g. type in the prompt:"
         echo
-        echo "  ! printf '%s\\n' /skills/<name>/ >> $1"
+        echo "  ! printf '%s\\n' /skills/<name>/ >> '$1'"
     } >&2
     exit 2
 }
