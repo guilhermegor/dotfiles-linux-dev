@@ -1834,8 +1834,10 @@ _where() {
     [ "$output" = "dir=[/r] unres=0 reason=" ]
     _where '(cd /r && git commit -m y)'
     [ "$output" = "dir=[/r] unres=0 reason=" ]
+    # `cd /r; git commit` was asserted as /r here at first. That expectation was wrong (thread 4 of
+    # the review): a failed cd still runs the commit where the shell was, so `;` makes it unresolved.
     _where 'cd /r; git commit -m y'
-    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    [ "$output" = "dir=[] unres=1 reason=cd" ]
 }
 
 @test "#1179: cd composes: relative steps join, -C applies under the cd" {
@@ -1935,4 +1937,153 @@ _where() {
 @test "#1179: a pipe AFTER the commit does not make an earlier cd unresolved" {
     _where 'cd /r && git commit -m y | cat'
     [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
+
+# --- #1179 review round: conditional cd, CDPATH, `..`, failed cd, hidden second commit ---------------
+
+_unres_cd() {
+    local c
+    for c in "$@"; do
+        _where "$c"
+        [ "$output" = "dir=[] unres=1 reason=cd" ] || { echo "$c -> $output"; return 1; }
+    done
+}
+
+@test "#1179 thread 1: a cd an earlier && / || of its list can skip is unresolved" {
+    _unres_cd 'false && cd /clean; git commit -m x' \
+              'test -d /a && cd /a; git commit -m y' \
+              'false && { cd /a; }; git commit -m y' \
+              'true && cd /a && git commit -m y' \
+              'false || cd /a && git commit -m y'
+}
+
+@test "#1179 thread 1: a cd that leads into the commit through && stays resolved" {
+    _where 'cd /r && git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    _where 'cd /r && git add . && git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
+
+@test "#1179 thread 2: CDPATH makes a relative cd operand unresolved, an absolute one stays" {
+    _unres_cd 'CDPATH=/x; cd app && git commit -m x' \
+              'CDPATH=/x cd app && git commit -m x' \
+              'export CDPATH=/x && cd app && git commit -m x'
+    _where 'CDPATH=/x; cd /r && git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
+
+@test "#1179 thread 2: a CDPATH in the hook environment makes a relative cd unresolved" {
+    run env CDPATH=/x bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=${COMMIT_COMMAND_GIT_DIR_REASON:-}"' _ "$MATCHER" 'cd app && git commit -m x' </dev/null
+    [ "$output" = "dir=[] unres=1 reason=cd" ]
+    run env CDPATH=/x bash -c 'source "$1"; command_has_git_commit "$2" && echo "dir=[$COMMIT_COMMAND_GIT_DIR] unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED"' _ "$MATCHER" 'cd /r && git commit -m x' </dev/null
+    [ "$output" = "dir=[/r] unres=0" ]
+}
+
+@test "#1179 thread 3: cd folds . and .. lexically, as bash -L does" {
+    _where 'cd /safe/link/.. && git commit -m x'
+    [ "$output" = "dir=[/safe] unres=0 reason=" ]
+    _where 'cd /a/./b/../c && git commit -m x'
+    [ "$output" = "dir=[/a/c] unres=0 reason=" ]
+    _where 'cd /a && cd .. && git commit -m x'
+    [ "$output" = "dir=[/] unres=0 reason=" ]
+}
+
+@test "#1179 thread 3: a .. with no known base, or under set -P, is unresolved" {
+    _unres_cd 'cd a/../b && git commit -m x' \
+              'set -P; cd /a/.. && git commit -m x' \
+              'set -o physical; cd /a/.. && git commit -m x'
+}
+
+@test "#1179 thread 4: a cd joined to the commit by ; or a newline is unresolved" {
+    _unres_cd 'cd /missing; git commit -m x' \
+              $'cd /missing\ngit commit -m x' \
+              'cd /missing && true; git commit -m x' \
+              'cd /missing || echo no; git commit -m x'
+}
+
+@test "#1179 thread 4: cd X || exit leaves the commit resolved" {
+    _where 'cd /r || exit 1; git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    _where 'cd /r || return; git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
+
+@test "#1179 thread 5: a second commit spelled with quotes or a backslash is still walked" {
+    _where 'git -C /a commit -m x && git -C /b co""mmit -m y'
+    [ "$output" = "dir=[] unres=1 reason=multiple" ]
+    _where 'git -C /a commit -m x && git -C /b co\mmit -m y'
+    [ "$output" = "dir=[] unres=1 reason=multiple" ]
+}
+
+@test "#1179 review: a { } group in a pipeline or the background is a subshell" {
+    _where '{ cd /a; } | cat; git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where '{ cd /a; } & git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where 'true | { cd /a; }; git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _unres_cd '{ cd /a; }; git commit -m y'
+}
+
+@test "#1179 review: builtin, command and time before cd are a cd" {
+    local w
+    for w in builtin command time 'command --' 'time -p'; do
+        _where "$w cd /a && git commit -m y"
+        [ "$output" = "dir=[/a] unres=0 reason=" ] || { echo "$w -> $output"; return 1; }
+    done
+}
+
+@test "#1179 review: a case pattern ) does not pop the subshell stack" {
+    _unres_cd '(cd /a; case x in p) git commit -m y;; esac)'
+}
+
+@test "#1179 review: nested and empty groups keep the stack straight" {
+    _where '(cd /a; (cd b)) && git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where '((true)); cd /a && git commit -m y'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+    _where '(cd /a && (cd b && git commit -m y))'
+    [ "$output" = "dir=[/a/b] unres=0 reason=" ]
+}
+
+@test "#1179 review: a tab in the directory is kept" {
+    local c
+    printf -v c "cd '/a\tb' && git commit -m y"
+    _where "$c"
+    [ "$output" = "$(printf 'dir=[/a\tb] unres=0 reason=')" ]
+}
+
+@test "#1179 review: the false positives that were cheap to avoid stay resolved" {
+    _where 'sleep 1 & cd /a && git commit -m y'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+    _where 'if x; then :; fi; cd /a && git commit -m y'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+    _where 'cd /a || exit 1; git commit -m y'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+}
+
+@test "#1179 review: an absolute -C does not care about an unreadable cd" {
+    _where 'cd $X && git -C /abs commit -m y'
+    [ "$output" = "dir=[/abs] unres=0 reason=" ]
+}
+
+@test "#1179 review: an unresolved answer of the matcher survives the walk" {
+    _where 'cd /a && GIT_DIR=/o git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=gitdir" ]
+}
+
+@test "#1179 review: no-commit walk reports env, not cd, for an exported variable" {
+    _where 'echo x >|f; export GIT_INDEX_FILE=/i; git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=env" ]
+}
+
+@test "#1179 review: boundary flags never collide with a word's own flag bits" {
+    run bash -c 'source "$1"; _tokenize_segment "$2" split; for i in "${!_SEGMENT_WORDS[@]}"; do if [[ "${_SEGMENT_WORDS[i]}" == "$_BOUNDARY" ]]; then echo "b${_SEGMENT_QLEAD[i]}"; else echo "w$(( ${_SEGMENT_QLEAD[i]} & ~15 ))"; fi; done' _ "$MATCHER" '$a "$b" ~/w c; d && e || f | g & h )' </dev/null
+    [ "$status" -eq 0 ]
+    # every word flag stays inside bits 1-8, every boundary flag is one of the six documented values
+    local flags="$output"
+    run grep -q '^w[1-9]' <<< "$flags"
+    [ "$status" -ne 0 ]
+    run bash -c 'source "$1"; _tokenize_segment "$2" split; for i in "${!_SEGMENT_WORDS[@]}"; do [[ "${_SEGMENT_WORDS[i]}" == "$_BOUNDARY" ]] && echo "${_SEGMENT_QLEAD[i]}"; done | sort -n | uniq | tr "\n" " "' _ "$MATCHER" 'c; d && e || f | g & h )' </dev/null
+    [ "$output" = "0 16 32 64 128 256 " ]
 }

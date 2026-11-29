@@ -86,7 +86,14 @@ main() {
         block_unresolved "$command"
     fi
 
-    scan_git rev-parse --show-toplevel >/dev/null 2>&1 || exit 0
+    # A directory the matcher NAMED that is no repository (a cd or -C into a missing path) cannot be
+    # scanned, and skipping the scan would let a commit that runs elsewhere through: fail closed (#1179).
+    # Only the cwd itself may be a non-repository without blocking, as before.
+    if ! scan_git rev-parse --show-toplevel >/dev/null 2>&1; then
+        [[ -n "$COMMIT_COMMAND_GIT_DIR" ]] || exit 0
+        COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_REASON=missing
+        block_unresolved "$command"
+    fi
 
     # `git commit -a`/`--all` also commits tracked-but-unstaged changes, which are not in
     # `git diff --cached`. Detect the flag and widen the scan to `git diff HEAD` in that case.
@@ -202,6 +209,11 @@ block_unresolved() {
                 echo "Cause: GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE is exported before the commit, so it may"
                 echo "target another repository, tree or index. Run the commit without them, then re-run the"
                 echo "SAME commit. $bypass"
+                ;;
+            missing)
+                echo "Cause: the directory this commit was read to run in is not a git repository (or does"
+                echo "not exist), so nothing can be scanned and a skipped scan would let the commit through"
+                echo "wherever it really runs. Check the path, then re-run the SAME commit. $bypass"
                 ;;
             multiple)
                 echo "Cause: the command holds several commits that target different repositories, and only one"

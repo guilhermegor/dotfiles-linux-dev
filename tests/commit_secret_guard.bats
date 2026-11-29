@@ -245,24 +245,30 @@ run_guard() {
     local elsewhere
     elsewhere="$(mktemp -d)"
     cd "$elsewhere"
-    run run_guard "cd $TEST_TMP && git commit -m wip"
+    run run_guard "cd '$TEST_TMP' && git commit -m wip"
+    cd "$TEST_TMP"
     rm -rf "$elsewhere"
     [ "$status" -eq 2 ]
     [[ "$output" == *"appear to contain a secret"* ]]
 }
 
-@test "#1179: an unreadable cd, GIT_WORK_TREE, GIT_INDEX_FILE and chroot block as unresolved" {
-    local c reason
-    while IFS='|' read -r reason c; do
+@test "#1179 review: each unresolved reason prints its own Cause sentence" {
+    local c cause
+    while IFS='|' read -r cause c; do
         run run_guard "$c"
         [ "$status" -eq 2 ] || { echo "$c -> $status"; return 1; }
-        [[ "$output" == *"cannot tell which repository"* && "$output" == *"$reason"* ]] || { echo "$c -> $output"; return 1; }
+        [[ "$output" == *"Cause: $cause"* ]] || { echo "$c -> $output"; return 1; }
     done <<'CASES'
-GIT_WORK_TREE|GIT_WORK_TREE=/w git commit -m wip
-GIT_INDEX_FILE|GIT_INDEX_FILE=/i git commit -m wip
-chroot|chroot /jail git commit -m wip
-cd|cd - && git commit -m wip
-exported|export GIT_INDEX_FILE=/i && git commit -m wip
-several commits|git commit -m a && git -C /o commit -m b
+GIT_WORK_TREE / --work-tree / core.worktree|GIT_WORK_TREE=/w git commit -m wip
+GIT_INDEX_FILE makes the commit|GIT_INDEX_FILE=/i git commit -m wip
+GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE is exported|export GIT_INDEX_FILE=/i && git commit -m wip
+a cd (or pushd / popd) before the commit|cd /missing; git commit -m wip
+the command holds several commits|git commit -m a && git -C /o commit -m b
 CASES
+}
+
+@test "#1179 review: a published directory that is no repository blocks, it does not skip the scan" {
+    run run_guard "git -C /nonexistent-1179-dir commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"cannot tell which repository"* ]]
 }
