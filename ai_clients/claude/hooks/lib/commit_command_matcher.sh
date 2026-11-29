@@ -293,6 +293,7 @@ _ccm_note_gitdir() {
 # A relative directory resolves against the one an earlier wrapper set; an absolute one replaces it.
 # `-S` also records the index of its option word, so the re-split can replace both option and value.
 _note_wrapper_value() {
+    (($4 >= 0)) || return 0   # INDEX -1: _unwrap_scan only asks whether the option takes the next word
     case "$1:$2" in
         env:-C | env:--chdir | sudo:-D | sudo:--chdir)
             _ccm_dir_word "$3" "$4"
@@ -327,6 +328,32 @@ _scan_wrapper_option() {
         else _CCM_PENDING=1 _CCM_POPT="-$ch"; fi
         return 0
     done
+}
+
+# _ccm_wrapper_spec NAME
+# Sets `_CCM_WVALS` (the options of wrapper NAME that take a value) and `_CCM_WNPOS` (how many operands
+# come before its command). Returns 1 when NAME is no wrapper. Shared by _skip_prefix and _unwrap_scan.
+_ccm_wrapper_spec() {
+    _CCM_WNPOS=0
+    case "$1" in
+        env) _CCM_WVALS=' -u -C -S -a --unset --chdir --split-string --argv0 ' ;;
+        sudo) _CCM_WVALS=' -u -g -h -p -a -c -C -D -R -r -T -t -U --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from --command-timeout --login-class ' ;;
+        doas) _CCM_WVALS=' -a -u -C ' ;;
+        su | runuser) _CCM_WVALS=' -c -g -G -s -w --command --session-command --group --supp-group --shell --whitelist-environment ' _CCM_WNPOS=1 ;;   # the user
+        script) _CCM_WVALS=' -c -E -I -O -T -m -o -B --command --echo --log-in --log-out --log-io --log-timing --logging-format --timing --output-limit ' _CCM_WNPOS=1 ;;   # the file
+        nice) _CCM_WVALS=' -n --adjustment ' ;;
+        ionice) _CCM_WVALS=' -c -n -p -P -u --class --classdata --pid --pgid --uid ' ;;
+        time) _CCM_WVALS=' -f -o --format --output ' ;;
+        exec) _CCM_WVALS=' -a ' ;;
+        timeout) _CCM_WVALS=' -s -k --signal --kill-after ' _CCM_WNPOS=1 ;;
+        xargs) _CCM_WVALS=' -a -d -E -I -L -n -P -s --arg-file --delimiter --max-args --max-procs --max-chars --process-slot-var ' ;;
+        stdbuf) _CCM_WVALS=' -i -o -e --input --output --error ' ;;
+        taskset | chrt) _CCM_WVALS='' _CCM_WNPOS=1 ;;   # the CPU mask / the priority
+        flock) _CCM_WVALS=' -w -E -c --timeout --conflict-exit-code --command ' _CCM_WNPOS=1 ;;   # the lock file
+        strace) _CCM_WVALS=' -o -e -p -P -s -u -E -a -b -S -U -X -O -I --output --trace --attach --string-limit --user --env --signal --abbrev --status --inject --fault ' ;;
+        setsid | command | builtin | nohup | coproc) _CCM_WVALS='' ;;
+        *) return 1 ;;
+    esac
 }
 
 # _skip_prefix I
@@ -393,25 +420,8 @@ _skip_prefix() {
             if [[ -z "$rest" ]]; then i=$((i + 1)); else _CMD_WORDS[i]="$rest"; fi
             continue
         fi
-        case "${w##*/}" in
-            env) vals=' -u -C -S -a --unset --chdir --split-string --argv0 ' ;;
-            sudo) vals=' -u -g -h -p -a -c -C -D -R -r -T -t -U --user --group --host --prompt --chdir --chroot --role --type --other-user --close-from --command-timeout --login-class ' ;;
-            doas) vals=' -a -u -C ' ;;
-            su | runuser) vals=' -c -g -G -s -w --command --session-command --group --supp-group --shell --whitelist-environment ' npos=1 ;;   # the user
-            script) vals=' -c -E -I -O -T -m -o -B --command --echo --log-in --log-out --log-io --log-timing --logging-format --timing --output-limit ' npos=1 ;;   # the file
-            nice) vals=' -n --adjustment ' ;;
-            ionice) vals=' -c -n -p -P -u --class --classdata --pid --pgid --uid ' ;;
-            time) vals=' -f -o --format --output ' ;;
-            exec) vals=' -a ' ;;
-            timeout) vals=' -s -k --signal --kill-after ' npos=1 ;;
-            xargs) vals=' -a -d -E -I -L -n -P -s --arg-file --delimiter --max-args --max-procs --max-chars --process-slot-var ' ;;
-            stdbuf) vals=' -i -o -e --input --output --error ' ;;
-            taskset | chrt) vals='' npos=1 ;;   # the CPU mask / the priority
-            flock) vals=' -w -E -c --timeout --conflict-exit-code --command ' npos=1 ;;   # the lock file
-            strace) vals=' -o -e -p -P -s -u -E -a -b -S -U -X -O -I --output --trace --attach --string-limit --user --env --signal --abbrev --status --inject --fault ' ;;
-            setsid | command | builtin | nohup | coproc) vals='' ;;
-            *) break ;;
-        esac
+        _ccm_wrapper_spec "${w##*/}" || break
+        vals="$_CCM_WVALS" npos=$_CCM_WNPOS
         wrap="${w##*/}" wseen=1
         _CCM_WBASE="$_CCM_WDIR" _CCM_WBASE_BAD=$_CCM_WDIR_BAD
         i=$((i + 1))
@@ -685,6 +695,7 @@ _unwrap_exec() {
 
 _unwrap_scan() {
     local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 head=1 skip=0 pvopt=0 len rest m name after inner qc dq start tail norm base
+    local cw='' cwvals='' npos=0   # the wrapper whose arguments are being read, its value options, its operands left
     while ((i < n)); do
         c="${s:i:1}"
         if [[ -n "$q" ]]; then
@@ -692,6 +703,8 @@ _unwrap_scan() {
             [[ "$c" == "$q" ]] && q=''
             out+="$c"; i=$((i + 1)); continue
         fi
+        # a line continuation is no word: `sudo \<NL> su -c '..'` is one command to the shell
+        if [[ "$c" == "\\" && "${s:i+1:1}" == $'\n' ]]; then i=$((i + 2)); continue; fi
         if ((ws)) && [[ "$c" != [[:space:]\;\&\|\(\)] ]]; then
             rest="${s:i:256}"   # the regexes below need the word head only: a long tail made this quadratic
             if [[ "$rest" =~ ^([0-9]+|\&)?(\>\>|\>\||\>\&|\<\<\<|\<\<|\<\&|\<\>|\>|\<) ]]; then
@@ -719,17 +732,30 @@ _unwrap_scan() {
             elif [[ "$rest" =~ ^(\\.|\'[^\']*\'|\"[^\"]*\"|[^[:space:]\;\&\|\(\)\'\"\\])+ ]]; then
                 norm="${BASH_REMATCH[0]//[\\\'\"]/}" base="${norm##*/}"
                 if ((skip)); then skip=0
-                elif [[ "$norm" == -* ]]; then pvopt=1
+                elif [[ "$norm" == -* ]]; then
+                    # only an option of the wrapper's own table takes the next word (`env -i echo` does not)
+                    pvopt=1
+                    if [[ -n "$cw" ]]; then _scan_wrapper_option "$cw" "$cwvals" "$norm" -1; pvopt=$_CCM_PENDING; fi
                 else
                     # a wrapper opens a string only in command position: `echo su -c '..'` mentions it. The
                     # first word decides: a wrapper or reserved word lets every later word through (`env -C
                     # /r flock /l -c '..'`), anything else (`echo`) closes the command to wrappers. A `git`
                     # word is the command itself, so a `-c` after it is git's (`flock /l git -c k=v commit`).
-                    if [[ "$_CCM_PFX_WORDS" == *" $base "* ]]; then
+                    if ((pvopt)); then :   # the value of the option before
+                    elif [[ "$_CCM_PFX_WORDS" == *" $base "* ]]; then
                         ((head == 1)) && head=2
+                        if ((head == 2)); then
+                            cw='' cwvals='' npos=0
+                            _ccm_wrapper_spec "$base" && cw="$base" cwvals="$_CCM_WVALS" npos=$_CCM_WNPOS
+                        fi
                     elif ((head == 1)); then head=0
-                    elif ((head == 2 && !wrap && !pvopt)) && [[ "$norm" != */* && ! "$norm" =~ ^[0-9] && ! "$norm" =~ $_CCM_ASSIGN_RE ]]; then
-                        head=0   # `sudo echo su -c ..`: a bare word that is no option value or operand is the command
+                    elif ((head == 2 && npos > 0)); then npos=$((npos - 1))   # su's user, flock's lock file
+                    elif { ((head == 2)) && [[ "$cw" == flock ]]; } \
+                        || { ((head == 2 && !wrap)) && [[ "$norm" != */* && ! "$norm" =~ ^[0-9] && ! "$norm" =~ $_CCM_ASSIGN_RE ]]; }; then
+                        # `sudo echo su -c ..`: a bare word that is no option value or operand is the command.
+                        # After flock's lock file it always is (`flock /l grep -c '..'`): flock reads `-c` only
+                        # right after the file. su and script permute their options, so they stay open.
+                        head=0 wrap=0
                     fi
                     case "$base" in
                         git | rtk) wrap=0 ;;
@@ -758,7 +784,7 @@ _unwrap_scan() {
         case "$c" in
             \\) out+="${s:i:2}"; i=$((i + 2)); ws=0; continue ;;
             "'" | '"') q="$c"; out+="$c"; i=$((i + 1)); ws=0; continue ;;
-            [\;\&\|$'\n'\(\)]) wrap=0 head=1 skip=0 ws=1; out+="$c"; i=$((i + 1)); continue ;;
+            [\;\&\|$'\n'\(\)]) wrap=0 head=1 skip=0 ws=1 cw='' cwvals='' npos=0 pvopt=0; out+="$c"; i=$((i + 1)); continue ;;
             [[:space:]]) ws=1; out+="$c"; i=$((i + 1)); continue ;;
         esac
         out+="$c"; i=$((i + 1)); ws=0
@@ -778,7 +804,7 @@ command_has_git_commit() {
     # '..'`, `GIT_DIR=/o su -c '..'`), which the opened-up text no longer carries. One answer is published
     # for the whole command, so it is not nameable here whichever commit came first (`git -C /a commit;
     # su -c 'git commit'`), and a guard must fail closed (#1177).
-    if ((_CCM_UNWRAP_C && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
+    if ((_CCM_CMD_UNWRAP_C && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
         # shellcheck disable=SC2034  # read by the hooks that source this file
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=wrapper
     fi
@@ -802,15 +828,15 @@ _command_has_git_commit() {
     # shellcheck disable=SC2034  # read by the hooks that source this file
     COMMIT_COMMAND_GIT_DIR_REASON=''
     # The last two readings turn the clobber redirect `>|` into `>` (#1158): the `|` of `>|f git
-    # commit` is no pipe, but the split below cannot tell. Added to the first two, never instead.
-    # readings 3 and 4 also rewrite `>|` inside quotes: fine for this yes/no answer, never reuse
-    # them for message extraction.
+    # commit` is no pipe, but the split below cannot tell. Added to the others, never instead.
+    # They also rewrite `>|` inside quotes: fine for this yes/no answer, never reuse them for
+    # message extraction.
     local -a readings=("$command" "$joined")
     local unwrapped stripped
     # heredoc bodies are data: a `su -c '..'` line in a commit message must not open a wrapper
     stripped="$(printf '%s' "$command" | _strip_heredoc_bodies)"
     _unwrap_exec "$stripped"
-    unwrapped="$_CCM_UNWRAPPED"
+    unwrapped="$_CCM_UNWRAPPED" _CCM_CMD_UNWRAP_C=$_CCM_UNWRAP_C   # read by command_has_git_commit
     [[ "$unwrapped" == "$stripped" ]] || readings+=("$unwrapped")
     if [[ "$command" == *'>|'* || "$joined" == *'>|'* ]]; then
         readings+=("${command//>|/>}" "${joined//>|/>}")
@@ -1255,7 +1281,7 @@ commit_inline_messages() {
     COMMIT_MESSAGE_SETS=()
     COMMIT_MESSAGE_DIRS=()
     COMMIT_MESSAGE_UNRESOLVED=()
-    local stripped unwrapped k j dup nfirst
+    local stripped unwrapped unwrap_c k j dup nfirst
     local -a first_sets first_dirs first_unres used
     stripped="$(printf '%s' "$1" | _strip_heredoc_bodies)"
     _for_each_command "$stripped" _collect_commit_messages
@@ -1264,7 +1290,7 @@ commit_inline_messages() {
     # or `su -c 'git commit -m x; git commit -m x'` would collapse into one); what is left over came from
     # inside the opened-up text. Only those leftovers lose their directory when a `-c` string holds a commit.
     _unwrap_exec "$stripped"
-    unwrapped="$_CCM_UNWRAPPED"
+    unwrapped="$_CCM_UNWRAPPED" unwrap_c=$_CCM_UNWRAP_C
     if [[ "$unwrapped" != "$stripped" ]]; then
         first_sets=(${COMMIT_MESSAGE_SETS[@]+"${COMMIT_MESSAGE_SETS[@]}"}) first_dirs=(${COMMIT_MESSAGE_DIRS[@]+"${COMMIT_MESSAGE_DIRS[@]}"}) first_unres=(${COMMIT_MESSAGE_UNRESOLVED[@]+"${COMMIT_MESSAGE_UNRESOLVED[@]}"})
         nfirst=${#first_sets[@]} used=()
@@ -1278,7 +1304,7 @@ commit_inline_messages() {
                 break
             done
             ((dup)) && continue
-            if ((_CCM_UNWRAP_C)); then COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1; fi
+            if ((unwrap_c)); then COMMIT_MESSAGE_DIRS[k]='' COMMIT_MESSAGE_UNRESOLVED[k]=1; fi
             first_sets+=("${COMMIT_MESSAGE_SETS[k]}"); first_dirs+=("${COMMIT_MESSAGE_DIRS[k]}"); first_unres+=("${COMMIT_MESSAGE_UNRESOLVED[k]}")
         done
         COMMIT_MESSAGE_SETS=(${first_sets[@]+"${first_sets[@]}"}) COMMIT_MESSAGE_DIRS=(${first_dirs[@]+"${first_dirs[@]}"}) COMMIT_MESSAGE_UNRESOLVED=(${first_unres[@]+"${first_unres[@]}"})

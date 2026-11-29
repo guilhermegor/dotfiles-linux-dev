@@ -1750,3 +1750,33 @@ _msgs_of() {
     [ "${lines[0]}" = "a=1/wrapper" ]
     [ "${lines[1]}" = "b=0/" ]
 }
+
+@test "#1177: a line continuation before a wrapper keeps its -c string open" {
+    local c
+    for c in $'sudo \\\n  su -c \'git commit -m x\'' $'nice -n 5 \\\nsu -c \'git commit -m x\'' \
+             $'env -C /r \\\n  flock /l -c \'git commit -m x\''; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2" && echo "unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason=$COMMIT_COMMAND_GIT_DIR_REASON"' _ "$MATCHER" "$c" </dev/null
+        [ "$output" = "unres=1 reason=wrapper" ]
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
+
+@test "#1177: the command after flock's lock file, or after a no-value option, closes the wrapper" {
+    local c
+    for c in "flock /tmp/l grep -c 'git commit' log" "flock /l wc -c 'git commit'" \
+             "flock /l python3 -c 'print(\"git commit\")'" "env -i echo su -c 'git commit -m x'"; do
+        echo "case: $c"
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
+        [ "$status" -ne 0 ]
+        _msgs_of "$c"
+        [ "$output" = "n=0 m=" ]
+    done
+    # flock's own options and lock file still lead to its -c
+    for c in "flock -w 5 /l -c 'git commit -m x'" "flock -n /l -c 'git commit -m x'" "env -i su -c 'git commit -m x'"; do
+        echo "case: $c"
+        _msgs_of "$c"
+        [ "$output" = "n=1 m=x" ]
+    done
+}
