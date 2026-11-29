@@ -227,3 +227,16 @@ run_guard() {
     [ "$status" -eq 2 ]
     [[ "$output" == *"cannot tell which repository"* ]]
 }
+
+@test "#1177: a commit inside a -c string blocks with the wrapper cause and a remedy outside the wrapper" {
+    local c
+    for c in "su -c 'git commit -m x'" "flock /tmp/l -c 'git commit -m x'" "runuser -c 'git commit -m x' root" \
+             "script -qc 'git commit -m x' /dev/null"; do
+        echo "case: $c"
+        run run_guard "$c"
+        [ "$status" -eq 2 ]
+        [[ "$output" == *"cannot tell which repository"* ]]
+        [[ "$output" == *"-c string"* && "$output" == *"outside the wrapper"* && "$output" == *"leading '! '"* ]]
+        [[ "$output" != *"an expansion"* ]]
+    done
+}

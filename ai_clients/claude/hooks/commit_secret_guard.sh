@@ -170,6 +170,12 @@ block_unresolved() {
                 echo "from this guard. Write the options without them (env -C /path ...), then re-run the"
                 echo "SAME commit. $bypass"
                 ;;
+            wrapper)
+                echo "Cause: the commit runs inside the -c string of su / runuser / flock / script, so an outer"
+                echo "env -C, GIT_DIR= or cd may change its repository, and this guard cannot tell which one."
+                echo "A git -C inside the -c string does not help. Run git -C /path commit ..."
+                echo "outside the wrapper, then re-run the SAME commit. $bypass"
+                ;;
             *)
                 echo "Cause: an expansion (\$VAR, \$(...), a glob) in the target path cannot be resolved"
                 echo "without running the command. Write the repository path literally"
