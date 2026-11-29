@@ -380,6 +380,46 @@ make_renamed_push_worktree() {
     [[ "$output" == *"branch noup7 (no worktree): 2 commit(s) never pushed — no upstream"* ]]
 }
 
+@test "unattached no-upstream branch pushed under another name with no PR is reported by that name" {
+    git -C "$work" branch --quiet noup8 master
+    make_unattached_commit noup8
+    git -C "$work" push --quiet origin refs/heads/noup8:refs/heads/fix/4-renamed
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch noup8 (no worktree): pushed as fix/4-renamed with NO PR"* ]]
+    [[ "$output" != *"branch noup8 (no worktree): "*"never pushed"* ]]
+    run fanout_worktrees "$work" 1 "$(pr_row OPEN fix/4-renamed "$(git -C "$work" rev-parse noup8)")"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"branch noup8"* ]]
+}
+
+@test "renamed push squash-merged, its remote branch deleted and pruned, is not reported" {
+    make_renamed_push_worktree
+    headR="$(git -C "$wtR" rev-parse HEAD)"
+    git -C "$work" branch --quiet noup9 master
+    make_unattached_commit noup9
+    git -C "$work" push --quiet origin refs/heads/noup9:refs/heads/fix/5-renamed
+    headU="$(git -C "$work" rev-parse noup9)"
+    git -C "$work" push --quiet origin --delete fix/1-renamed fix/5-renamed
+    git -C "$work" fetch --quiet --prune origin
+    rows="$(printf '[{"number":9,"state":"MERGED","headRefName":"fix/1-renamed","headRefOid":"%s"},{"number":10,"state":"MERGED","headRefName":"fix/5-renamed","headRefOid":"%s"}]' "$headR" "$headU")"
+    run fanout_worktrees "$work" 1 "$rows"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"worktree wtR: "*"never pushed"* ]]
+    [[ "$output" != *"RESUME"*"wtR"* ]]
+    [[ "$output" != *"branch noup9"* ]]
+}
+
+@test "the NO-PR message names the pushed ref, not a descendant that sorts first" {
+    make_renamed_push_worktree
+    git -C "$wtR" commit --quiet --allow-empty -m 'chore: stacked on top'
+    git -C "$wtR" push --quiet origin HEAD:refs/heads/a-descendant
+    git -C "$wtR" reset --quiet --hard HEAD~1
+    run fanout_worktrees "$work" 1 '[]'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"branch worktree-agent-r1 pushed as fix/1-renamed with NO PR"* ]]
+}
+
 # --- dotfiles-linux-dev#1080 gap 2: phantom dirty index ---
 
 # Worktree wtS sits on branch stale1 at commit S1; a second (throwaway) worktree then
