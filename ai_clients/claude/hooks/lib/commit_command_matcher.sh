@@ -601,17 +601,62 @@ _join_continuations() {
     sed -zE ':a; s/(^|[^\\])((\\\\)*)\\\n/\1\2/; ta'
 }
 
+# _ccm_close_subst TEXT
+# TEXT is what follows a `$(`. Sets `_CCM_SUB_INNER` to the text up to the matching `)` and
+# `_CCM_SUB_LEN` to its length with that `)`; a `(` / `)` inside quotes does not count (`$(git commit -m
+# "fix(x): y")`). Returns 1 when the `)` never comes.
+_ccm_close_subst() {
+    local t="$1" n=${#1} j=0 d=1 q='' c
+    while ((j < n)); do
+        c="${t:j:1}"
+        if [[ -n "$q" ]]; then
+            if [[ "$c" == "\\" && "$q" == '"' ]]; then j=$((j + 2)); continue; fi
+            [[ "$c" == "$q" ]] && q=''
+        else
+            case "$c" in
+                \\) j=$((j + 2)); continue ;;
+                "'" | '"') q="$c" ;;
+                '(') d=$((d + 1)) ;;
+                ')') d=$((d - 1)); if ((d == 0)); then _CCM_SUB_INNER="${t:0:j}" _CCM_SUB_LEN=$((j + 1)); return 0; fi ;;
+            esac
+        fi
+        j=$((j + 1))
+    done
+    return 1
+}
+
+# _ccm_has_commit_in TEXT: true when a simple command of TEXT is a git commit. Leaves the
+# COMMIT_COMMAND_* answer of the caller alone.
+_ccm_has_commit_in() {
+    local sd="$COMMIT_COMMAND_GIT_DIR" su="$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" sr="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
+    _CCM_HIT=0
+    _for_each_command "$1" _note_commit_hit
+    COMMIT_COMMAND_GIT_DIR="$sd" COMMIT_COMMAND_GIT_DIR_UNRESOLVED="$su" COMMIT_COMMAND_GIT_DIR_REASON="$sr"
+    ((_CCM_HIT))
+}
+
 # _unwrap_exec COMMAND
 # Sets `_CCM_UNWRAPPED` to COMMAND with two shapes that run a command inside a word opened up into
 # `NAME= ; cmd ;` (#1177): the substitution of an assignment (`FOO=$(cmd)`, `FOO="$(cmd)"`, backticks),
-# and the quoted shell string of `su` / `flock` / `script` `-c STRING` (`--command=STRING`), so each
+# and the quoted shell string of `su` / `flock` / `script` `-c STRING` (`--command STRING`), so each
 # command in it is read on its own. A reading to ADD to the as-written one, never to replace it.
+# Sets `_CCM_UNWRAP_C=1` when a `-c` string holds a git commit: it runs under the OUTER command's
+# directory, which the opened-up text no longer carries (see command_has_git_commit).
 # Quote-aware: text inside '..' or ".." is never opened up (`echo 'FOO=$(x)'` stays a mention).
-# ponytail: one level, no `(` / backtick nested in the substitution, and a `-c` string ends at the
-# next quote of its own kind. Upgrade to the tokenizer's `$(` tracking if a nested form hides a commit.
+# ponytail: a backtick substitution ends at the next backtick (no nesting), and a `-c` string ends at
+# the next quote of its own kind. Upgrade to the tokenizer's `$(` tracking if a nested form hides a commit.
 _unwrap_exec() {
-    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 head=1 rest name after inner qc dq start tail word
     _CCM_UNWRAP_C=0
+    # the scan is a bash loop over every character: skip it when nothing in the text can be opened up
+    if [[ "$1" != *'$('* && "$1" != *'`'* && "$1" != *' -c'* && "$1" != *--command* && "$1" != *'-c'[$'\t\n']* ]]; then
+        _CCM_UNWRAPPED="$1"
+        return 0
+    fi
+    _unwrap_scan "$1"
+}
+
+_unwrap_scan() {
+    local s="$1" n=${#1} i=0 c q='' out='' ws=1 wrap=0 head=1 skip=0 len rest m name after inner qc dq start tail norm base
     while ((i < n)); do
         c="${s:i:1}"
         if [[ -n "$q" ]]; then
@@ -619,50 +664,72 @@ _unwrap_exec() {
             [[ "$c" == "$q" ]] && q=''
             out+="$c"; i=$((i + 1)); continue
         fi
-        case "$c" in
-            \\) out+="${s:i:2}"; i=$((i + 2)); ws=0; continue ;;
-            "'" | '"') q="$c"; out+="$c"; i=$((i + 1)); ws=0; continue ;;
-            [\;\&\|$'\n'\(\)]) wrap=0 head=1 ws=1; out+="$c"; i=$((i + 1)); continue ;;
-            [[:space:]]) ws=1; out+="$c"; i=$((i + 1)); continue ;;
-        esac
-        if ((ws)); then
-            rest="${s:i}"
-            if [[ "$rest" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
-                name="${BASH_REMATCH[0]}" after="${rest:${#BASH_REMATCH[0]}}" dq=0 inner=''
+        if ((ws)) && [[ "$c" != [[:space:]\;\&\|\(\)] ]]; then
+            rest="${s:i:256}"   # the regexes below need the word head only: a long tail made this quadratic
+            if [[ "$rest" =~ ^([0-9]+|\&)?(\>\>|\>\||\>\&|\<\<\<|\<\<|\<\&|\<\>|\>|\<) ]]; then
+                # a redirection is no command word; a bare one takes the NEXT word as its target
+                m="${BASH_REMATCH[0]}"
+                [[ "${rest:${#m}:1}" =~ ^[^[:space:]\;\&\|\(\)]$ ]] || skip=1
+            elif [[ "$rest" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then
+                name="${BASH_REMATCH[0]}" after="${s:i+${#BASH_REMATCH[0]}}" dq=0 inner='' len=0
                 if [[ "$after" == '"'* ]]; then dq=1 after="${after:1}"; fi
-                if [[ "$after" =~ ^\$\(([^\(\)]*)\) || "$after" =~ ^\`([^\`]*)\` ]]; then
-                    inner="${BASH_REMATCH[1]}"
+                if [[ "$after" == '$('* ]]; then
+                    if _ccm_close_subst "${after:2}"; then inner="$_CCM_SUB_INNER" len=$((2 + _CCM_SUB_LEN)); fi
+                elif [[ "$after" =~ ^\`([^\`]*)\` ]]; then
+                    inner="${BASH_REMATCH[1]}" len=${#BASH_REMATCH[0]}
+                fi
+                if ((len)); then
+                    _unwrap_scan "$inner"; inner="$_CCM_UNWRAPPED"   # `FOO=$(su -c '..')`: nested
                     out+="$name ; $inner ;"
-                    i=$((i + ${#name} + dq + ${#BASH_REMATCH[0]}))
+                    i=$((i + ${#name} + dq + len))
                     ((dq)) && [[ "${s:i:1}" == '"' ]] && i=$((i + 1))
                     ws=0; continue
                 fi
-            elif [[ "$rest" =~ ^[^[:space:]\;\&\|\(\)\'\"]+ ]]; then
-                word="${BASH_REMATCH[0]}"
-                # a wrapper opens a string only in command position: `echo su -c '..'` mentions it. The
-                # first word decides: a wrapper or reserved word lets every later word through (`env -C
-                # /r flock /l -c '..'`), anything else (`echo`) closes the command to wrappers.
-                if ((head == 1)); then
-                    case "${word##*/}" in
-                        env | sudo | doas | nice | ionice | time | exec | timeout | xargs | stdbuf | taskset | chrt \
-                            | flock | strace | setsid | command | builtin | nohup | coproc | su | script \
-                            | ! | '{' | if | then | do | else | elif | while | until) head=2 ;;
-                        *) head=0 ;;
+            elif [[ "$rest" =~ ^(\\.|\'[^\']*\'|\"[^\"]*\"|[^[:space:]\;\&\|\(\)\'\"\\])+ ]]; then
+                norm="${BASH_REMATCH[0]//[\\\'\"]/}" base="${norm##*/}"
+                if ((skip)); then skip=0
+                elif [[ "$norm" != -* ]]; then
+                    # a wrapper opens a string only in command position: `echo su -c '..'` mentions it. The
+                    # first word decides: a wrapper or reserved word lets every later word through (`env -C
+                    # /r flock /l -c '..'`), anything else (`echo`) closes the command to wrappers. A `git`
+                    # word is the command itself, so a `-c` after it is git's (`flock /l git -c k=v commit`).
+                    if ((head == 1)); then
+                        case "$base" in
+                            env | sudo | doas | nice | ionice | time | exec | timeout | xargs | stdbuf | taskset | chrt \
+                                | flock | strace | setsid | command | builtin | nohup | coproc | su | script \
+                                | ! | '{' | if | then | do | else | elif | while | until) head=2 ;;
+                            *) head=0 ;;
+                        esac
+                    fi
+                    case "$base" in
+                        git | rtk) wrap=0 ;;
+                        su | flock | script) ((head == 2)) && wrap=1 ;;
                     esac
                 fi
-                case "${word##*/}" in su | flock | script) ((head == 2)) && wrap=1 ;; esac
                 if ((wrap)) && [[ "$rest" =~ ^(-c[[:space:]]+|--command=|--command[[:space:]]+)([\'\"]) ]]; then
                     qc="${BASH_REMATCH[2]}" start=$((i + ${#BASH_REMATCH[0]}))
                     tail="${s:start}"
                     if [[ "$tail" == *"$qc"* ]]; then
                         inner="${tail%%"$qc"*}"
-                        out+=" ; $inner ;" _CCM_UNWRAP_C=1
+                        _ccm_has_commit_in "$inner" && _CCM_UNWRAP_C=1
+                        _unwrap_scan "$inner"; inner="$_CCM_UNWRAPPED"
+                        out+=" ; $inner ;"
                         i=$((start + ${#inner} + 1))
                         ws=0; continue
                     fi
                 fi
             fi
         fi
+        # `>&2`, `<&3`, `&>f`: the `&` belongs to a redirection, it is no boundary
+        if [[ "$c" == '&' && ( "${out: -1}" == [\<\>] || "${s:i+1:1}" == '>' ) ]]; then
+            out+="$c"; i=$((i + 1)); ws=0; continue
+        fi
+        case "$c" in
+            \\) out+="${s:i:2}"; i=$((i + 2)); ws=0; continue ;;
+            "'" | '"') q="$c"; out+="$c"; i=$((i + 1)); ws=0; continue ;;
+            [\;\&\|$'\n'\(\)]) wrap=0 head=1 skip=0 ws=1; out+="$c"; i=$((i + 1)); continue ;;
+            [[:space:]]) ws=1; out+="$c"; i=$((i + 1)); continue ;;
+        esac
         out+="$c"; i=$((i + 1)); ws=0
     done
     _CCM_UNWRAPPED="$out"
@@ -677,10 +744,10 @@ _unwrap_exec() {
 command_has_git_commit() {
     _command_has_git_commit "$1" || return 1
     # A commit inside a `-c` string runs under the OUTER command's directory (`env -C /r flock l -c
-    # '..'`, `GIT_DIR=/o su -c '..'`), which the opened-up text no longer carries: unless the inner
-    # commit names an absolute directory of its own, it is not nameable here, and a guard must fail
-    # closed (#1177).
-    if ((_CCM_UNWRAP_C && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)) && [[ "$COMMIT_COMMAND_GIT_DIR" != /* ]]; then
+    # '..'`, `GIT_DIR=/o su -c '..'`), which the opened-up text no longer carries. One answer is published
+    # for the whole command, so it is not nameable here whichever commit came first (`git -C /a commit;
+    # su -c 'git commit'`), and a guard must fail closed (#1177).
+    if ((_CCM_UNWRAP_C && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
         # shellcheck disable=SC2034  # read by the hooks that source this file
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=wrapper
     fi
@@ -1160,7 +1227,7 @@ commit_inline_messages() {
     _unwrap_exec "$stripped"
     unwrapped="$_CCM_UNWRAPPED"
     if [[ "$unwrapped" != "$stripped" ]]; then
-        first_sets=("${COMMIT_MESSAGE_SETS[@]}") first_dirs=("${COMMIT_MESSAGE_DIRS[@]}") first_unres=("${COMMIT_MESSAGE_UNRESOLVED[@]}")
+        first_sets=(${COMMIT_MESSAGE_SETS[@]+"${COMMIT_MESSAGE_SETS[@]}"}) first_dirs=(${COMMIT_MESSAGE_DIRS[@]+"${COMMIT_MESSAGE_DIRS[@]}"}) first_unres=(${COMMIT_MESSAGE_UNRESOLVED[@]+"${COMMIT_MESSAGE_UNRESOLVED[@]}"})
         COMMIT_MESSAGE_SETS=() COMMIT_MESSAGE_DIRS=() COMMIT_MESSAGE_UNRESOLVED=()
         _for_each_command "$unwrapped" _collect_commit_messages
         for k in "${!COMMIT_MESSAGE_SETS[@]}"; do
@@ -1175,7 +1242,7 @@ commit_inline_messages() {
             fi
             first_sets+=("${COMMIT_MESSAGE_SETS[k]}"); first_dirs+=("${COMMIT_MESSAGE_DIRS[k]}"); first_unres+=("${COMMIT_MESSAGE_UNRESOLVED[k]}")
         done
-        COMMIT_MESSAGE_SETS=("${first_sets[@]}") COMMIT_MESSAGE_DIRS=("${first_dirs[@]}") COMMIT_MESSAGE_UNRESOLVED=("${first_unres[@]}")
+        COMMIT_MESSAGE_SETS=(${first_sets[@]+"${first_sets[@]}"}) COMMIT_MESSAGE_DIRS=(${first_dirs[@]+"${first_dirs[@]}"}) COMMIT_MESSAGE_UNRESOLVED=(${first_unres[@]+"${first_unres[@]}"})
     fi
     COMMIT_COMMAND_GIT_DIR="$saved_dir"
     return 0
