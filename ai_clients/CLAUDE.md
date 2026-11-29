@@ -1198,9 +1198,12 @@ are escaped), and
 the sync discards that stream, so run it by hand to see them). The file is itself whitelisted, so
 it syncs. Missing or unreadable file: exactly the previous behaviour. `deploy_drift.sh` only
 compares source to live, so a live-only private skill is never flagged.
-`claude_artifact_source_guard.sh` also honors the list (#1183): a listed path is writable live
-through Write/Edit and never gets a public source path (covered = equals, sits under, or
-contains an entry, via `ai_state_include_covers`; a missing include file blocks as before).
+`claude_artifact_source_guard.sh` also honors the list (#1183): a path that equals or sits under
+an entry is writable live through Write/Edit, but only under `skills/`, `commands/` or `agents/`,
+and never when the dotfiles checkout has a public source for it. `hooks/`, `rules/` and
+`CLAUDE.md` are never exempt, and the include file itself is blocked for Write/Edit: it decides
+what the guard exempts, so the owner writes it from a terminal. A missing include file or lib
+blocks as before.
 Tests: `tests/ai_state_include.bats`, `tests/claude_artifact_source_guard.bats`.
 
 **`issue-trackers.conf` lives in the state repo**, not here: it is owner-specific
