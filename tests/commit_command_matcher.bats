@@ -2240,3 +2240,37 @@ _unres_cd() {
     _where 'command -v cd && git commit -m x'
     [ "$output" = "dir=[] unres=0 reason=" ]
 }
+
+# --- #1179 review round 6: |&, sticky function-body cd, array parens, redefinition text -------------
+
+@test "#1179 round 6: the & of |& is part of a pipe" {
+    _unres_cd 'true |& cd /a && git commit -m x' \
+              'cd /a |& cat && git commit -m x'
+}
+
+@test "#1179 round 6: a cd inside a function body taints the commits after a later absolute cd" {
+    _unres_cd 'f() { cd /x; }; cd /r && f && git commit -m y' \
+              'f() { pushd /x; }; cd /r && f && git commit -m y'
+    # eval is the more specific reason: the user is told to look at the eval, not at a cd
+    _where 'f() { eval "cd /x"; }; cd /r && f && git commit -m y'
+    [ "$output" = "dir=[] unres=1 reason=sourced" ]
+    _where 'f() { cd /x; }; cd /r && f && git -C /abs commit -m y'
+    [ "$output" = "dir=[/abs] unres=0 reason=" ]
+}
+
+@test "#1179 round 6: an array assignment paren does not pop a subshell frame" {
+    _unres_cd '(arr=( 1 ); cd /b) && git commit -m y' \
+              '(arr=(); cd /b) && git commit -m y'
+}
+
+@test "#1179 round 6: a definition paren with words between, or an unconsumed definition, is a desync" {
+    _unres_cd 'f() echo hi; cd /a && git commit -m y' \
+              'f() ; cd /a && git commit -m y'
+}
+
+@test "#1179 round 6: cd() inside a quoted message is no redefinition" {
+    _where 'cd /r && git commit -m "handle cd() edge"'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    _where "cd /r && git commit -m 'function cd { x; } and alias cd=y and enable -n cd'"
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
