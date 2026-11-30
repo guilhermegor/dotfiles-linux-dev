@@ -1260,7 +1260,7 @@ _ccm_note_suspect() {
     if ((hi < n && ("${_CMD_QLEAD[hi]:-0}" & 8))) && [[ "$head" == *'$'* ]]; then _CCM_SUSPECT=${_CCM_SUSPECT:-shape}; fi
     # `bash|sh|su|sg ... -c STRING` behind prefix words and options: the STRING runs a commit this reading
     # never opens (an argument-position mention, `echo su -c ..`, stops at its first non-prefix word)
-    local pv=0 j=$hi base
+    local j=$hi base
     while ((j < n)); do
         w="${_CMD_WORDS[j]}" base="${w##*/}"
         if [[ " $_CCM_SHELLS " == *" $base "* ]]; then
@@ -1268,8 +1268,8 @@ _ccm_note_suspect() {
                 [[ "${_CMD_WORDS[i]}" =~ ^(-[A-Za-z]*c|--command) ]] && _CCM_SUSPECT=wrapper
             done
             break
-        elif [[ "$w" == -* ]]; then pv=1
-        elif ((pv)) || [[ "$_CCM_PFX_WORDS" == *" $base "* || "$w" =~ ^[0-9]+$ || "$w" =~ $_CCM_ASSIGN_RE ]]; then pv=0
+        elif [[ "$w" == -* ]]; then :   # ponytail: an option is read as value-less; `sudo -u bob sh -c` is the unwrap path's
+        elif [[ "$_CCM_PFX_WORDS" == *" $base "* || "$w" =~ ^[0-9]+$ || "$w" =~ $_CCM_ASSIGN_RE ]]; then :
         else break; fi
         j=$((j + 1))
     done
