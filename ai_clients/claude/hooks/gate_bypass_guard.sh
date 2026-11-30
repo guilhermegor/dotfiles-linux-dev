@@ -75,7 +75,7 @@ _words_change_dir_unknowably() {
         w="${_CMD_WORDS[i]}"
         case "$w" in
             *'('* | *')'* | *'{'* | *'}'* | *'`'*) return 0 ;;
-            pushd | popd | builtin | command | eval | exec | env | source | . | sh | bash | zsh | dash | ksh) return 0 ;;
+            pushd | popd | builtin | command | eval | exec | env | source | sh | bash | zsh | dash | ksh) return 0 ;;
             cd) ((i == 0)) || return 0 ;;
         esac
     done
@@ -87,7 +87,7 @@ _words_change_dir_unknowably() {
 # directory: `cd`, pushd, popd, or a wrapper/shell that may run one. `c''d`, `\cd`, `(cd` all match;
 # only the command word counts, after assignments and reserved words.
 _note_cd_word() {
-    local n="${#_CMD_WORDS[@]}" i w glue='[(){}$`]'   # in a variable: a `}` in the pattern would end the ${..}
+    local n="${#_CMD_WORDS[@]}" i w glue='[(){}$`]' redir='^[0-9]*[<>]'   # in variables: a `}` in the pattern would end the ${..}
     _GB_CMD_CD=0
     ((_GB_SUB_AT >= 0)) && n=$_GB_SUB_AT
     # `$(cd` / `(cd` / `` `cd ``: a word that opens a substitution counts wherever it stands
@@ -101,7 +101,7 @@ _note_cd_word() {
         [[ -z "$w" || "$_CCM_RESERVED" == *" $w "* || "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] && continue   # `X=1 cd`, `if cd`
         # A command word the walk cannot read stands for anything, `cd` included: `.` (source), a
         # variable (`c=cd; $c /r`) or a redirection ahead of it (`2>/dev/null cd /r`). Unknown, fail closed.
-        if [[ "${_CMD_WORDS[i]}" == *['$`']* || "${_CMD_WORDS[i]}" =~ ^[0-9]*[\<\>] || "${_CMD_WORDS[i]}" == '&>'* ]]; then
+        if [[ "${_CMD_WORDS[i]}" == *['$`']* || "${_CMD_WORDS[i]}" =~ $redir || "${_CMD_WORDS[i]}" == '&>'* || "$w" == . ]]; then
             _GB_CD_SEEN=1; _GB_CMD_CD=1; return 0
         fi
         case "$w" in
@@ -390,8 +390,8 @@ block_desync() {
         echo "Remove the unusual quoting (a \$'...' string with an escaped quote, an apostrophe in a"
         echo "# comment, an unterminated quote, a heredoc delimiter that is unterminated or escaped, a"
         echo "script run in a substitution that holds a separator byte) or split the command, then"
-        echo "re-run it. Bypassing a"
-        echo "gate is OWNER-ONLY: the owner runs it with the '!' prefix, which skips this hook:"
+        echo "re-run it. Bypassing a gate is OWNER-ONLY: the owner runs it with the '!' prefix, which"
+        echo "skips this hook:"
         echo
         echo "  ! <command>"
     } >&2
@@ -427,7 +427,7 @@ block_stdin() {
 #           quote is still open at end of input
 # `$'...'` (ANSI-C: backslash escapes, only an unescaped ' ends it) and `$"..."` are understood.
 read -r -d '' _HD_AWK <<'AWK'
-BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0; pd = 0; cont = 0 }
+BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0; pd = 0; cont = 0; baddelim = 0 }
 function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len, cl, body) {
     len = length(line)
     for (i = 1; i <= len; i++) {

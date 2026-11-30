@@ -917,6 +917,21 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
     assert_allowed 'git status 2>/dev/null; b=$(git commit -F msg.txt)'
 }
 
+@test "a dot or a wrapper name as an ARGUMENT is not a directory change" {
+    printf '%s\n' 'feat: x' > msg.txt
+    assert_allowed 'git add . && git commit -F msg.txt'
+    assert_allowed 'git add .; b=$(git commit -F msg.txt)'
+    assert_allowed 'find . -name x; git commit -F msg.txt'
+    assert_allowed 'ls .; git commit -F msg.txt'
+}
+
+@test "an unreadable command word ahead of a relative -F fails closed on purpose" {
+    printf '%s\n' 'feat: x' > msg.txt
+    assert_desync_refused '"$GIT" status; git commit -F msg.txt'
+    assert_desync_refused '2>/dev/null git status; git commit -F msg.txt'
+    assert_desync_refused '>|f git status; git commit -F msg.txt'
+}
+
 @test "an unterminated quoted heredoc delimiter fails closed" {
     assert_desync_refused "$(printf '%s\n' "cat <<'EOF" 'echo $(git commit --no-verify -m x)')"
     assert_desync_refused "$(printf '%s\n' 'cat <<"EOF' 'echo $(git commit --no-verify -m x)')"
@@ -938,7 +953,9 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
 
 @test "a script that runs itself in a substitution does not loop" {
     printf '%s\n' 'b=$(bash self.sh)' > self.sh
-    assert_desync_refused 'b=$(bash self.sh)'
+    run run_guard 'b=$(bash self.sh)'
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"nested more than 4 levels"* ]]
 }
 
 @test "a \$'EOF' heredoc delimiter ends at EOF like bash" {
