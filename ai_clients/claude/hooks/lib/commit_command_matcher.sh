@@ -966,7 +966,7 @@ _ccw_commit() {
     if ((!unres && _CCW_SRC)); then unres=1 reason=sourced; fi
     if ((!unres && _CCW_STICKY)) && [[ "$dir" != /* ]]; then unres=1 reason=cd; fi
     # an absolute `-C` makes the working directory irrelevant: only a lost walk matters then
-    if ((!unres && _CCW_DESYNC)); then unres=1 reason=cd; fi
+    if ((!unres && _CCW_DESYNC && _CCW_HASCD)); then unres=1 reason=cd; fi
     if ((!unres && _CCW_BAD)) && [[ "$dir" != /* ]]; then unres=1 reason=cd; fi
     # a function or loop body runs later than its place in the text, maybe after a later cd
     if ((!unres && _CCW_HASCD && (_CCW_FUNC || _CCW_LOOP))); then unres=1 reason=cd; fi
@@ -1022,15 +1022,15 @@ _ccw_redefines() {
     return 0
 }
 
-# _ccw_note: _for_each_command callback of the walk.
-_ccw_note() {
-    local w rest opens=0 first k lookup pend=$_CCW_FPEND defn=0
-    local -a sw sq
-    # leading `(` are subshell openers: `(cd /r && ..)`, `( cd /r )`, `((cd /r); ..)`
+# _ccw_peel: strip the leading `(` of the current `_CMD_WORDS` (`(cd`, `( cd`, `((x`), counting them in
+# `_CCW_PEELED`. A quoted first character is no opener.
+_ccw_peel() {
+    local w rest
+    _CCW_PEELED=0
     while ((${#_CMD_WORDS[@]})) && (( !(${_CMD_QLEAD[0]:-0} & 1) )) && [[ "${_CMD_WORDS[0]}" == '('* ]]; do
         w="${_CMD_WORDS[0]}"
         rest="${w#"${w%%[!(]*}"}"
-        opens=$((opens + ${#w} - ${#rest}))
+        _CCW_PEELED=$((_CCW_PEELED + ${#w} - ${#rest}))
         if [[ -z "$rest" ]]; then
             _CMD_WORDS=("${_CMD_WORDS[@]:1}")
             _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
@@ -1039,6 +1039,15 @@ _ccw_note() {
             break
         fi
     done
+}
+
+# _ccw_note: _for_each_command callback of the walk.
+_ccw_note() {
+    local w opens=0 first k lookup pend=$_CCW_FPEND defn=0
+    local -a sw sq
+    # leading `(` are subshell openers: `(cd /r && ..)`, `( cd /r )`, `((cd /r); ..)`
+    _ccw_peel
+    opens=$_CCW_PEELED
     # A command that starts a new and-or list: whatever the last cd left is tentative (it may have
     # failed and the commit then runs where it was), unless `|| exit` ended the list on failure.
     if ((${#_CMD_WORDS[@]} || opens)) && ((!(_CMD_PREV & 384))); then
@@ -1052,10 +1061,18 @@ _ccw_note() {
     done
     _CCW_NEG=0
     first="${_CMD_WORDS[0]:-}"
-    while [[ -n "$first" && " ! { } if then else elif while until do " == *" $first "* ]]; do
+    while [[ -n "$first" && " ! { } if then else elif while until do time " == *" $first "* ]]; do
         _ccw_keyword "$first"
         _CMD_WORDS=("${_CMD_WORDS[@]:1}")
         _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+        while [[ "$first" == time && "${_CMD_WORDS[0]:-}" == -* ]]; do   # `time -p (..)`
+            _CMD_WORDS=("${_CMD_WORDS[@]:1}")
+            _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+        done
+        # an opener behind a keyword (`! (:)`, `time (:)`, `if (:)`) is counted so its `)` pops its own
+        # frame, but it is a shape the walk does not model: desync, the commits after it are unresolved
+        _ccw_peel
+        for ((k = 0; k < _CCW_PEELED; k++)); do _CCW_DESYNC=1; _ccw_push p 0 0; done
         first="${_CMD_WORDS[0]:-}"
     done
     # a definition `f()` waits for its body: the next command must open it, or the walk lost track
@@ -1083,7 +1100,9 @@ _ccw_note() {
         else
             for ((k = 0; k < ${#_CMD_WORDS[@]}; k++)); do
                 (("${_CMD_QLEAD[k]:-0}" & 1)) && continue
-                [[ "${_CMD_WORDS[k]}" == *'(' ]] && _CCW_DESYNC=1
+                w="${_CMD_WORDS[k]//\$\(/}"
+                w="${w//<\(/}" w="${w//>\(/}"   # `$(..)`, `$((..))`, `<(..)` and `>(..)` keep their own parens
+                [[ "$w" == *'('* ]] && _CCW_DESYNC=1
             done
         fi
         if ((_CCW_ORGUARD)); then
@@ -1178,6 +1197,10 @@ _ccm_walk_commits() {
             COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=multiple
         else
             COMMIT_COMMAND_GIT_DIR="$_CCW_DIR" COMMIT_COMMAND_GIT_DIR_UNRESOLVED=$_CCW_UNRES COMMIT_COMMAND_GIT_DIR_REASON="$_CCW_REASON"
+        fi
+        # a walk that lost its place (desync, or a frame still open at the end) vouches for nothing
+        if ((_CCW_HASCD && (_CCW_DESYNC || ${#_CCW_FK[@]}) && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
+            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON="cd"
         fi
         if ((_CCW_STRAY && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
             COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON="stray"

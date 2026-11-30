@@ -2327,3 +2327,37 @@ _unres_cd() {
     _where 'GIT_DIR+=/o/.git git commit -m x'
     [ "$output" = "dir=[] unres=1 reason=gitdir" ]
 }
+
+@test "#1179 round 9: a paren the walk cannot account for makes a later commit unresolved" {
+    _unres_cd 'cd /r || exit; (cd /a || exit; x=(1 2); git commit -m y)' \
+              'cd /r || exit; (cd /a || exit; ! (:); git commit -m y)' \
+              'cd /r || exit; (cd /a || exit; time (:); git commit -m y)' \
+              '(cd /a || exit; x=(1 2); git commit -m y)' \
+              '(cd /a || exit; if (:); then git commit -m y; fi)' \
+              '(cd /a || exit; while (:); do git commit -m y; done)'
+}
+
+@test "#1179 round 9: the plain subshell and cd forms keep resolving" {
+    _where '(cd /a || exit; git commit -m y)'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+    _where 'cd /r || exit; git commit -m y'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    _where 'cd /r && git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
+
+@test "#1179 round 9: a paren in a word with no cd in the command blocks nothing" {
+    _where 'x=(1 2); git commit -m y'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where 'git commit -m "fix foo(bar)"'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+}
+
+@test "#1179 round 9: a command substitution or process substitution word is no stray paren" {
+    _where 'cd /r && echo $(date) && git commit -m y'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
+
+@test "#1179 round 9: a frame left open at the end of the walk makes the commits unresolved" {
+    _unres_cd '(cd /a; git commit -m y'
+}
