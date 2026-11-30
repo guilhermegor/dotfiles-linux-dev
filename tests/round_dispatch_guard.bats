@@ -335,3 +335,22 @@ PY
     [[ "$output" == *"#222"* ]]
     [[ "$output" == *"cwd fallback"* ]]
 }
+
+@test "a candidate whose surface is HELD by another issue claim is excluded, not listed (#1188)" {
+    tool_use Skill '{"skill":"dev-loop"}'
+    planner '{"dispatchable":[{"issue":1187,"surface":["lib/m.sh"]},{"issue":5,"surface":["free.sh"]}],"excluded":[]}'
+    printf '%s\t%s\t%s\n' "$(date +%s)" 1179 "lib/m.sh" >"$TEST_TMP/.git/dispatch-claims.tsv"
+    run run_hook
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"#5  free.sh"* ]]
+    [[ "$output" == *"#1187  surface held by #1179"* ]]
+    [[ "$output" != *"#1187  lib/m.sh"* ]]
+}
+
+@test "when every candidate is HELD the round passes (#1188)" {
+    tool_use Skill '{"skill":"dev-loop"}'
+    planner '{"dispatchable":[{"issue":1187,"surface":["lib/m.sh"]}],"excluded":[]}'
+    printf '%s\t%s\t%s\n' "$(date +%s)" 1179 "lib/m.sh" >"$TEST_TMP/.git/dispatch-claims.tsv"
+    run run_hook
+    [ "$status" -eq 0 ]
+}

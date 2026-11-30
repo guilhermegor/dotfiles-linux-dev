@@ -1066,3 +1066,19 @@ PY
     [[ "$output" == *"UNKNOWN"* ]]
     [[ "$output" != *"#222"* ]]
 }
+
+@test "an issue whose surface is HELD by another issue claim is not demanded (#1188)" {
+    plan_of "5"
+    printf '%s\t9\tf5.sh\n' "$(date +%s)" >"$TEST_TMP/.git/dispatch-claims.tsv"
+    run run_guard "$(transcript_dev_loop)"
+    [ "$status" -eq 0 ]
+}
+
+@test "a HELD issue is dropped while a free sibling is still demanded (#1188)" {
+    plan_of "5 6"
+    printf '%s\t9\tf5.sh\n' "$(date +%s)" >"$TEST_TMP/.git/dispatch-claims.tsv"
+    run run_guard "$(transcript_dev_loop)"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"#6"* ]]
+    [[ "$output" != *"#5"* ]]
+}

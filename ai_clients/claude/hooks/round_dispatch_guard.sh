@@ -61,6 +61,8 @@ HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HOOK_DIR/lib/stop_budget.sh"
 # shellcheck source=lib/loop_repo.sh
 source "$HOOK_DIR/lib/loop_repo.sh"
+# shellcheck source=lib/dispatch_claims.sh
+source "$HOOK_DIR/lib/dispatch_claims.sh"
 PLANNER="${ROUND_DISPATCH_PLANNER:-$HOOK_DIR/lib/dispatch_plan.py}"
 # 60s, not 30: dispatch_plan.py measured 39s on 2026-10-03 15:40Z under a GitHub
 # burst (every Stop read UNREADABLE) and 17s at 21:15Z after #605/#576 cut its
@@ -112,6 +114,25 @@ announce_no_planner() {
 		echo "board once the planner lands."
 	} >&2
 	exit 1
+}
+
+# apply_held_claims CWD PLAN
+# PLAN with every dispatchable issue whose surface holds a path that ANOTHER issue has live in
+# the claims registry moved to `excluded` as `surface held by #<holder>` — claim_files's own
+# HELD verdict, read-only, never claiming (dotfiles-linux-dev#1188). An unreadable registry
+# returns PLAN unchanged: fail toward listing.
+apply_held_claims() {
+	local claims live
+	claims="$(cd "$1" && dispatch_claims_file)" || { printf '%s' "$2"; return; }
+	live="$(_dispatch_live_claims "$claims")"
+	[ -n "$live" ] || { printf '%s' "$2"; return; }
+	printf '%s' "$2" | jq -c --arg live "$live" '
+		($live | split("\n") | map(split("\t") | select(length == 3) | {n: .[1], p: .[2]})) as $c
+		| [(.dispatchable // [])[] | . as $x
+			| {x: $x, h: ([$c[] | select(.n != ($x.issue | tostring) and (.p as $p | ($x.surface // []) | index($p)))] | first)}] as $r
+		| .dispatchable = [$r[] | select(.h == null) | .x]
+		| .excluded += [$r[] | select(.h != null) | {issue: .x.issue, reason: ("surface held by #" + .h.n)}]' 2>/dev/null ||
+		printf '%s' "$2"
 }
 
 main() {
@@ -176,6 +197,7 @@ main() {
 	printf '%s' "$plan" | jq -e '.excluded[]? | select(.reason | test("UNKNOWN"))' >/dev/null 2>&1 && cached=1
 	[ "$cached" -eq 1 ] || stop_plan_cache_write dispatch_plan "$cwd" "$transcript" "$plan"
 
+	plan="$(apply_held_claims "$cwd" "$plan")"
 	dispatchable="$(printf '%s' "$plan" |
 		jq -r '.dispatchable[]? | "  #\(.issue)  \((.surface // []) | join(", "))"')"
 	[ -n "$dispatchable" ] || exit 0

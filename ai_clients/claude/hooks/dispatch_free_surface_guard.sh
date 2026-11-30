@@ -494,6 +494,25 @@ rescue_note() {
 	echo
 }
 
+# apply_held_claims CWD PLAN
+# PLAN with every dispatchable issue whose surface holds a path that ANOTHER issue has live in
+# the claims registry moved to `excluded` as `surface held by #<holder>` — claim_files's own
+# HELD verdict, read-only, never claiming (dotfiles-linux-dev#1188). An unreadable registry
+# returns PLAN unchanged: fail toward listing.
+apply_held_claims() {
+	local claims live
+	claims="$(cd "$1" && dispatch_claims_file)" || { printf '%s' "$2"; return; }
+	live="$(_dispatch_live_claims "$claims")"
+	[ -n "$live" ] || { printf '%s' "$2"; return; }
+	printf '%s' "$2" | jq -c --arg live "$live" '
+		($live | split("\n") | map(split("\t") | select(length == 3) | {n: .[1], p: .[2]})) as $c
+		| [(.dispatchable // [])[] | . as $x
+			| {x: $x, h: ([$c[] | select(.n != ($x.issue | tostring) and (.p as $p | ($x.surface // []) | index($p)))] | first)}] as $r
+		| .dispatchable = [$r[] | select(.h == null) | .x]
+		| .excluded += [$r[] | select(.h != null) | {issue: .x.issue, reason: ("surface held by #" + .h.n)}]' 2>/dev/null ||
+		printf '%s' "$2"
+}
+
 main() {
 	local payload active cwd transcript plan dispatchable undeclared
 	local in_flight claimed remaining missing queued slots hitl cached
@@ -555,6 +574,7 @@ main() {
 	fi
 	[ "$cached" -eq 1 ] || stop_plan_cache_write dispatch_plan "$cwd" "$transcript" "$plan"
 
+	plan="$(apply_held_claims "$cwd" "$plan")"
 	dispatchable="$(printf '%s' "$plan" | jq -r '.dispatchable[]? | .issue')"
 	undeclared="$(printf '%s' "$plan" |
 		jq -r --arg t "$DISPATCH_UNDECLARED_TOKEN" \
