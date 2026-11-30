@@ -1115,13 +1115,6 @@ evil_script_tree() {
     [[ "$output" != *"unusual quoting"* ]]
 }
 
-@test "#1198: a plain bash script word does not make a later \$(./x.sh) unresolved" {
-    printf 'echo ok\n' > a.sh
-    printf 'echo ok\n' > b.sh
-    chmod +x b.sh
-    assert_allowed 'bash a.sh; x=$(./b.sh)'
-}
-
 @test "#1198: a relative script resolves against the payload cwd, not the hook cwd" {
     mkdir real proc
     printf 'git commit --no-verify -m x\n' > real/dirty.sh

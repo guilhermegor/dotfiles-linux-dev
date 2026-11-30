@@ -105,7 +105,7 @@ _note_cd_word() {
             _GB_CD_SEEN=1; _GB_CMD_CD=1; return 0
         fi
         case "$w" in
-            cd | pushd | popd | builtin | command | eval | exec | env | source | .) _GB_CD_SEEN=1 ;;   # a child shell (`bash x.sh`) cannot move this one (#1198)
+            cd | pushd | popd | builtin | command | eval | exec | env | source | . | sh | bash | zsh | dash | ksh) _GB_CD_SEEN=1 ;;
         esac
         return 0   # only the command word: `echo cd` and `git log --grep cd` change nothing
     done
