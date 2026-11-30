@@ -49,7 +49,8 @@ main() {
 
     # A `bash|sh <file>.sh` command runs its commits out of sight of the payload (#961): append the
     # script's text so the matcher and the title extraction below see the commits inside it.
-    command="$(commit_expand_script "$command")"
+    command="$(commit_expand_script "$command" "$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)")"
+    commit_block_unresolved_script "$command"
 
     # Only act on an actual `git commit`. Every accepted spelling — and the per-segment anchor
     # that keeps a mere *mention* of "git commit" from tripping this — lives in the shared

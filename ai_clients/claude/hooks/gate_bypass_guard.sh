@@ -820,9 +820,11 @@ main() {
     [[ "$command" != *$'\001'* && "$command" != *$'\002'* && "$command" != *$'\036'* ]] || block_desync
 
     # A `bash|sh <file>.sh` command runs its commits out of sight: append the script's text.
-    command="$(commit_expand_script "$command")"
-    # The script text came in after the first check: refuse a separator byte inside it too.
-    [[ "$command" != *$'\001'* && "$command" != *$'\002'* && "$command" != *$'\036'* ]] || block_desync
+    command="$(commit_expand_script "$command" "$_GB_CWD")"
+    # An unreadable script (\036 mark) gets its own message; a record or heredoc mark inside the
+    # script text is a quoting desync.
+    commit_block_unresolved_script "$command"
+    [[ "$command" != *$'\001'* && "$command" != *$'\002'* ]] || block_desync
     _GB_DIR="$_GB_CWD"
     _GB_DIR_OK=1
     _scan_text "$command"
