@@ -1154,14 +1154,13 @@ swapped_script_tree() {
     assert_allowed 'cd sub; bash ok.sh'
 }
 
-@test "#1199: builtin cd and command cd move the tracked directory" {
+@test "#1199: builtin cd and command cd make the directory unknown" {
     swapped_script_tree
     assert_refused 'builtin cd sub; bash x.sh'
     assert_refused 'command cd sub; bash x.sh'
     assert_refused 'command -p cd sub; bash x.sh'
-    assert_allowed 'builtin cd sub; bash ok.sh'
-    assert_allowed 'command cd sub; bash ok.sh'
     assert_allowed 'command -v cd; bash ok.sh'
+    assert_allowed 'command ls; bash ok.sh'
 }
 
 @test "#1199: eval cd and a function that runs cd make the directory unknown" {
@@ -1186,7 +1185,7 @@ swapped_script_tree() {
     assert_refused 'set -eP; cd lnk; cd ..; bash x.sh'
     assert_allowed 'set -e; cd lnk; cd ..; bash x.sh'
     assert_allowed 'set +P; cd lnk; cd ..; bash x.sh'
-    assert_allowed 'set -P; cd real; bash x.sh; cd ..; bash x.sh'
+    assert_allowed 'set -P; cd real/deep; cd ..; cd ..; bash x.sh'
 }
 
 @test "#1199: a slash-less source reads the file bash finds on PATH first" {

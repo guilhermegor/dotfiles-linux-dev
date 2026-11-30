@@ -1862,18 +1862,14 @@ _expand_dir_unknown() {
     _XDIR_OK=0 _XDIR_CD=1
 }
 
-# _expand_unwrap
-# `builtin cd`, `command cd` and `command -p bash x.sh` run what follows them: drop the wrapper word
-# (and `command`'s -p / --) so that the command is read as if it stood alone. `command -v` and
-# `-V` only look a name up, and are left as they are.
-_expand_unwrap() {
+# _expand_wrapped_cd
+# `builtin cd` and `command [-p] cd` move the shell like a plain cd, but the tracker only reads a
+# literal first word: succeed when the command is one of them, so the caller makes the directory unknown.
+_expand_wrapped_cd() {
     local i=1
-    [[ "${_CMD_WORDS[0]:-}" == builtin || "${_CMD_WORDS[0]:-}" == command ]] || return 0
-    if [[ "${_CMD_WORDS[0]}" == command ]]; then
-        while [[ "${_CMD_WORDS[i]:-}" == -p || "${_CMD_WORDS[i]:-}" == -- ]]; do i=$((i + 1)); done
-    fi
-    [[ -n "${_CMD_WORDS[i]:-}" && "${_CMD_WORDS[i]}" != -* ]] || return 0
-    _CMD_WORDS=("${_CMD_WORDS[@]:i}")
+    [[ "${_CMD_WORDS[0]:-}" == builtin || "${_CMD_WORDS[0]:-}" == command ]] || return 1
+    while [[ "${_CMD_WORDS[i]:-}" == -p || "${_CMD_WORDS[i]:-}" == -- ]]; do i=$((i + 1)); done
+    [[ "${_CMD_WORDS[i]:-}" == cd || "${_CMD_WORDS[i]:-}" == pushd || "${_CMD_WORDS[i]:-}" == popd ]]
 }
 
 # _expand_function_cd
@@ -1988,9 +1984,9 @@ _expand_shebang_is_bash() {
 # or a direct path (`./x.sh`, `sub/x`). A relative path resolves through the directory the command
 # starts in (DIR, default the working directory; DIR_OK=0 says it is unknown) moved by every
 # `cd` before it (a `CDPATH=` word, or a cd after a pipe once `shopt -s lastpipe` ran, makes it
-# unknown; `eval cd` and a function whose body runs cd do the same, `builtin`/`command` are dropped
-# so their cd is followed; a move past a failed `cd .. &&` ends with its chain; `set -P` resolves `..`
-# physically; a slash-less `.`/source name is read from $PATH first, as bash does, #1199).
+# unknown; `eval cd`, `builtin cd`, `command cd` and a function whose body runs cd do the same; a
+# move past a failed `cd .. &&` ends with its chain; `set -P` resolves `..` physically; a
+# slash-less `.`/source name is read from $PATH first, as bash does, #1199).
 # The bodies of a `$(..)` or backtick after a `cd` are expanded the same way, so
 # that part recurses through nested bodies; a script file is read one level only, never its own
 # scripts. A readable regular file of at most 256 KiB is appended.
@@ -2011,7 +2007,6 @@ commit_expand_script() {
     _expand_one() {
         local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0
         _expand_end_chain
-        _expand_unwrap
         first="${_CMD_WORDS[0]:-}"
         _expand_function_cd || fn_rc=$?
         ((fn_rc == 2)) && return 0
@@ -2029,6 +2024,7 @@ commit_expand_script() {
         fi
         case "$first" in
             # `eval` runs a string that may hold a cd: the directory is unknown from here on.
+            builtin | command) _expand_wrapped_cd && _expand_dir_unknown ;;
             eval)
                 [[ " ${_CMD_WORDS[*]:1} " =~ [^[:alnum:]_./-](cd|pushd|popd)[^[:alnum:]_./-] ]] && _expand_dir_unknown ;;
             # A cd that ends at a pipe or `&`, or follows a pipe, runs in a child shell and moves nothing,

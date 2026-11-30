@@ -2677,14 +2677,14 @@ _expand_tree() {
 
 # --- #1199: wrappers around cd, a failed cd && chain, set -P, the sourcepath lookup -------------
 
-@test "commit_expand_script: builtin and command are dropped, so a wrapped cd moves the directory" {
+@test "commit_expand_script: builtin cd and command cd leave the directory unknown" {
     _expand_tree
-    for c in 'builtin cd sub; bash s.sh' 'command cd sub; bash s.sh' 'command -p cd sub; bash s.sh'; do
+    for c in 'builtin cd sub; bash t.sh' 'command cd sub; bash t.sh' 'command -p cd sub; bash t.sh'; do
         run _expand "$c"
-        [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]] || { echo "not followed: $c"; return 1; }
+        [[ "$output" == *$'\036'* ]] || { echo "dir still known: $c"; return 1; }
     done
     run _expand 'command -v cd; bash t.sh'
-    [[ "$output" == *MARK-TOP* ]]
+    [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
 }
 
 @test "commit_expand_script: eval cd and a function body with cd leave the directory unknown" {
