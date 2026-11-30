@@ -75,7 +75,7 @@ _words_change_dir_unknowably() {
         w="${_CMD_WORDS[i]}"
         case "$w" in
             *'('* | *')'* | *'{'* | *'}'* | *'`'*) return 0 ;;
-            pushd | popd | builtin | command | eval | exec | env | source | sh | bash | zsh | dash | ksh) return 0 ;;
+            pushd | popd | builtin | command | eval | exec | env | source | . | sh | bash | zsh | dash | ksh) return 0 ;;
             cd) ((i == 0)) || return 0 ;;
         esac
     done
@@ -88,18 +88,24 @@ _words_change_dir_unknowably() {
 # only the command word counts, after assignments and reserved words.
 _note_cd_word() {
     local n="${#_CMD_WORDS[@]}" i w glue='[(){}$`]'   # in a variable: a `}` in the pattern would end the ${..}
+    _GB_CMD_CD=0
     ((_GB_SUB_AT >= 0)) && n=$_GB_SUB_AT
     # `$(cd` / `(cd` / `` `cd ``: a word that opens a substitution counts wherever it stands
     for ((i = 0; i < n; i++)); do
         [[ "${_CMD_WORDS[i]}" == *['(`']* ]] || continue
         w="${_CMD_WORDS[i]//$glue/}"
-        case "$w" in cd | pushd | popd) _GB_CD_SEEN=1; return 0 ;; esac
+        case "$w" in cd | pushd | popd) _GB_CD_SEEN=1; _GB_CMD_CD=1; return 0 ;; esac
     done
     for ((i = 0; i < n; i++)); do
         w="${_CMD_WORDS[i]//$glue/}"
         [[ -z "$w" || "$_CCM_RESERVED" == *" $w "* || "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] && continue   # `X=1 cd`, `if cd`
+        # A command word the walk cannot read stands for anything, `cd` included: `.` (source), a
+        # variable (`c=cd; $c /r`) or a redirection ahead of it (`2>/dev/null cd /r`). Unknown, fail closed.
+        if [[ "${_CMD_WORDS[i]}" == *['$`']* || "${_CMD_WORDS[i]}" =~ ^[0-9]*[\<\>] || "${_CMD_WORDS[i]}" == '&>'* ]]; then
+            _GB_CD_SEEN=1; _GB_CMD_CD=1; return 0
+        fi
         case "$w" in
-            cd | pushd | popd | builtin | command | eval | exec | env | source | sh | bash | zsh | dash | ksh) _GB_CD_SEEN=1 ;;
+            cd | pushd | popd | builtin | command | eval | exec | env | source | . | sh | bash | zsh | dash | ksh) _GB_CD_SEEN=1 ;;
         esac
         return 0   # only the command word: `echo cd` and `git log --grep cd` change nothing
     done
@@ -113,7 +119,7 @@ _note_cd() {
     local first="${_CMD_WORDS[0]:-}" target
     # The tokenizer's own (dequoted) command word: `c''d`, `\cd`, `pu''shd` count like the plain word.
     _note_cd_word
-    if _words_change_dir_unknowably; then
+    if ((_GB_CMD_CD)) && [[ "$first" != cd ]] || _words_change_dir_unknowably; then
         _GB_DIR_OK=0
         return 0
     fi
@@ -382,7 +388,9 @@ block_desync() {
         echo "rule out a hidden git commit with a bypass token (--no-verify, SKIP=, gate-change-ok)."
         echo
         echo "Remove the unusual quoting (a \$'...' string with an escaped quote, an apostrophe in a"
-        echo "# comment, an unterminated quote) or split the command, then re-run it. Bypassing a"
+        echo "# comment, an unterminated quote, a heredoc delimiter that is unterminated or escaped, a"
+        echo "script run in a substitution that holds a separator byte) or split the command, then"
+        echo "re-run it. Bypassing a"
         echo "gate is OWNER-ONLY: the owner runs it with the '!' prefix, which skips this hook:"
         echo
         echo "  ! <command>"
@@ -420,7 +428,7 @@ block_stdin() {
 # `$'...'` (ANSI-C: backslash escapes, only an unescaped ' ends it) and `$"..."` are understood.
 read -r -d '' _HD_AWK <<'AWK'
 BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0; pd = 0; cont = 0 }
-function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len) {
+function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len, cl, body) {
     len = length(line)
     for (i = 1; i <= len; i++) {
         c = substr(line, i, 1)
@@ -462,18 +470,33 @@ function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len) {
             k = j; tag = ""; quoted = 0
             while (k <= length(line)) {
                 c2 = substr(line, k, 1)
-                if (c2 == dq) {
+                if (c2 == "$" && substr(line, k + 1, 1) == sq) {
+                    # ANSI-C `$'EOF'`: bash reads the delimiter as EOF. Escapes inside it are decoded
+                    # (\x4f, \n) and are not read here, so a backslash or a missing close fails closed.
+                    e = index(substr(line, k + 2), sq)
+                    if (e == 0) { baddelim = 1; k = length(line) + 1 }
+                    else {
+                        body = substr(line, k + 2, e - 1)
+                        if (index(body, "\\") > 0) baddelim = 1
+                        tag = tag body; k += e + 2
+                    }
+                    quoted = 1
+                } else if (c2 == "$" && substr(line, k + 1, 1) == dq) {
+                    k++   # locale string `$"EOF"`: the dq branch reads the rest
+                } else if (c2 == dq) {
                     # inside "..." bash decodes \" \\ \` \$ before the delimiter is compared
+                    cl = 0
                     for (k++; k <= length(line); k++) {
                         c2 = substr(line, k, 1)
                         if (c2 == "\\" && substr(line, k + 1, 1) ~ /["\\`$]/) { tag = tag substr(line, k + 1, 1); k++ }
-                        else if (c2 == dq) break
+                        else if (c2 == dq) { cl = 1; break }
                         else tag = tag c2
                     }
+                    if (!cl) baddelim = 1   # unterminated: the rest of the command is not readable
                     k++; quoted = 1
                 } else if (c2 == sq) {
                     e = index(substr(line, k + 1), c2)
-                    if (e == 0) { tag = tag substr(line, k + 1); k = length(line) + 1 }
+                    if (e == 0) { baddelim = 1; tag = tag substr(line, k + 1); k = length(line) + 1 }
                     else { tag = tag substr(line, k + 1, e - 1); k += e + 1 }
                     quoted = 1
                 } else if (c2 == "\\") { tag = tag substr(line, k + 1, 1); k += 2; quoted = 1 }
@@ -493,7 +516,9 @@ function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len) {
         t = $0; sub(/^\t+/, "", t)
         # litskel keeps a literal heredoc's terminator, so its opener still closes (an emptied heredoc)
         if (t == tags[1]) { if (mode == "bodies") printf "\036"; if (mode == "litskel" && tq[1]) print; for (i = 1; i < n; i++) { tags[i] = tags[i + 1]; tq[i] = tq[i + 1] } n-- }
-        else if (mode == "bodies" || (mode == "litskel" && !tq[1])) print
+        else if (mode == "bodies") print
+        # an unquoted body keeps its text, behind a \002 mark: _SUBST_AWK reads it with heredoc rules
+        else if (mode == "litskel" && !tq[1]) print "\002" $0
         next
     }
     if (mode == "skel" || mode == "litskel") print
@@ -508,7 +533,7 @@ function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len) {
 END {
     if (mode == "chunks") print endcmd + 1
     if (mode == "bodies") for (; n > 0; n--) printf "\036"
-    if (mode == "flags") print (pipe ? "pipe " : "") (herestr ? "herestr " : "") (procsub ? "procsub " : "") (redirect ? "redirect " : "") (q != "" ? "openquote" : "")
+    if (mode == "flags") print (pipe ? "pipe " : "") (herestr ? "herestr " : "") (procsub ? "procsub " : "") (redirect ? "redirect " : "") (baddelim ? "baddelim " : "") (q != "" ? "openquote" : "")
 }
 AWK
 
@@ -602,7 +627,10 @@ _scan_text() {
     # comment) can hide a whole `git commit --no-verify` from it. When the two views split the
     # command into a different number of commands, or a quote is left open, and the text mentions
     # git, refuse rather than trust a scan that may have missed it.
-    if [[ "$(_hd_scan chunks)" != "$_GB_CMD_SEQ" || "$(_hd_scan flags)" == *openquote* ]] \
+    # A heredoc delimiter whose quote never closes, or `$'..'` with an escape, is read the same way.
+    local flags
+    flags="$(_hd_scan flags)"
+    if [[ "$(_hd_scan chunks)" != "$_GB_CMD_SEQ" || "$flags" == *openquote* || "$flags" == *baddelim* ]] \
         && _mentions_git "$_GB_RAW"; then # same raw+tokenized view as the expansion refusal
         block_desync
     fi
@@ -631,6 +659,7 @@ function unesc(b,    o, k, ch, nx) {
     }
     return o
 }
+function unmark(b) { gsub(/\002/, "", b); return b }   # the unquoted-heredoc line mark of litskel
 function open(t, at) {
     st[++sp] = t
     if ((t == "P" || t == "B") && capsp == 0 && at) {
@@ -640,19 +669,28 @@ function open(t, at) {
 }
 function close_top(i) {
     if (sp == capsp) {
-        if (mode == "bodies") printf "%s\036", capty == "B" ? unesc(substr(s, start, i - start)) : substr(s, start, i - start)
+        if (mode == "bodies") printf "%s\036", unmark(capty == "B" ? unesc(substr(s, start, i - start)) : substr(s, start, i - start))
         else { out = out "x"; outpos = i }
         capsp = 0
     }
     sp--
 }
 {
-    s = $0; len = length(s); sp = 1; st[1] = "T"; capsp = 0; out = ""; outpos = 1
+    s = $0; len = length(s); sp = 1; st[1] = "T"; capsp = 0; out = ""; outpos = 1; hd = 0; hdsp = 0
     for (i = 1; i <= len; i++) {
         c = substr(s, i, 1); top = st[sp]
+        if (c == "\n") hd = 0
+        # \002 marks a line of an unquoted heredoc body: only \, $( and backticks are special there,
+        # so an apostrophe, a double quote, a # or a ) is plain text until the line ends
+        if (c == "\002") { hd = 1; hdsp = sp; continue }
         if (top == "S") { if (c == sq) sp--; continue }
         if (top == "A") { if (c == "\\") i++; else if (c == sq) sp--; continue }
         if (c == "\\") { i++; continue }
+        if (hd && sp == hdsp) {
+            if (c == "$" && substr(s, i + 1, 1) == "(") { i++; open("P", i + 1) }
+            else if (c == bt) { if (top == "B") close_top(i); else open("B", i + 1) }
+            continue
+        }
         if (top == "D") {
             if (c == dq) sp--
             else if (c == "$" && substr(s, i + 1, 1) == "(") { i++; open("P", i + 1) }
@@ -672,10 +710,29 @@ function close_top(i) {
         if (c == "(" && top != "T") { open("P", 0); continue }
         if (c == ")" && top == "P") close_top(i)
     }
-    if (mode == "bodies") { if (capsp > 0) printf "%s\036", capty == "B" ? unesc(substr(s, start)) : substr(s, start) }
-    else if (capsp == 0 && sp == 1) printf "%s", out substr(s, outpos)
+    if (mode == "bodies") { if (capsp > 0) printf "%s\036", unmark(capty == "B" ? unesc(substr(s, start)) : substr(s, start)) }
+    else if (capsp == 0 && sp == 1) printf "%s", unmark(out substr(s, outpos))
 }
 AWK
+
+# _scan_body TEXT: scan one substitution body like the outer command, which includes the scripts it
+# runs (`b=$(bash evil.sh)`): commit_expand_script appends their text, a separator byte inside it is
+# refused, and a script that names itself again is cut off at _GB_MAX_SCRIPT_DEPTH levels.
+_GB_MAX_SCRIPT_DEPTH=4
+_GB_SCRIPT_DEPTH=0
+_scan_body() {
+    local text
+    text="$(commit_expand_script "$1")"
+    [[ "$text" != *$'\001'* && "$text" != *$'\002'* && "$text" != *$'\036'* ]] || block_desync
+    if [[ "$text" != "$1" ]]; then
+        ((_GB_SCRIPT_DEPTH < _GB_MAX_SCRIPT_DEPTH)) || block_inner "$1" "runs scripts nested more than $_GB_MAX_SCRIPT_DEPTH levels deep"
+        _GB_SCRIPT_DEPTH=$((_GB_SCRIPT_DEPTH + 1))
+        _scan_text "$text"
+        _GB_SCRIPT_DEPTH=$((_GB_SCRIPT_DEPTH - 1))
+    else
+        _scan_text "$text"
+    fi
+}
 
 # _scan_substitutions DIR DIR_OK: scan the bodies of the `$(..)` / backtick substitutions of
 # _GB_RAW, in the directory state the text STARTED in (DIR, DIR_OK). A body runs where its
@@ -685,7 +742,7 @@ _scan_substitutions() {
     local -a bodies
     local body raw="$_GB_RAW" lit   # _scan_text below overwrites _GB_RAW: keep our own copy
     [[ "$raw" == *'$('* || "$raw" == *'`'* || "$raw" == *'<('* || "$raw" == *'>('* ]] || return 0
-    _mentions_git "$raw" || return 0
+    _mentions_git "$raw" || [[ "$raw" == *.sh* ]] || return 0   # a named script may hold the git
     lit="$(printf '%s\n' "$raw" | awk -v mode=litskel "$_HD_AWK")"
     mapfile -d $'\036' -t bodies < <(printf '%s' "$lit" | awk -v mode=bodies "$_SUBST_AWK")
     # A substitution is a subshell: its `cd` must not move the directory the next body, or the
@@ -700,10 +757,10 @@ _scan_substitutions() {
     flat="$(printf '%s' "$lit" | awk -v mode=flat "$_SUBST_AWK")"
     for body in ${bodies[@]+"${bodies[@]}"}; do
         _GB_DIR="$dir" _GB_DIR_OK="$dir_ok"
-        _scan_text "$body"
+        _scan_body "$body"
     done
     _GB_DIR="$dir" _GB_DIR_OK="$dir_ok"
-    if [[ -n "$flat" && "$flat" != "$lit" ]]; then
+    if [[ -n "$flat" && "$flat" != "${lit//$'\002'/}" ]]; then
         _GB_DIR="$1" _GB_DIR_OK="$2"
         _scan_text "$flat"
     fi
@@ -758,14 +815,14 @@ main() {
     command="$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null)"
     [[ -n "$command" ]] || exit 0
     _GB_CWD="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
-    # \001 and \036 are the record and body separators of the awk passes: a command carrying one
+    # \001, \002 and \036 are the record, heredoc-line and body marks of the awk passes: a command carrying one
     # could split a body and hide an option from its commit. No real command line holds either.
-    [[ "$command" != *$'\001'* && "$command" != *$'\036'* ]] || block_desync
+    [[ "$command" != *$'\001'* && "$command" != *$'\002'* && "$command" != *$'\036'* ]] || block_desync
 
     # A `bash|sh <file>.sh` command runs its commits out of sight: append the script's text.
     command="$(commit_expand_script "$command")"
     # The script text came in after the first check: refuse a separator byte inside it too.
-    [[ "$command" != *$'\001'* && "$command" != *$'\036'* ]] || block_desync
+    [[ "$command" != *$'\001'* && "$command" != *$'\002'* && "$command" != *$'\036'* ]] || block_desync
     _GB_DIR="$_GB_CWD"
     _GB_DIR_OK=1
     _scan_text "$command"
