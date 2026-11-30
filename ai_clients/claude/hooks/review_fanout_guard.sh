@@ -501,7 +501,7 @@ add_ladder_jobs_in_flight() {
 		jobcwd="$(readlink "$proc/$pid/cwd" 2>/dev/null)" || continue
 		theirs="$(repo_origin_key "$jobcwd")" || continue
 		[ "$theirs" = "$mine" ] && REVIEW_PRS_IN_FLIGHT="$REVIEW_PRS_IN_FLIGHT$pr "
-	done < <(ps -eo pid=,args= 2>/dev/null | awk '{
+	done < <(ps -ewwo pid=,args= 2>/dev/null | awk '{
 		for (i = 2; i <= 3 && i <= NF; i++)
 			if ($i ~ /(^|\/)run_ladder_review\.sh$/ && (i == 2 || $2 ~ /(^|\/)(ba|da)?sh$/) && $(i + 1) ~ /^[0-9]+$/)
 				print $1, $(i + 1)
@@ -519,12 +519,19 @@ repo_origin_key() {
 	printf '%s\n' "$url" | sed -E 's#^(ssh://)?(git@|https?://)##; s#^([^:/]+)[:/]#\1/#; s#\.git$##; s#/$##' | tr '[:upper:]' '[:lower:]'
 }
 
-# issue_is_closed CWD ISSUE — true only when REST reads the state as exactly `closed`. Any other
-# answer, or none, is "not proven closed": the agent stays listed (fail toward listing).
+# issue_is_closed CWD ISSUE — true only when REST reads `closed` with state_reason `completed`
+# (the work shipped). Closed as not planned, closed with no reason, or any other or no answer is
+# "not proven done": the agent stays listed, so rescuable work is never hidden (fail toward listing).
 issue_is_closed() {
 	local state
-	state="$(cd "$1" && timeout 20 gh api "repos/{owner}/{repo}/issues/$2" --jq .state 2>/dev/null)" || return 1
-	[ "$state" = closed ]
+	declare -gA ISSUE_DONE_CACHE
+	# One read per issue per run: the same issue can sit in both the FAILED and the in-flight list.
+	if [ -z "${ISSUE_DONE_CACHE[$2]+set}" ]; then
+		state="$(cd "$1" && timeout 20 gh api "repos/{owner}/{repo}/issues/$2" \
+			--jq '"\(.state) \(.state_reason // "")"' 2>/dev/null)" || state=unreadable
+		ISSUE_DONE_CACHE["$2"]="$state"
+	fi
+	[ "${ISSUE_DONE_CACHE[$2]}" = "closed completed" ]
 }
 
 # drop_closed_issue_agents CWD

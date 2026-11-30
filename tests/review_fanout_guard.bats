@@ -68,7 +68,10 @@ STUB
     # An issue-state read (`.../issues/N`) prints the content of $ISSUE_STATE_FILE (absent = empty).
     ISSUE_STATE_FILE="$TEST_TMP/issue_state.txt"
     export ISSUE_STATE_FILE
-    printf '#!/bin/sh\n[ -z "$GH_STUB_FAIL" ] || exit 1\ncase "$*" in *issues/[0-9]*) cat "$ISSUE_STATE_FILE" 2>/dev/null; exit 0;; esac\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
+    # The read prints `<state> <state_reason>`; every issue read is logged in $ISSUE_CALLS.
+    ISSUE_CALLS="$TEST_TMP/issue_calls.log"
+    export ISSUE_CALLS
+    printf '#!/bin/sh\n[ -z "$GH_STUB_FAIL" ] || exit 1\ncase "$*" in *issues/[0-9]*) echo "$*" >>"$ISSUE_CALLS"; cat "$ISSUE_STATE_FILE" 2>/dev/null; exit 0;; esac\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
     chmod +x "$TEST_TMP/bin/gh"
     # `ps` stub: the guard reads the live process list for a background run_ladder_review.sh (#1188);
     # the real list would make every case depend on what else runs on this machine.
@@ -1683,18 +1686,79 @@ ladder_job() {
     async_agent a1 "issue-1177-matcher-message-shapes" "a8ed35a93de8c79d5"
     agent_notification a1 failed a8ed35a93de8c79d5
     plan_with_work
-    printf 'closed\n' >"$ISSUE_STATE_FILE"
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
     run_guard
     [ "$status" -eq 2 ]
     [[ "$output" != *"RESCUE case"* ]]
     [[ "$output" != *"issue-1177"* ]]
 }
 
+@test "a FAILED agent whose issue was closed as not planned stays RESCUE (#1188)" {
+    loop_invoked
+    async_agent a1 "issue-1177-matcher-message-shapes" "a8ed35a93de8c79d5"
+    agent_notification a1 failed a8ed35a93de8c79d5
+    plan_with_work
+    printf 'closed not_planned\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"RESCUE case"* ]]
+    [[ "$output" == *"issue-1177"* ]]
+}
+
+@test "a closed issue with no recorded reason keeps the agent listed (#1188)" {
+    loop_invoked
+    async_agent a1 "issue-1177-matcher-message-shapes" "a8ed35a93de8c79d5"
+    agent_notification a1 failed a8ed35a93de8c79d5
+    plan_with_work
+    printf 'closed\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"issue-1177"* ]]
+}
+
+@test "a failing issue-state read keeps the agent listed (#1188)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    printf '#!/bin/sh\ncase "$*" in *issues/[0-9]*) exit 1;; esac\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"issue-1143"* ]]
+}
+
+@test "one issue named by agents in both lists costs one gh read (#1188)" {
+    loop_invoked
+    async_agent a1 "issue-1143-first" "a8ed35a93de8c79d5"
+    agent_notification a1 failed a8ed35a93de8c79d5
+    agent_dispatched a2 "issue-1143-second"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"issue-1143"* ]]
+    [ "$(grep -c 'issues/1143' "$ISSUE_CALLS")" -eq 1 ]
+}
+
+@test "a ladder job joins review agents already in flight without fusing PR numbers (#1188)" {
+    loop_invoked
+    agent_dispatched a1 "review-pr-519"
+    cat >"$PLAN" <<'EOF'
+{"rung":{"status":"ok","runtime":"qwen","model":"m","signal":"s"},
+ "dispatchable":[{"pr":519,"head":"aaaa1111"},{"pr":520,"head":"bbbb2222"}],
+ "excluded":[]}
+EOF
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ladder_job 4001 520
+    run_guard
+    [ "$status" -eq 0 ]
+}
+
 @test "an in-flight agent whose issue is closed is not listed (#1188)" {
     loop_invoked
     agent_dispatched a1 "issue-1143-gate-bypass-guard"
     plan_with_work
-    printf 'closed\n' >"$ISSUE_STATE_FILE"
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
     run_guard
     [ "$status" -eq 2 ]
     [[ "$output" != *"issue-1143"* ]]
