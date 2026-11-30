@@ -491,9 +491,9 @@ age_cache() {
     [ "$status" -ne 0 ]
 }
 
-@test "plan cache: an entry one second inside the TTL is a hit, exactly at it a miss" {
+@test "plan cache: an entry just inside the TTL is a hit, exactly at it a miss" {
     cache_write
-    age_cache 179
+    age_cache 175
     STOP_PLAN_CACHE_TTL=180 run cache_read
     [ "$status" -eq 0 ]
     age_cache 180

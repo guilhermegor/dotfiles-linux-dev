@@ -849,7 +849,7 @@ def live_claims(root: Path) -> list[tuple[str, str]]:
 	"""
 	try:
 		out = _run(["bash", "-c", 'source "$1" && dispatch_live_claims "$2"', "_", str(CLAIMS_LIB), str(root)])
-	except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+	except (OSError, ValueError, subprocess.SubprocessError):  # ValueError covers UnicodeDecodeError
 		return []
 	pairs = (line.split("\t") for line in out.splitlines())
 	return [(parts[0], parts[1]) for parts in pairs if len(parts) == 2]

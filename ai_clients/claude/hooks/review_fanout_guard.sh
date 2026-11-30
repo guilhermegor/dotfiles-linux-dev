@@ -544,7 +544,9 @@ issue_is_closed() {
 	declare -gA ISSUE_DONE_CACHE
 	# One read per issue per run: the same issue can sit in both the FAILED and the in-flight list.
 	if [ -z "${ISSUE_DONE_CACHE[$2]+set}" ]; then
-		left=$((${ISSUE_READS_DEADLINE:-0} - $(date +%s)))
+		# No deadline set (a caller outside drop_closed_issue_agents) means no deadline, not a spent one.
+		left=20
+		[ -z "${ISSUE_READS_DEADLINE:-}" ] || left=$((ISSUE_READS_DEADLINE - $(date +%s)))
 		if [ "$left" -gt 0 ] && slug="$(repo_origin_slug "$1")"; then
 			state="$(timeout "$((left < 20 ? left : 20))" gh api "repos/$slug/issues/$2" \
 				--jq '"\(.state) \(.state_reason // "")"' 2>/dev/null)" || state=unreadable
@@ -560,7 +562,8 @@ issue_is_closed() {
 drop_closed_issue_agents() {
 	local list label kept n var budget="${REVIEW_FANOUT_ISSUE_READ_BUDGET:-30}"
 	[[ "$budget" =~ ^[0-9]+$ ]] || budget=30
-	ISSUE_READS_DEADLINE=$(($(date +%s) + budget))
+	# 10#: a leading zero (`08`) is decimal here, never an octal error.
+	ISSUE_READS_DEADLINE=$(($(date +%s) + 10#$budget))
 	for var in FAILED_BACKGROUND_AGENTS OTHER_AGENTS_IN_FLIGHT; do
 		list="${!var}"
 		[ -n "$list" ] || continue

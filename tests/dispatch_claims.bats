@@ -941,3 +941,15 @@ plan_json() {
         "$hooks/dispatch_free_surface_guard.sh" "$hooks/round_dispatch_guard.sh"
     [ "$status" -eq 1 ]
 }
+
+@test "dispatch_live_claims keeps a claimed path that contains a space" {
+    printf '%s\t9\tdocs/my file.md\n' "$(date +%s)" >"$(dispatch_claims_file)"
+    run dispatch_live_claims
+    [ "$output" = "$(printf '9\tdocs/my file.md')" ]
+}
+
+@test "dispatch_live_claims does not let a non-integer epoch such as 1e20 live forever" {
+    printf '1e20\t9\tforever.sh\n0x7fffffffff\t8\thex.sh\n' >"$(dispatch_claims_file)"
+    run dispatch_live_claims
+    [ -z "$output" ]
+}

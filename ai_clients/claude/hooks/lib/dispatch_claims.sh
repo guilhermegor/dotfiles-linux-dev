@@ -294,7 +294,7 @@ _dispatch_live_claims() {
 	[ -s "$file" ] || return 0
 	now="$(date +%s)"
 	awk -F'\t' -v now="$now" -v ttl="$DISPATCH_CLAIM_TTL" \
-		'NF == 3 && ($1 + ttl) > now' "$file"
+		'NF == 3 && $1 ~ /^[0-9]+$/ && ($1 + ttl) > now' "$file"
 }
 
 # dispatch_live_claims [REPO_DIR]
