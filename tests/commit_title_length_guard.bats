@@ -651,3 +651,30 @@ abcdefghi'"
     run run_guard "$cmd"
     [ "$status" -eq 0 ]
 }
+
+# --- #1198: unresolved script mark and payload cwd ------------------------------------------------
+
+@test "#1198: refuses a script the expander could not resolve (fail closed)" {
+    run run_guard 'source nosuch.sh'
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"OWNER-ONLY"* ]]
+}
+
+@test "#1198: a relative script resolves against the payload cwd, not the hook cwd" {
+    mkdir real proc
+    printf 'git commit -m "feat: %080d"\n' 0 > real/long.sh
+    printf 'echo clean\n' > proc/long.sh
+    cd proc
+    run bash -c 'jq -nc --arg c "$1" --arg d "$2" "{tool_name:\"Bash\",cwd:\$d,tool_input:{command:\$c}}" | "$3"' _ 'bash long.sh' "$TEST_TMP/real" "$GUARD"
+    [ "$status" -eq 2 ]
+}
+
+@test "#1198: the .gitlint policy is read from the payload cwd, not the hook cwd" {
+    mkdir "$TEST_TMP/real" "$TEST_TMP/proc"
+    git -C "$TEST_TMP/real" init -q -b main
+    printf '[title-max-length]\nline-length=20\n' > "$TEST_TMP/real/.gitlint"
+    git -C "$TEST_TMP/proc" init -q -b main
+    cd "$TEST_TMP/proc"
+    run bash -c 'jq -nc --arg c "$1" --arg d "$2" "{tool_name:\"Bash\",cwd:\$d,tool_input:{command:\$c}}" | "$3"' _ 'git commit -m "feat: thirty characters of title"' "$TEST_TMP/real" "$GUARD"
+    [ "$status" -eq 2 ]
+}

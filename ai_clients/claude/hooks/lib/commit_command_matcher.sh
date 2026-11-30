@@ -1859,6 +1859,23 @@ _expand_substitution() {
     done
 }
 
+# commit_block_unresolved_script: refuse (exit 2) a command whose text commit_expand_script ended in
+# a \036 byte, i.e. a script it could not read: a commit inside it would go unchecked (#1198).
+commit_block_unresolved_script() {
+    [[ "$1" == *$'\036'* ]] || return 0
+    {
+        echo "BLOCKED: this command runs a script the guard cannot read (its path depends on a"
+        echo "directory the guard cannot determine, or the file is unreadable, over 256 KiB, or a"
+        echo "missing source/.sh file), so it cannot rule out a commit inside it that breaks a rule."
+        echo
+        echo "Run the script by an absolute path, or run its commands directly. Bypassing a gate is"
+        echo "OWNER-ONLY: the owner runs it with the '!' prefix, which skips this hook:"
+        echo
+        echo "  ! <command>"
+    } >&2
+    exit 2
+}
+
 # commit_expand_script COMMAND [DIR [DIR_OK [CD_SEEN]]]
 # Echo COMMAND; when a simple command of it runs a script, append that script's text so the caller
 # can scan the commits inside. A script is `bash|sh [flags] <file>.sh`, `. <file>`, `source <file>`

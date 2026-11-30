@@ -31,7 +31,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/commit_command_matcher.sh" || exit 0
 BODY_MAX_LENGTH=72
 
 main() {
-    local payload tool command msg_file reflowed
+    local payload tool command msg_file reflowed cwd
 
     payload="$(cat)"
     tool="$(printf '%s' "$payload" | jq -r '.tool_name // empty' 2>/dev/null)"
@@ -42,7 +42,12 @@ main() {
 
     # A `bash|sh <file>.sh` command runs its commits out of sight of the payload (#961): append the
     # script's text so the matcher, the -m check and the -F lookup all see the commits inside it.
-    command="$(commit_expand_script "$command")"
+    # The command runs in the payload cwd: stand there so a relative -F path and the .gitlint
+    # policy lookup resolve where the command does, not where the hook process happens to be (#1198).
+    cwd="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
+    [[ -z "$cwd" || ! -d "$cwd" ]] || cd "$cwd" || exit 0
+    command="$(commit_expand_script "$command" "$cwd")"
+    commit_block_unresolved_script "$command"
 
     # Only act on an actual `git commit`. Every accepted spelling — and the per-segment anchor
     # that keeps a mere *mention* of "git commit" from tripping this — lives in the shared

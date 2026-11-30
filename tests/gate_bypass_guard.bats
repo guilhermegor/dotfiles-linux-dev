@@ -1104,3 +1104,22 @@ evil_script_tree() {
     assert_refused '. ./big.sh'
     assert_refused 'bash big.sh'
 }
+
+# --- #1198: unresolved-script message and payload cwd ---------------------------------------------
+
+@test "#1198: an unresolved script gets its own message, not the quoting one" {
+    run run_guard 'source nosuch.sh'
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"OWNER-ONLY"* ]]
+    [[ "$output" == *"script"* ]]
+    [[ "$output" != *"unusual quoting"* ]]
+}
+
+@test "#1198: a relative script resolves against the payload cwd, not the hook cwd" {
+    mkdir real proc
+    printf 'git commit --no-verify -m x\n' > real/dirty.sh
+    printf 'echo clean\n' > proc/dirty.sh
+    cd proc
+    run bash -c 'jq -nc --arg c "$1" --arg d "$2" "{tool_name:\"Bash\",cwd:\$d,tool_input:{command:\$c}}" | "$3"' _ 'bash dirty.sh' "$TEST_TMP/real" "$GUARD"
+    [ "$status" -eq 2 ]
+}

@@ -180,11 +180,11 @@ $LONG_BODY'"
     [ "$status" -eq 0 ]
 }
 
-@test "#961: a relative script path after cd is not resolved against the hook cwd (fail open)" {
+@test "#961/#1198: a relative script path after cd is resolved through the cd, and refused when missing there" {
     printf 'git commit -m "feat: x" -m "%s"\n' "$LONG_BODY" > "$TEST_TMP/c.sh"
     cd "$TEST_TMP"
     run run_guard "cd /tmp && bash c.sh"
-    [ "$status" -eq 0 ]
+    [ "$status" -eq 2 ]
 }
 
 @test "#961: -F <relative> is anchored to ITS OWN commit's git -C dir, not the first commit's" {
@@ -299,4 +299,36 @@ git commit -m 'feat: x' -m '$LONG_BODY'"
 @test "#961: BLOCKS git commit -S -m <title> -m <long body> (-S takes no separate value)" {
     run run_guard "git commit -S -m 'feat: x' -m '$LONG_BODY'"
     [ "$status" -eq 2 ]
+}
+
+# --- #1198: unresolved script mark and payload cwd ------------------------------------------------
+
+@test "#1198: refuses a script the expander could not resolve (fail closed)" {
+    run run_guard 'source nosuch.sh'
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"OWNER-ONLY"* ]]
+}
+
+@test "#1198: a relative script resolves against the payload cwd, not the hook cwd" {
+    mkdir "$TEST_TMP/real" "$TEST_TMP/proc"
+    body="$(printf 'word %.0s' $(seq 1 40))"
+    printf 'git commit -m "feat: x" -m "%s"\n' "$body" > "$TEST_TMP/real/long.sh"
+    printf 'echo clean\n' > "$TEST_TMP/proc/long.sh"
+    cd "$TEST_TMP/proc"
+    run bash -c 'jq -nc --arg c "$1" --arg d "$2" "{tool_name:\"Bash\",cwd:\$d,tool_input:{command:\$c}}" | "$3"' _ 'bash long.sh' "$TEST_TMP/real" "$GUARD"
+    [ "$status" -eq 2 ]
+}
+
+@test "#1198: a relative -F inside a script resolves against the payload cwd, not the hook cwd" {
+    mkdir "$TEST_TMP/real" "$TEST_TMP/proc"
+    printf 'git commit -F msg.txt\n' > "$TEST_TMP/real/run.sh"
+    printf 'subject\n\n%s\n' "$LONG_BODY" > "$TEST_TMP/real/msg.txt"
+    printf 'subject\n\nshort body\n' > "$TEST_TMP/proc/msg.txt"
+    cp "$TEST_TMP/real/msg.txt" "$TEST_TMP/real.orig"
+    cd "$TEST_TMP/proc"
+    run bash -c 'jq -nc --arg c "$1" --arg d "$2" "{tool_name:\"Bash\",cwd:\$d,tool_input:{command:\$c}}" | "$3"' _ 'bash run.sh' "$TEST_TMP/real" "$GUARD"
+    [ "$status" -eq 0 ]
+    run cmp -s "$TEST_TMP/real/msg.txt" "$TEST_TMP/real.orig"
+    [ "$status" -ne 0 ]
+    [ "$(cat "$TEST_TMP/proc/msg.txt")" = "$(printf 'subject\n\nshort body')" ]
 }
