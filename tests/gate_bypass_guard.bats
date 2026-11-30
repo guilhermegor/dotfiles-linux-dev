@@ -829,6 +829,12 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
     assert_desync_refused "echo \$(git commit $(printf '\036') --no-verify -m x)"
 }
 
+@test "a literal heredoc body with an apostrophe does not skip the flat rescan" {
+    assert_refused "$(printf '%s\n' "cat <<'EOF'" "don't" 'EOF' 'git commit -m "$(echo ")")" --no-verify')"
+    assert_allowed "$(printf '%s\n' "cat <<'EOF'" "don't" 'EOF' 'git commit -m "$(echo ")")" -m "feat: x"')"
+    assert_refused 'git commit -m "$(echo ")")" --no-verify'
+}
+
 @test "refuses a separator byte inside a script the command runs" {
     printf 'echo $(git commit %s --no-verify -m x)\n' "$(printf '\036')" > sep.sh
     assert_desync_refused 'bash sep.sh'

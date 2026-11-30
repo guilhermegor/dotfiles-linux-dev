@@ -491,7 +491,8 @@ function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len) {
 {
     if (n > 0) {
         t = $0; sub(/^\t+/, "", t)
-        if (t == tags[1]) { if (mode == "bodies") printf "\036"; for (i = 1; i < n; i++) { tags[i] = tags[i + 1]; tq[i] = tq[i + 1] } n-- }
+        # litskel keeps a literal heredoc's terminator, so its opener still closes (an emptied heredoc)
+        if (t == tags[1]) { if (mode == "bodies") printf "\036"; if (mode == "litskel" && tq[1]) print; for (i = 1; i < n; i++) { tags[i] = tags[i + 1]; tq[i] = tq[i + 1] } n-- }
         else if (mode == "bodies" || (mode == "litskel" && !tq[1])) print
         next
     }
@@ -695,13 +696,14 @@ _scan_substitutions() {
     # The outer text again with every outermost body replaced by `x`: the tokenizer closes a
     # double quote at a quote NESTED in `"$(echo ")")"`, so it misreads what follows a substitution
     # (`git commit -m "$(echo ")")" --no-verify`). Only when the stack came out balanced.
-    flat="$(printf '%s' "$raw" | awk -v mode=flat "$_SUBST_AWK")"
+    # From `lit` like the bodies: an apostrophe in a literal heredoc body must not unbalance it.
+    flat="$(printf '%s' "$lit" | awk -v mode=flat "$_SUBST_AWK")"
     for body in ${bodies[@]+"${bodies[@]}"}; do
         _GB_DIR="$dir" _GB_DIR_OK="$dir_ok"
         _scan_text "$body"
     done
     _GB_DIR="$dir" _GB_DIR_OK="$dir_ok"
-    if [[ -n "$flat" && "$flat" != "$raw" ]]; then
+    if [[ -n "$flat" && "$flat" != "$lit" ]]; then
         _GB_DIR="$1" _GB_DIR_OK="$2"
         _scan_text "$flat"
     fi
