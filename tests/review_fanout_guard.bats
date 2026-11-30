@@ -71,8 +71,14 @@ STUB
     # The read prints `<state> <state_reason>`; every issue read is logged in $ISSUE_CALLS.
     ISSUE_CALLS="$TEST_TMP/issue_calls.log"
     export ISSUE_CALLS
-    printf '#!/bin/sh\n[ -z "$GH_STUB_FAIL" ] || exit 1\ncase "$*" in *issues/[0-9]*) echo "$*" >>"$ISSUE_CALLS"; cat "$ISSUE_STATE_FILE" 2>/dev/null; exit 0;; esac\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
+    # Every open-PR read is logged in $PR_CALLS, and an issue read sleeps $GH_STUB_ISSUE_SLEEP
+    # seconds (default 0) so the deadline cases can make the serial reads slow.
+    PR_CALLS="$TEST_TMP/pr_calls.log"
+    export PR_CALLS
+    printf '#!/bin/sh\n[ -z "$GH_STUB_FAIL" ] || exit 1\ncase "$*" in *issues/[0-9]*) echo "$*" >>"$ISSUE_CALLS"; sleep "${GH_STUB_ISSUE_SLEEP:-0}"; cat "$ISSUE_STATE_FILE" 2>/dev/null; exit 0;; esac\necho "$*" >>"$PR_CALLS"\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
     chmod +x "$TEST_TMP/bin/gh"
+    # The loop repo's own origin: the guard derives owner/repo from it instead of gh's `{owner}/{repo}`.
+    /usr/bin/git -C "$TEST_TMP" remote add origin "https://github.com/o/loop.git"
     # `ps` stub: the guard reads the live process list for a background run_ladder_review.sh (#1188);
     # the real list would make every case depend on what else runs on this machine.
     PS_FIXTURE="$TEST_TMP/ps.txt"
@@ -1586,6 +1592,7 @@ proc_cwd() {
 
 # set_origin DIR URL — give a checkout an origin remote.
 set_origin() {
+    /usr/bin/git -C "$1" remote remove origin 2>/dev/null || true
     /usr/bin/git -C "$1" remote add origin "$2"
 }
 
@@ -1674,6 +1681,7 @@ ladder_job() {
 @test "when the loop repo has no readable origin no ladder job is counted (#1188)" {
     loop_invoked
     plan_with_work
+    /usr/bin/git -C "$TEST_TMP" remote remove origin
     ladder_job 4001 520
     run_guard
     [ "$status" -eq 2 ]
@@ -1772,4 +1780,142 @@ EOF
     run_guard
     [ "$status" -eq 2 ]
     [[ "$output" == *"issue-1143"* ]]
+}
+
+# --- REST reads name the loop repo from its origin, never gh's default (#1191) ----------------
+
+@test "an issue read names owner/repo from the loop repo origin, not gh placeholders (#1191)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    grep -q 'repos/o/loop/issues/1143' "$ISSUE_CALLS"
+    run grep -F '{owner}' "$ISSUE_CALLS"
+    [ "$status" -ne 0 ]
+}
+
+@test "a second remote does not move the reads off origin (#1191)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    /usr/bin/git -C "$TEST_TMP" remote add upstream "https://github.com/o/fork.git"
+    run_guard
+    grep -q 'repos/o/loop/issues/1143' "$ISSUE_CALLS"
+    run grep -F 'o/fork' "$ISSUE_CALLS"
+    [ "$status" -ne 0 ]
+}
+
+@test "the open-PR reads name owner/repo from the loop repo origin (#1191)" {
+    printf '520:aaaa\n777:bbbb\n' >"$HEADS"
+    loop_invoked
+    agent_dispatched a1 "review-pr-777"
+    agent_result a1 "Async agent launched successfully, id=a1"
+    task_notification a1 failed
+    plan_with_work
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"review-pr-777"* ]]
+    grep -q 'repos/o/loop/pulls' "$PR_CALLS"
+    run grep -F '{owner}' "$PR_CALLS"
+    [ "$status" -ne 0 ]
+}
+
+@test "no readable origin: a closed issue is not trusted and no issue read is made (#1191)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    /usr/bin/git -C "$TEST_TMP" remote remove origin
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"issue-1143"* ]]
+    [ ! -s "$ISSUE_CALLS" ]
+}
+
+@test "an origin outside github.com lists the agent and makes no read (#1191)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    set_origin "$TEST_TMP" "https://gitlab.com/o/loop.git"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"issue-1143"* ]]
+    [ ! -s "$ISSUE_CALLS" ]
+}
+
+@test "no readable origin: a failed review agent stays listed and no PR read is made (#1191)" {
+    # 777 is NOT in the open list, so with a readable origin the agent would be dropped (#1037).
+    printf '520:aaaa\n' >"$HEADS"
+    loop_invoked
+    agent_dispatched a1 "review-pr-777"
+    agent_result a1 "Async agent launched successfully, id=a1"
+    task_notification a1 failed
+    plan_with_work
+    /usr/bin/git -C "$TEST_TMP" remote remove origin
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"review-pr-777"* ]]
+    run grep -q 'pulls' "$PR_CALLS"
+    [ "$status" -ne 0 ]
+}
+
+# --- the serial issue reads share one deadline (#1191) -----------------------------------------
+
+@test "once the issue-read deadline is spent the remaining issues count as not closed (#1191)" {
+    # Sleep 3s per read, budget 5s: the first read (cap 4-5s) finishes and drops its agent; the
+    # second is cut off by its cap of what is left (1-2s); the third is cut off or skipped. Every
+    # path past the first lists the agent, and the whole run stays well under 3 full reads.
+    loop_invoked
+    agent_dispatched a1 "issue-1001-first"
+    agent_dispatched a2 "issue-1002-second"
+    agent_dispatched a3 "issue-1003-third"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    export GH_STUB_ISSUE_SLEEP=3 REVIEW_FANOUT_ISSUE_READ_BUDGET=5
+    started="$(date +%s)"
+    run_guard
+    elapsed=$(($(date +%s) - started))
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"issue-1001"* ]]
+    [[ "$output" == *"issue-1002"* ]]
+    [[ "$output" == *"issue-1003"* ]]
+    [ "$elapsed" -le 8 ]
+}
+
+@test "a budget with a leading zero is read as decimal, not octal (#1191)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    REVIEW_FANOUT_ISSUE_READ_BUDGET=08 run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"issue-1143"* ]]
+    grep -q 'repos/o/loop/issues/1143' "$ISSUE_CALLS"
+}
+
+@test "within the deadline every issue is still read (#1191 control)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1001-first"
+    agent_dispatched a2 "issue-1002-second"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    REVIEW_FANOUT_ISSUE_READ_BUDGET=30 run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"issue-1001"* ]]
+    [[ "$output" != *"issue-1002"* ]]
+    [ "$(wc -l <"$ISSUE_CALLS")" -eq 2 ]
+}
+
+@test "a non-numeric issue-read budget falls back to the default (#1191)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    REVIEW_FANOUT_ISSUE_READ_BUDGET=soon run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"issue-1143"* ]]
 }

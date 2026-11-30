@@ -706,6 +706,32 @@ claim_path() {
     [ "$(field '[.dispatchable[].issue] | join(",")')" = "20" ]
 }
 
+@test "the claim TTL has one source: the shell lib's default, overridable by the env (#1191)" {
+    stub_gh "[$(issue_json 20 held.sh)]"
+    # One hour old: live under the lib's 2h default, expired under a 60s override.
+    printf '%s\t9\theld.sh\n' "$(($(date +%s) - 3600))" >"$TEST_TMP/.git/dispatch-claims.tsv"
+    run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '.dispatchable | length')" -eq 0 ]
+    [ "$(field '[.excluded[] | select(.issue == 20) | .reason] | join("")')" = "surface held by #9" ]
+    DISPATCH_CLAIM_TTL=60 run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '[.dispatchable[].issue] | join(",")')" = "20" ]
+}
+
+@test "a claim path that is not valid UTF-8 does not crash the planner (#1191)" {
+    stub_gh "[$(issue_json 20 held.sh)]"
+    printf '%s\t9\t\377bad.sh\n' "$(date +%s)" >"$TEST_TMP/.git/dispatch-claims.tsv"
+    LC_ALL=C.UTF-8 run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '[.dispatchable[].issue] | join(",")')" = "20" ]
+}
+
+@test "dispatch_plan.py carries no TTL default or expiry rule of its own (#1191)" {
+    run grep -nE 'CLAIM_TTL_DEFAULT|7200|\bttl\b' "$PLANNER"
+    [ "$status" -eq 1 ]
+}
+
 @test "an unreadable claims registry leaves the plan unchanged (#1188)" {
     stub_gh "[$(issue_json 20 held.sh shared.sh), $(issue_json 21 shared.sh b.sh c.sh)]"
     mkdir "$TEST_TMP/.git/dispatch-claims.tsv"

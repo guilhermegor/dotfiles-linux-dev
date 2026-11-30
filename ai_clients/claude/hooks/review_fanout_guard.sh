@@ -458,8 +458,9 @@ review_dispatch_running() {
 # cache too (#1115). A failure means the cache cannot be proven current, so the caller runs with
 # no cache at all.
 open_pr_heads() {
-	local out
-	out="$(cd "$1" && timeout 20 gh api --paginate 'repos/{owner}/{repo}/pulls?state=open&per_page=100' \
+	local out slug
+	slug="$(repo_origin_slug "$1")" || return 1
+	out="$(timeout 20 gh api --paginate "repos/$slug/pulls?state=open&per_page=100" \
 		--jq '.[] | "\(.number):\(.head.sha):\(.updated_at)"' 2>/dev/null)" || return 1
 	printf '%s\n' "$out" | sort | cksum | cut -d' ' -f1
 }
@@ -470,8 +471,9 @@ open_pr_heads() {
 # PRs cannot be read — a closure that cannot be proven is not assumed.
 drop_closed_pr_failures() {
 	[ -n "$FAILED_BACKGROUND_AGENTS" ] || return 0
-	local open label kept="" n
-	open="$(cd "$1" && timeout 20 gh api --paginate 'repos/{owner}/{repo}/pulls?state=open&per_page=100' \
+	local open label kept="" n slug
+	slug="$(repo_origin_slug "$1")" || return 0
+	open="$(timeout 20 gh api --paginate "repos/$slug/pulls?state=open&per_page=100" \
 		--jq '.[] | "\(.number):\(.head.sha)"' 2>/dev/null)" || return 0
 	while IFS= read -r label; do
 		if [[ "$label" =~ ^review-pr-([0-9]+)(-([0-9]+))?$ ]]; then
@@ -519,16 +521,36 @@ repo_origin_key() {
 	printf '%s\n' "$url" | sed -E 's#^(ssh://)?(git@|https?://)##; s#^([^:/]+)[:/]#\1/#; s#\.git$##; s#/$##' | tr '[:upper:]' '[:lower:]'
 }
 
+# repo_origin_slug DIR — DIR's origin as `owner/repo`, for the REST reads here. Taken from the
+# checkout's own origin, not gh's `{owner}/{repo}` placeholders: those resolve through gh's
+# default-repo choice and can name another remote's repo in a checkout with several (#1191). Fails
+# when there is no readable origin, or it is not on github.com, and every caller then fails toward
+# listing, never toward hiding.
+repo_origin_slug() {
+	local key
+	key="$(repo_origin_key "$1")" || return 1
+	[[ "$key" =~ ^github\.com/([^/]+/[^/]+)$ ]] || return 1
+	printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
 # issue_is_closed CWD ISSUE — true only when REST reads `closed` with state_reason `completed`
 # (the work shipped). Closed as not planned, closed with no reason, or any other or no answer is
 # "not proven done": the agent stays listed, so rescuable work is never hidden (fail toward listing).
+# The reads are serial inside a Stop hook, so they share one deadline (ISSUE_READS_DEADLINE, set by
+# drop_closed_issue_agents): once it is spent the remaining issues count as not closed, and a read
+# never outlives what is left of it (#1191).
 issue_is_closed() {
-	local state
+	local state=unreadable slug left
 	declare -gA ISSUE_DONE_CACHE
 	# One read per issue per run: the same issue can sit in both the FAILED and the in-flight list.
 	if [ -z "${ISSUE_DONE_CACHE[$2]+set}" ]; then
-		state="$(cd "$1" && timeout 20 gh api "repos/{owner}/{repo}/issues/$2" \
-			--jq '"\(.state) \(.state_reason // "")"' 2>/dev/null)" || state=unreadable
+		# No deadline set (a caller outside drop_closed_issue_agents) means no deadline, not a spent one.
+		left=20
+		[ -z "${ISSUE_READS_DEADLINE:-}" ] || left=$((ISSUE_READS_DEADLINE - $(date +%s)))
+		if [ "$left" -gt 0 ] && slug="$(repo_origin_slug "$1")"; then
+			state="$(timeout "$((left < 20 ? left : 20))" gh api "repos/$slug/issues/$2" \
+				--jq '"\(.state) \(.state_reason // "")"' 2>/dev/null)" || state=unreadable
+		fi
 		ISSUE_DONE_CACHE["$2"]="$state"
 	fi
 	[ "${ISSUE_DONE_CACHE[$2]}" = "closed completed" ]
@@ -538,7 +560,10 @@ issue_is_closed() {
 # An `issue-<N>[-slug]` agent whose issue is closed has nothing left to rescue or wait on (#1188):
 # drop it from both the FAILED and the in-flight lists. Same family as drop_closed_pr_failures.
 drop_closed_issue_agents() {
-	local list label kept n var
+	local list label kept n var budget="${REVIEW_FANOUT_ISSUE_READ_BUDGET:-30}"
+	[[ "$budget" =~ ^[0-9]+$ ]] || budget=30
+	# 10#: a leading zero (`08`) is decimal here, never an octal error.
+	ISSUE_READS_DEADLINE=$(($(date +%s) + 10#$budget))
 	for var in FAILED_BACKGROUND_AGENTS OTHER_AGENTS_IN_FLIGHT; do
 		list="${!var}"
 		[ -n "$list" ] || continue

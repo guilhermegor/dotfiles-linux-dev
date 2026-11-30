@@ -294,7 +294,38 @@ _dispatch_live_claims() {
 	[ -s "$file" ] || return 0
 	now="$(date +%s)"
 	awk -F'\t' -v now="$now" -v ttl="$DISPATCH_CLAIM_TTL" \
-		'NF == 3 && ($1 + ttl) > now' "$file"
+		'NF == 3 && $1 ~ /^[0-9]+$/ && ($1 + ttl) > now' "$file"
+}
+
+# dispatch_live_claims [REPO_DIR]
+# The public read of the registry: one `issue<TAB>path` line per live claim, never the epoch. This
+# is the only reader a caller outside this file may use — the line format and the TTL rule stay
+# here, so dispatch_plan.py (which calls this through bash) and both Stop guards share one
+# definition of "live" (#1191). Non-zero when REPO_DIR is not a repo; an unreadable registry is
+# empty output: nothing is known held.
+dispatch_live_claims() {
+	local claims
+	claims="$(dispatch_claims_file "${1:-$PWD}")" || return 1
+	_dispatch_live_claims "$claims" 2>/dev/null | cut -f2,3
+	return 0
+}
+
+# dispatch_apply_held_claims CWD PLAN
+# PLAN with every dispatchable issue whose surface holds a path that ANOTHER issue has live in
+# the claims registry moved to `excluded` as `surface held by #<holder>` — claim_files's own
+# HELD verdict, read-only, never claiming (dotfiles-linux-dev#1188). An unreadable registry
+# returns PLAN unchanged: fail toward listing. Needs jq, which every caller already requires.
+dispatch_apply_held_claims() {
+	local live
+	live="$(dispatch_live_claims "$1")" || { printf '%s' "$2"; return; }
+	[ -n "$live" ] || { printf '%s' "$2"; return; }
+	printf '%s' "$2" | jq -c --arg live "$live" '
+		($live | split("\n") | map(split("\t") | select(length == 2) | {n: .[0], p: .[1]})) as $c
+		| [(.dispatchable // [])[] | . as $x
+			| {x: $x, h: ([$c[] | select(.n != ($x.issue | tostring) and (.p as $p | ($x.surface // []) | index($p)))] | first)}] as $r
+		| .dispatchable = [$r[] | select(.h == null) | .x]
+		| .excluded += [$r[] | select(.h != null) | {issue: .x.issue, reason: ("surface held by #" + .h.n)}]' 2>/dev/null ||
+		printf '%s' "$2"
 }
 
 # _dispatch_cache_holds PR_HELD_FILE PATH — is PATH in the cached open-PR union?

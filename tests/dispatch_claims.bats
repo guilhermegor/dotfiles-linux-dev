@@ -879,3 +879,77 @@ SH
     run parked_owner_announce_once s1 threads "x"
     [ "$status" -eq 1 ]
 }
+
+# --- public read helpers: the registry line format stays private to this lib (#1191) ---
+
+@test "dispatch_live_claims prints issue and path of each live claim, never the epoch" {
+    claim_files 405 "a/b.sh" "c.sh"
+    run dispatch_live_claims
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '405\ta/b.sh\n405\tc.sh')" ]
+}
+
+@test "dispatch_live_claims drops an expired claim" {
+    printf '1\t9\told.sh\n%s\t8\tnew.sh\n' "$(date +%s)" >"$(dispatch_claims_file)"
+    run dispatch_live_claims
+    [ "$output" = "$(printf '8\tnew.sh')" ]
+}
+
+@test "dispatch_live_claims takes the repo from its argument and fails outside a repo" {
+    claim_files 405 "a/b.sh"
+    NOREPO="$(mktemp -d)"
+    run dispatch_live_claims "$NOREPO"
+    rmdir "$NOREPO"
+    [ "$status" -ne 0 ]
+    [ -z "$output" ]
+    cd / || return 1
+    run dispatch_live_claims "$TEST_TMP"
+    [ "$output" = "$(printf '405\ta/b.sh')" ]
+}
+
+plan_json() {
+    printf '%s' '{"dispatchable":[{"issue":20,"surface":["held.sh"]},{"issue":21,"surface":["free.sh"]},{"issue":22,"surface":["own.sh"]}],"excluded":[]}'
+}
+
+@test "dispatch_apply_held_claims excludes an issue whose path another issue holds" {
+    claim_files 9 "held.sh"
+    claim_files 22 "own.sh"
+    run dispatch_apply_held_claims "$TEST_TMP" "$(plan_json)"
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '[.dispatchable[].issue] | join(",")' <<<"$output")" = "21,22" ]
+    [ "$(jq -r '.excluded[0].reason' <<<"$output")" = "surface held by #9" ]
+    [ "$(jq -r '.excluded[0].issue' <<<"$output")" = "20" ]
+}
+
+@test "dispatch_apply_held_claims ignores an expired claim" {
+    printf '1\t9\theld.sh\n' >"$(dispatch_claims_file)"
+    run dispatch_apply_held_claims "$TEST_TMP" "$(plan_json)"
+    [ "$output" = "$(plan_json)" ]
+}
+
+@test "dispatch_apply_held_claims returns the plan unchanged outside a repo" {
+    NOREPO="$(mktemp -d)"
+    run dispatch_apply_held_claims "$NOREPO" "$(plan_json)"
+    rmdir "$NOREPO"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(plan_json)" ]
+}
+
+@test "the two Stop guards no longer carry their own copy of the claims reader (#1191)" {
+    hooks="$(dirname "$LIB")/.."
+    run grep -nE '^apply_held_claims\(\)|split\("\\t"\)' \
+        "$hooks/dispatch_free_surface_guard.sh" "$hooks/round_dispatch_guard.sh"
+    [ "$status" -eq 1 ]
+}
+
+@test "dispatch_live_claims keeps a claimed path that contains a space" {
+    printf '%s\t9\tdocs/my file.md\n' "$(date +%s)" >"$(dispatch_claims_file)"
+    run dispatch_live_claims
+    [ "$output" = "$(printf '9\tdocs/my file.md')" ]
+}
+
+@test "dispatch_live_claims does not let a non-integer epoch such as 1e20 live forever" {
+    printf '1e20\t9\tforever.sh\n0x7fffffffff\t8\thex.sh\n' >"$(dispatch_claims_file)"
+    run dispatch_live_claims
+    [ -z "$output" ]
+}
