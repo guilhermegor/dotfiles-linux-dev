@@ -808,6 +808,35 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
     assert_refused "$(printf '%s\n' 'cat <<EOF' '$(git commit --no-verify -m x)' 'EOF' 'git status')"
 }
 
+@test "reads a substitution nested in escaped backticks" {
+    assert_refused 'echo `echo \`git commit --no-verify -m x\``'
+    assert_allowed 'echo `echo \`git status\``'
+}
+
+@test "reads process substitution bodies, at top level and nested" {
+    assert_refused 'cat <(git commit --no-verify -m x)'
+    assert_refused 'tee >(git commit --no-verify -m x)'
+    assert_refused 'echo $(cat <(git commit --no-verify -m x))'
+    assert_allowed 'cat <(git status) <(git log)'
+}
+
+@test "a case pattern paren inside a substitution does not hide a commit" {
+    assert_refused 'echo $(case x in a) git commit --no-verify -m x;; esac)'
+}
+
+@test "refuses a command carrying a record or body separator byte" {
+    assert_desync_refused "echo \$(git commit $(printf '\001') --no-verify -m x)"
+    assert_desync_refused "echo \$(git commit $(printf '\036') --no-verify -m x)"
+}
+
+@test "only the command word makes the directory unknown, not a quoted cd argument" {
+    printf '%s\n' 'feat: x' > msg.txt
+    assert_allowed 'echo "cd"; b=$(git commit -F msg.txt)'
+    assert_allowed 'git log --grep cd; b=$(git commit -F msg.txt)'
+    assert_desync_refused 'X=1 cd /repo; b=$(git commit -F msg.txt)'
+    assert_allowed 'echo $((1<<2)); git status'
+}
+
 @test "refuses a gate-change-ok line in a heredoc message inside \$(..)" {
     assert_refused "$(printf '%s\n' "git commit -m \"\$(cat <<'EOF'" 'feat: x' '' 'gate-change-ok: because' 'EOF' ')"')"
 }

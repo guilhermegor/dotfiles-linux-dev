@@ -84,15 +84,24 @@ _words_change_dir_unknowably() {
 
 # _note_cd_word: sets _GB_CD_SEEN when a dequoted word of this command (before a commit's own
 # arguments) is, once any `( ) { } $ backtick` glued to it is dropped, a word that can change the
-# directory: `cd`, pushd, popd, or a wrapper/shell that may run one. `c''d`, `\cd`, `(cd` all match.
+# directory: `cd`, pushd, popd, or a wrapper/shell that may run one. `c''d`, `\cd`, `(cd` all match;
+# only the command word counts, after assignments and reserved words.
 _note_cd_word() {
     local n="${#_CMD_WORDS[@]}" i w glue='[(){}$`]'   # in a variable: a `}` in the pattern would end the ${..}
     ((_GB_SUB_AT >= 0)) && n=$_GB_SUB_AT
+    # `$(cd` / `(cd` / `` `cd ``: a word that opens a substitution counts wherever it stands
+    for ((i = 0; i < n; i++)); do
+        [[ "${_CMD_WORDS[i]}" == *['(`']* ]] || continue
+        w="${_CMD_WORDS[i]//$glue/}"
+        case "$w" in cd | pushd | popd) _GB_CD_SEEN=1; return 0 ;; esac
+    done
     for ((i = 0; i < n; i++)); do
         w="${_CMD_WORDS[i]//$glue/}"
+        [[ -z "$w" || "$_CCM_RESERVED" == *" $w "* || "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] && continue   # `X=1 cd`, `if cd`
         case "$w" in
-            cd | pushd | popd | builtin | command | eval | exec | env | source | sh | bash | zsh | dash | ksh) _GB_CD_SEEN=1; return 0 ;;
+            cd | pushd | popd | builtin | command | eval | exec | env | source | sh | bash | zsh | dash | ksh) _GB_CD_SEEN=1 ;;
         esac
+        return 0   # only the command word: `echo cd` and `git log --grep cd` change nothing
     done
 }
 
@@ -602,16 +611,26 @@ BEGIN { RS = "\001"; sq = "'"; dq = "\""; bt = "`" }
 # One quote-aware pass with a stack of open contexts: T top level, P `$(` or `(`, B backtick,
 # D double quotes, S single quotes, A ANSI-C `$'..'`. Only OUTERMOST substitutions are emitted;
 # a nested one is found when its parent's body is scanned in turn.
+function unesc(b,    o, k, ch, nx) {
+    # one level of backtick escaping: \` \\ \$ lose their backslash
+    o = ""
+    for (k = 1; k <= length(b); k++) {
+        ch = substr(b, k, 1); nx = substr(b, k + 1, 1)
+        if (ch == "\\" && (nx == "`" || nx == "\\" || nx == "$")) { o = o nx; k++ }
+        else o = o ch
+    }
+    return o
+}
 function open(t, at) {
     st[++sp] = t
     if ((t == "P" || t == "B") && capsp == 0 && at) {
-        capsp = sp; start = at
+        capty = t; capsp = sp; start = at
         out = out substr(s, outpos, at - outpos); outpos = at
     }
 }
 function close_top(i) {
     if (sp == capsp) {
-        if (mode == "bodies") printf "%s\036", substr(s, start, i - start)
+        if (mode == "bodies") printf "%s\036", capty == "B" ? unesc(substr(s, start, i - start)) : substr(s, start, i - start)
         else { out = out "x"; outpos = i }
         capsp = 0
     }
@@ -639,10 +658,11 @@ function close_top(i) {
         if (c == "$" && substr(s, i + 1, 1) == sq) { i++; open("A", 0); continue }
         if (c == "$" && substr(s, i + 1, 1) == "(") { i++; open("P", i + 1); continue }
         if (c == bt) { if (top == "B") close_top(i); else open("B", i + 1); continue }
+        if ((c == "<" || c == ">") && substr(s, i + 1, 1) == "(") { i++; open("P", i + 1); continue }   # <(..) >(..)
         if (c == "(" && top != "T") { open("P", 0); continue }
         if (c == ")" && top == "P") close_top(i)
     }
-    if (mode == "bodies") { if (capsp > 0) printf "%s\036", substr(s, start) }
+    if (mode == "bodies") { if (capsp > 0) printf "%s\036", capty == "B" ? unesc(substr(s, start)) : substr(s, start) }
     else if (capsp == 0 && sp == 1) printf "%s", out substr(s, outpos)
 }
 AWK
@@ -654,7 +674,7 @@ AWK
 _scan_substitutions() {
     local -a bodies
     local body raw="$_GB_RAW" lit   # _scan_text below overwrites _GB_RAW: keep our own copy
-    [[ "$raw" == *'$('* || "$raw" == *'`'* ]] || return 0
+    [[ "$raw" == *'$('* || "$raw" == *'`'* || "$raw" == *'<('* || "$raw" == *'>('* ]] || return 0
     _mentions_git "$raw" || return 0
     lit="$(printf '%s\n' "$raw" | awk -v mode=litskel "$_HD_AWK")"
     mapfile -d $'\036' -t bodies < <(printf '%s' "$lit" | awk -v mode=bodies "$_SUBST_AWK")
@@ -727,6 +747,9 @@ main() {
     command="$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null)"
     [[ -n "$command" ]] || exit 0
     _GB_CWD="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
+    # \001 and \036 are the record and body separators of the awk passes: a command carrying one
+    # could split a body and hide an option from its commit. No real command line holds either.
+    [[ "$command" != *$'\001'* && "$command" != *$'\036'* ]] || block_desync
 
     # A `bash|sh <file>.sh` command runs its commits out of sight: append the script's text.
     command="$(commit_expand_script "$command")"
