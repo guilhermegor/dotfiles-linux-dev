@@ -462,7 +462,16 @@ function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len) {
             k = j; tag = ""; quoted = 0
             while (k <= length(line)) {
                 c2 = substr(line, k, 1)
-                if (c2 == sq || c2 == dq) {
+                if (c2 == dq) {
+                    # inside "..." bash decodes \" \\ \` \$ before the delimiter is compared
+                    for (k++; k <= length(line); k++) {
+                        c2 = substr(line, k, 1)
+                        if (c2 == "\\" && substr(line, k + 1, 1) ~ /["\\`$]/) { tag = tag substr(line, k + 1, 1); k++ }
+                        else if (c2 == dq) break
+                        else tag = tag c2
+                    }
+                    k++; quoted = 1
+                } else if (c2 == sq) {
                     e = index(substr(line, k + 1), c2)
                     if (e == 0) { tag = tag substr(line, k + 1); k = length(line) + 1 }
                     else { tag = tag substr(line, k + 1, e - 1); k += e + 1 }
@@ -753,6 +762,8 @@ main() {
 
     # A `bash|sh <file>.sh` command runs its commits out of sight: append the script's text.
     command="$(commit_expand_script "$command")"
+    # The script text came in after the first check: refuse a separator byte inside it too.
+    [[ "$command" != *$'\001'* && "$command" != *$'\036'* ]] || block_desync
     _GB_DIR="$_GB_CWD"
     _GB_DIR_OK=1
     _scan_text "$command"

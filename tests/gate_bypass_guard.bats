@@ -829,6 +829,20 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
     assert_desync_refused "echo \$(git commit $(printf '\036') --no-verify -m x)"
 }
 
+@test "refuses a separator byte inside a script the command runs" {
+    printf 'echo $(git commit %s --no-verify -m x)\n' "$(printf '\036')" > sep.sh
+    assert_desync_refused 'bash sep.sh'
+    printf 'echo $(git commit %s --no-verify -m x)\n' "$(printf '\001')" > sep1.sh
+    assert_desync_refused 'bash sep1.sh'
+}
+
+@test "a double-quoted heredoc delimiter is decoded before the terminator is matched" {
+    assert_refused "$(printf '%s\n' 'cat <<"A\"B"' 'body' 'A"B' 'git commit --no-verify -m x')"
+    assert_allowed "$(printf '%s\n' 'cat <<"A\"B"' 'body' 'A"B' 'git commit -m "feat: x"')"
+    assert_allowed "$(printf '%s\n' 'cat <<"A\"B"' '$(git commit --no-verify -m x)' 'A"B' 'git status')"
+    assert_allowed "$(printf '%s\n' 'cat <<E"OF"' 'x' 'EOF' 'git status')"
+}
+
 @test "only the command word makes the directory unknown, not a quoted cd argument" {
     printf '%s\n' 'feat: x' > msg.txt
     assert_allowed 'echo "cd"; b=$(git commit -F msg.txt)'
