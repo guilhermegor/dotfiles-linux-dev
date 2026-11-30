@@ -1253,7 +1253,7 @@ _ccm_note_suspect() {
     head="${head#"${head%%[!(]*}"}"   # a `(` glued to the command word
     local -a sw=("${_CMD_WORDS[@]}") sq=("${_CMD_QLEAD[@]}")   # _words_invoke_commit peels a `(` off a word
     local sd="$COMMIT_COMMAND_GIT_DIR" su="$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" sr="${COMMIT_COMMAND_GIT_DIR_REASON:-}" isc=0
-    _words_invoke_commit && isc=1
+    [[ "${_CMD_WORDS[*]}" == *commit* ]] && _words_invoke_commit && isc=1   # latency: most commands name no commit
     for ((i = 0; isc && i < _COMMIT_ARGS_FROM && i < n; i++)); do pre+=" ${_CMD_WORDS[i]}"; done
     _CMD_WORDS=("${sw[@]}") _CMD_QLEAD=("${sq[@]}")
     COMMIT_COMMAND_GIT_DIR="$sd" COMMIT_COMMAND_GIT_DIR_UNRESOLVED="$su" COMMIT_COMMAND_GIT_DIR_REASON="$sr"
