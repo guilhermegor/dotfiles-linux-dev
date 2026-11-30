@@ -1057,7 +1057,8 @@ evil_script_tree() {
     assert_allowed 'make && ./build/app'
     assert_allowed 'cmake --build b && b/bin/tool'
     assert_allowed 'npm i && node_modules/.bin/x'
-    assert_refused 'cd sub; ./app'
+    assert_allowed 'cd build && cmake .. && make && ./app'
+    assert_refused 'cd sub; ./gone.sh'
 }
 
 @test "refuses a script bash would run past a NUL, and one over 256 KiB" {

@@ -1854,7 +1854,8 @@ _expand_substitution() {
 # can scan the commits inside. A script is `bash|sh [flags] <file>.sh`, `. <file>`, `source <file>`
 # or a direct path (`./x.sh`, `sub/x`). A relative path resolves through the directory the command
 # starts in (DIR, default the working directory; DIR_OK=0 says it is unknown) moved by every
-# `cd` before it. The bodies of a `$(..)` or backtick after a `cd` are expanded the same way, so
+# `cd` before it (a `CDPATH=` word, or a cd after a pipe once `shopt -s lastpipe` ran, makes it
+# unknown). The bodies of a `$(..)` or backtick after a `cd` are expanded the same way, so
 # that part recurses through nested bodies; a script file is read one level only, never its own
 # scripts. A readable regular file of at most 256 KiB is appended.
 # When a script path cannot be resolved (#1196) the text ends in a \036 separator byte instead,
@@ -1868,17 +1869,25 @@ _expand_substitution() {
 # from them); commit_inline_messages() drops them before parsing commands.
 commit_expand_script() {
     _EXPANDED="$1"
-    _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}"
+    _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XLASTPIPE=0
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     _expand_one() {
-        local file='' path w syntax_only=0 strict first="${_CMD_WORDS[0]:-}" shape=''
+        local file='' path w syntax_only=0 strict nulfirst first="${_CMD_WORDS[0]:-}" shape='' interp=bash
+        for w in "${_CMD_WORDS[@]}"; do   # CDPATH changes where a relative cd goes: the directory is unknown
+            [[ "$w" == CDPATH=* ]] && { _XDIR_OK=0 _XDIR_CD=1; }
+        done
+        [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' lastpipe '* ]] && _XLASTPIPE=1
         case "$first" in
-            # A cd that ends at a pipe or `&`, or follows a pipe, runs in a child shell: it moves nothing.
-            cd | pushd | popd) ((_CMD_END & 96 || _CMD_PREV & 32)) || _expand_cd; return 0 ;;
+            # A cd that ends at a pipe or `&`, or follows a pipe, runs in a child shell and moves nothing,
+            # unless `shopt -s lastpipe` runs the last pipeline element here: then it is unknown.
+            cd | pushd | popd)
+                if ((_CMD_END & 96)); then return 0; fi
+                if ((_CMD_PREV & 32)); then ((_XLASTPIPE)) && { _XDIR_OK=0 _XDIR_CD=1; }; return 0; fi
+                _expand_cd; return 0 ;;
         esac
         ((_XDIR_CD)) && _expand_substitution
         if [[ "${first##*/}" == "bash" || "${first##*/}" == "sh" ]]; then
-            shape=shell
+            shape=shell interp="${first##*/}"
             for w in "${_CMD_WORDS[@]:1}"; do
                 if [[ "$w" == -* ]]; then
                     [[ "$w" != --* && "$w" == *n* ]] && syntax_only=1
@@ -1906,7 +1915,8 @@ commit_expand_script() {
             # Missing is refused only where it can hide a script: after a cd, in the `.`/source shape,
             # or for a `.sh`. A plain `bash x.sh` and a build output (`make && ./build/app`) stay allowed.
             strict=1
-            [[ "$shape" == shell || ( "$shape" == direct && "$file" != *.sh ) ]] && strict=$_XDIR_CD
+            [[ "$shape" == shell ]] && strict=$_XDIR_CD
+            [[ "$shape" == direct && "$file" != *.sh ]] && strict=0
             ((strict)) && _expand_unresolved
             return 0
         fi
@@ -1914,8 +1924,17 @@ commit_expand_script() {
         [[ -r "$path" ]] || { _expand_unresolved; return 0; }
         # bash refuses a file only when a NUL sits in its first line (check_binary_file): a NUL later
         # on does not stop it, so only that case is skipped as a binary.
-        head -n 1 "$path" | head -c 80 | LC_ALL=C grep -qaP '\x00' && return 0
-        (($(wc -c < "$path") <= 262144)) || { _expand_unresolved; return 0; }
+        # The skip holds only for bash: a `sh` (dash) or a non-bash shebang runs the file past the NUL.
+        if head -n 1 "$path" | head -c 80 | LC_ALL=C grep -qaP '\x00'; then
+            nulfirst="$(head -n 1 "$path" | head -c 80 | tr -d '\0')"
+            [[ "$shape" == direct && "$nulfirst" == '#!'* && "$nulfirst" != *bash* ]] && interp=sh
+            [[ "$interp" == bash ]] && return 0
+        fi
+        if (($(wc -c < "$path") > 262144)); then
+            # A big `./configure` or tool is no script to hide a commit in; a `.sh`, or any size via bash, is.
+            [[ "$shape" == direct && "$file" != *.sh ]] || _expand_unresolved
+            return 0
+        fi
         _EXPANDED+=$'\n'"$(cat "$path" 2>/dev/null)"
     }
     _for_each_command "$1" _expand_one

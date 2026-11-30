@@ -2556,10 +2556,45 @@ _expand_tree() {
         run _expand "$c"
         [ "$output" = "$c" ] || { echo "refused a build-then-run: $c"; return 1; }
     done
-    for c in './gone.sh' 'cd sub; ./gone' 'cd sub; ./app'; do
+    for c in './gone.sh' 'cd sub; ./gone.sh'; do
         run _expand "$c"
         [[ "$output" == *$'\036' ]] || { echo "not refused: $c"; return 1; }
     done
+    for c in 'cd build && make && ./app' 'cd sub; ./gone'; do
+        run _expand "$c"
+        [ "$output" = "$c" ] || { echo "refused a build-then-run after a cd: $c"; return 1; }
+    done
+}
+
+@test "commit_expand_script: lastpipe and CDPATH make the directory unknown" {
+    _expand_tree
+    for c in 'shopt -s lastpipe; echo | cd sub; bash s.sh' 'CDPATH=/x; cd sub; bash s.sh' \
+             'export CDPATH=/x; cd sub; bash s.sh' 'CDPATH=/x cd sub; bash s.sh'; do
+        run _expand "$c"
+        [[ "$output" == *$'\036' ]] || { echo "not refused: $c"; return 1; }
+    done
+}
+
+@test "commit_expand_script: a NUL in the first line skips only what bash runs" {
+    _expand_tree
+    printf '#!/bin/sh\0\n%s\n' 'echo MARK-DASH' > "$BATS_TEST_TMPDIR/nulsh"
+    printf '#!/bin/bash\0\n%s\n' 'echo MARK-BASH' > "$BATS_TEST_TMPDIR/nulbash"
+    chmod +x "$BATS_TEST_TMPDIR/nulsh" "$BATS_TEST_TMPDIR/nulbash"
+    run _expand './nulsh'
+    [[ "$output" == *MARK-DASH* ]]
+    run _expand './nulbash'
+    [[ "$output" != *MARK-BASH* ]]
+    printf '#!/bin/sh\0\n%s\n' 'echo MARK-DASH2' > "$BATS_TEST_TMPDIR/d.sh"
+    run _expand 'sh d.sh'
+    [[ "$output" == *MARK-DASH2* ]]
+}
+
+@test "commit_expand_script: an oversized non-.sh direct path is no refusal" {
+    _expand_tree
+    { printf '#!/bin/sh\n'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > "$BATS_TEST_TMPDIR/configure"
+    chmod +x "$BATS_TEST_TMPDIR/configure"
+    run _expand './configure'
+    [ "$output" = './configure' ]
 }
 
 @test "commit_expand_script: a file bash would still run is never skipped as binary or as too big" {
