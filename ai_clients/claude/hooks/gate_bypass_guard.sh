@@ -82,12 +82,28 @@ _words_change_dir_unknowably() {
     return 1
 }
 
+# _note_cd_word: sets _GB_CD_SEEN when a dequoted word of this command (before a commit's own
+# arguments) is, once any `( ) { } $ backtick` glued to it is dropped, a word that can change the
+# directory: `cd`, pushd, popd, or a wrapper/shell that may run one. `c''d`, `\cd`, `(cd` all match.
+_note_cd_word() {
+    local n="${#_CMD_WORDS[@]}" i w glue='[(){}$`]'   # in a variable: a `}` in the pattern would end the ${..}
+    ((_GB_SUB_AT >= 0)) && n=$_GB_SUB_AT
+    for ((i = 0; i < n; i++)); do
+        w="${_CMD_WORDS[i]//$glue/}"
+        case "$w" in
+            cd | pushd | popd | builtin | command | eval | exec | env | source | sh | bash | zsh | dash | ksh) _GB_CD_SEEN=1; return 0 ;;
+        esac
+    done
+}
+
 # _note_cd: for a `cd` simple command (global _CMD_WORDS), move the tracked directory the way the
 # shell will: a literal absolute path replaces it, a literal relative path is appended to it.
 # `cd` with no argument, `cd -`, pushd/popd or an expanded path make it unknown until the next
 # literal absolute `cd`.
 _note_cd() {
     local first="${_CMD_WORDS[0]:-}" target
+    # The tokenizer's own (dequoted) command word: `c''d`, `\cd`, `pu''shd` count like the plain word.
+    _note_cd_word
     if _words_change_dir_unknowably; then
         _GB_DIR_OK=0
         return 0
@@ -432,14 +448,22 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
             j = i + 2
             if (substr(line, j, 1) == "-") j++
             while (substr(line, j, 1) ~ /[ \t]/) j++
-            c2 = substr(line, j, 1)
-            if (c2 == sq || c2 == dq) {
-                k = index(substr(line, j + 1), c2); tag = substr(line, j + 1, k - 1); i = j + k
-            } else {
-                rest = substr(line, j); tag = ""
-                if (match(rest, /^[^ \t'"<>|&;()]+/)) { tag = substr(rest, 1, RLENGTH); i = j + RLENGTH - 1 } else i = j - 1
+            # The delimiter word as bash reads it: quotes and backslashes are removed, and any of
+            # them makes the heredoc LITERAL (`<<\EOF`, `<<E"OF"`, `<<'E'OF`, not just `<<'EOF'`).
+            k = j; tag = ""; quoted = 0
+            while (k <= length(line)) {
+                c2 = substr(line, k, 1)
+                if (c2 == sq || c2 == dq) {
+                    e = index(substr(line, k + 1), c2)
+                    if (e == 0) { tag = tag substr(line, k + 1); k = length(line) + 1 }
+                    else { tag = tag substr(line, k + 1, e - 1); k += e + 1 }
+                    quoted = 1
+                } else if (c2 == "\\") { tag = tag substr(line, k + 1, 1); k += 2; quoted = 1 }
+                else if (c2 ~ /[ \t<>|&;()]/) break
+                else { tag = tag c2; k++ }
             }
-            n++; total++; tags[n] = tag; tq[n] = (c2 == sq || c2 == dq)
+            i = k - 1
+            n++; total++; tags[n] = tag; tq[n] = quoted
             if (mode == "ords") print cmd
             continue
         }
@@ -540,6 +564,7 @@ _mentions_git() {
 # _scan_text TEXT: the full scan of one command line (the outer command, or an inner shell text).
 _scan_text() {
     local dir0="$_GB_DIR" dir_ok0="$_GB_DIR_OK"   # where this text starts, for its substitutions
+    _GB_CD_SEEN=0
     _GB_RAW="$1"
     _GB_CMD_SEQ=0
     _GB_HD_BOUND=0
@@ -562,7 +587,7 @@ _scan_text() {
         && _mentions_git "$_GB_RAW"; then # same raw+tokenized view as the expansion refusal
         block_desync
     fi
-    _scan_substitutions "$dir0" "$dir_ok0"
+    _scan_substitutions "$dir0" "$dir_ok0" "$_GB_CD_SEEN"
 }
 
 # Command substitutions (#1187). The tokenizer keeps `$(git commit --no-verify)` inside ONE word of
@@ -637,7 +662,7 @@ _scan_substitutions() {
     # caller, is judged in. _scan_text resets every other global it uses at its own start, and
     # nothing reads them after it returns (the callers' own scans are already done).
     local dir="$1" dir_ok="$2" flat enter_dir="$_GB_DIR" enter_ok="$_GB_DIR_OK"
-    [[ "$raw" =~ (^|[^[:alnum:]_])(cd|pushd|popd)([^[:alnum:]_]|$) ]] && dir_ok=0
+    ((${3:-1})) && dir_ok=0   # the walk of this text saw a directory change (dequoted words)
     # The outer text again with every outermost body replaced by `x`: the tokenizer closes a
     # double quote at a quote NESTED in `"$(echo ")")"`, so it misreads what follows a substitution
     # (`git commit -m "$(echo ")")" --no-verify`). Only when the stack came out balanced.

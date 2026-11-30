@@ -791,6 +791,23 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
     assert_allowed 'echo $(cd /safe; true) $(git commit -F /dev/null -m x)'
 }
 
+@test "a quoted or escaped cd still makes a relative -F in a substitution fail closed" {
+    printf '%s\n' 'feat: x' > msg.txt
+    assert_desync_refused "c''d /repo; b=\$(git commit -F msg.txt)"
+    assert_desync_refused '"c"d /repo; b=$(git commit -F msg.txt)'
+    assert_desync_refused '\cd /repo; b=$(git commit -F msg.txt)'
+    assert_desync_refused "pu''shd /repo; b=\$(git commit -F msg.txt)"
+    assert_desync_refused 'builtin cd /repo; b=$(git commit -F msg.txt)'
+    assert_allowed 'b=$(git commit -F msg.txt)'
+}
+
+@test "every quoted spelling of a heredoc delimiter makes its body literal" {
+    assert_allowed "$(printf '%s\n' 'cat <<\EOF' '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+    assert_allowed "$(printf '%s\n' 'cat <<E"OF"' '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+    assert_allowed "$(printf '%s\n' "cat <<'E'OF" '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+    assert_refused "$(printf '%s\n' 'cat <<EOF' '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+}
+
 @test "refuses a gate-change-ok line in a heredoc message inside \$(..)" {
     assert_refused "$(printf '%s\n' "git commit -m \"\$(cat <<'EOF'" 'feat: x' '' 'gate-change-ok: because' 'EOF' ')"')"
 }
