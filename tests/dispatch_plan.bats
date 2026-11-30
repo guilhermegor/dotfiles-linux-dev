@@ -674,6 +674,47 @@ PY
     [ "$(field '.excluded[0].issue')" = "32" ]
 }
 
+# --- a surface held by ANOTHER issue claim is removed BEFORE the disjoint selection (#1188) ---
+
+claim_path() {
+    printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" >>"$TEST_TMP/.git/dispatch-claims.tsv"
+}
+
+@test "a held candidate is dropped before selection, so the one it collided with is selected (#1188)" {
+    stub_gh "[$(issue_json 20 held.sh shared.sh), $(issue_json 21 shared.sh b.sh c.sh)]"
+    claim_path 9 held.sh
+    run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '[.dispatchable[].issue] | join(",")')" = "21" ]
+    [ "$(field '[.excluded[] | select(.issue == 20) | .reason] | join("")')" = "surface held by #9" ]
+    [ "$(field '[.excluded[] | select(.issue == 21)] | length')" -eq 0 ]
+}
+
+@test "an issue own claim does not hold it (#1188)" {
+    stub_gh "[$(issue_json 20 held.sh shared.sh), $(issue_json 21 shared.sh b.sh c.sh)]"
+    claim_path 20 held.sh
+    run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '[.dispatchable[].issue] | join(",")')" = "20" ]
+}
+
+@test "an expired claim holds nothing (#1188)" {
+    stub_gh "[$(issue_json 20 held.sh)]"
+    printf '%s\t9\theld.sh\n' 1 >"$TEST_TMP/.git/dispatch-claims.tsv"
+    run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '[.dispatchable[].issue] | join(",")')" = "20" ]
+}
+
+@test "an unreadable claims registry leaves the plan unchanged (#1188)" {
+    stub_gh "[$(issue_json 20 held.sh shared.sh), $(issue_json 21 shared.sh b.sh c.sh)]"
+    mkdir "$TEST_TMP/.git/dispatch-claims.tsv"
+    run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '[.dispatchable[].issue] | join(",")')" = "20" ]
+    [ "$(field '.excluded[0].issue')" = "21" ]
+}
+
 # --- mentioned-without-closing: a PR naming an issue but not closing it (dotfiles-linux-dev#413) ----
 
 @test "an issue named by an open PR without a closing keyword is excluded, not offered" {

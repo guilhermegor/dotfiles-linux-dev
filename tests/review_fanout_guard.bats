@@ -65,10 +65,22 @@ STUB
     HEADS="$TEST_TMP/heads.txt"
     printf '520:aaaa\n' >"$HEADS"
     mkdir -p "$TEST_TMP/bin"
-    printf '#!/bin/sh\n[ -z "$GH_STUB_FAIL" ] || exit 1\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
+    # An issue-state read (`.../issues/N`) prints the content of $ISSUE_STATE_FILE (absent = empty).
+    ISSUE_STATE_FILE="$TEST_TMP/issue_state.txt"
+    export ISSUE_STATE_FILE
+    # The read prints `<state> <state_reason>`; every issue read is logged in $ISSUE_CALLS.
+    ISSUE_CALLS="$TEST_TMP/issue_calls.log"
+    export ISSUE_CALLS
+    printf '#!/bin/sh\n[ -z "$GH_STUB_FAIL" ] || exit 1\ncase "$*" in *issues/[0-9]*) echo "$*" >>"$ISSUE_CALLS"; cat "$ISSUE_STATE_FILE" 2>/dev/null; exit 0;; esac\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
     chmod +x "$TEST_TMP/bin/gh"
+    # `ps` stub: the guard reads the live process list for a background run_ladder_review.sh (#1188);
+    # the real list would make every case depend on what else runs on this machine.
+    PS_FIXTURE="$TEST_TMP/ps.txt"
+    : >"$PS_FIXTURE"
+    printf '#!/bin/sh\ncat "$PS_FIXTURE"\n' >"$TEST_TMP/bin/ps"
+    chmod +x "$TEST_TMP/bin/ps"
     PATH="$TEST_TMP/bin:$PATH"
-    export HEADS PATH
+    export HEADS PATH PS_FIXTURE
 }
 
 teardown() {
@@ -1553,4 +1565,211 @@ PY
     [ "$status" -eq 2 ]
     [[ "$output" == *"UNKNOWN"* ]]
     [[ "$output" != *"#222"* ]]
+}
+
+# --- a background run_ladder_review.sh counts as a review in flight (#1188) ---------------
+
+# The guard reads each job's working directory from $REVIEW_FANOUT_PROC_DIR/<pid>/cwd and judges
+# it only when that checkout's origin is the loop repo's own (a job in another repo is not ours).
+# ps_line PID ARGS — one line of the stubbed process list.
+ps_line() {
+    printf '%s %s\n' "$1" "$2" >>"$PS_FIXTURE"
+}
+
+# proc_cwd PID DIR — the stubbed /proc/<pid>/cwd of that process.
+proc_cwd() {
+    REVIEW_FANOUT_PROC_DIR="$TEST_TMP/proc"
+    export REVIEW_FANOUT_PROC_DIR
+    mkdir -p "$REVIEW_FANOUT_PROC_DIR/$1"
+    ln -sfn "$2" "$REVIEW_FANOUT_PROC_DIR/$1/cwd"
+}
+
+# set_origin DIR URL — give a checkout an origin remote.
+set_origin() {
+    /usr/bin/git -C "$1" remote add origin "$2"
+}
+
+# ladder_job PID PR [CWD] — a `bash .../run_ladder_review.sh PR` process working in CWD (the loop
+# repo by default); CWD `-` means its cwd is unreadable.
+ladder_job() {
+    ps_line "$1" "bash /home/u/.claude/hooks/run_ladder_review.sh $2"
+    [ "${3:-$TEST_TMP}" = "-" ] || proc_cwd "$1" "${3:-$TEST_TMP}"
+}
+
+@test "a live background run_ladder_review.sh for the PR in this repo covers it (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ladder_job 4001 520
+    run_guard
+    [ "$status" -eq 0 ]
+}
+
+@test "a directly executed run_ladder_review.sh for the PR covers it (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "git@github.com:o/loop.git"
+    ps_line 4001 "/home/u/.claude/hooks/run_ladder_review.sh 520"
+    proc_cwd 4001 "$TEST_TMP"
+    run_guard
+    [ "$status" -eq 0 ]
+}
+
+@test "ladder jobs for PRs whose number is a prefix or extension do not cover it (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ladder_job 4001 52
+    ladder_job 4002 5200
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"#520"* ]]
+}
+
+@test "a process merely mentioning run_ladder_review.sh and a PR does not cover it (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ps_line 4001 "grep run_ladder_review.sh 520"
+    ps_line 4002 "vim /home/u/.claude/hooks/run_ladder_review.sh 520"
+    proc_cwd 4001 "$TEST_TMP"
+    proc_cwd 4002 "$TEST_TMP"
+    run_guard
+    [ "$status" -eq 2 ]
+}
+
+@test "a ladder job running in ANOTHER repo checkout does not cover this repo PR (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    mkdir "$TEST_TMP/other"
+    /usr/bin/git init -q "$TEST_TMP/other"
+    set_origin "$TEST_TMP/other" "https://github.com/o/other.git"
+    ladder_job 4001 520 "$TEST_TMP/other"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"#520"* ]]
+}
+
+@test "a ladder job whose cwd is unreadable is not counted (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ladder_job 4001 520 -
+    run_guard
+    [ "$status" -eq 2 ]
+}
+
+@test "a ladder job in a checkout with no origin is not counted (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    mkdir "$TEST_TMP/noorigin"
+    /usr/bin/git init -q "$TEST_TMP/noorigin"
+    ladder_job 4001 520 "$TEST_TMP/noorigin"
+    run_guard
+    [ "$status" -eq 2 ]
+}
+
+@test "when the loop repo has no readable origin no ladder job is counted (#1188)" {
+    loop_invoked
+    plan_with_work
+    ladder_job 4001 520
+    run_guard
+    [ "$status" -eq 2 ]
+}
+
+# --- agents whose issue is closed drop out (#1188) ----------------------------------------
+
+@test "a FAILED agent whose issue is closed is not listed as RESCUE (#1188)" {
+    loop_invoked
+    async_agent a1 "issue-1177-matcher-message-shapes" "a8ed35a93de8c79d5"
+    agent_notification a1 failed a8ed35a93de8c79d5
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"RESCUE case"* ]]
+    [[ "$output" != *"issue-1177"* ]]
+}
+
+@test "a FAILED agent whose issue was closed as not planned stays RESCUE (#1188)" {
+    loop_invoked
+    async_agent a1 "issue-1177-matcher-message-shapes" "a8ed35a93de8c79d5"
+    agent_notification a1 failed a8ed35a93de8c79d5
+    plan_with_work
+    printf 'closed not_planned\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"RESCUE case"* ]]
+    [[ "$output" == *"issue-1177"* ]]
+}
+
+@test "a closed issue with no recorded reason keeps the agent listed (#1188)" {
+    loop_invoked
+    async_agent a1 "issue-1177-matcher-message-shapes" "a8ed35a93de8c79d5"
+    agent_notification a1 failed a8ed35a93de8c79d5
+    plan_with_work
+    printf 'closed\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"issue-1177"* ]]
+}
+
+@test "a failing issue-state read keeps the agent listed (#1188)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    printf '#!/bin/sh\ncase "$*" in *issues/[0-9]*) exit 1;; esac\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"issue-1143"* ]]
+}
+
+@test "one issue named by agents in both lists costs one gh read (#1188)" {
+    loop_invoked
+    async_agent a1 "issue-1143-first" "a8ed35a93de8c79d5"
+    agent_notification a1 failed a8ed35a93de8c79d5
+    agent_dispatched a2 "issue-1143-second"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"issue-1143"* ]]
+    [ "$(grep -c 'issues/1143' "$ISSUE_CALLS")" -eq 1 ]
+}
+
+@test "a ladder job joins review agents already in flight without fusing PR numbers (#1188)" {
+    loop_invoked
+    agent_dispatched a1 "review-pr-519"
+    cat >"$PLAN" <<'EOF'
+{"rung":{"status":"ok","runtime":"qwen","model":"m","signal":"s"},
+ "dispatchable":[{"pr":519,"head":"aaaa1111"},{"pr":520,"head":"bbbb2222"}],
+ "excluded":[]}
+EOF
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ladder_job 4001 520
+    run_guard
+    [ "$status" -eq 0 ]
+}
+
+@test "an in-flight agent whose issue is closed is not listed (#1188)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed completed\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"issue-1143"* ]]
+}
+
+@test "an unreadable issue state keeps the agent listed (#1188)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'garbage\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"issue-1143"* ]]
 }

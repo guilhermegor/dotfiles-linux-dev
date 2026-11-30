@@ -484,6 +484,76 @@ drop_closed_pr_failures() {
 	FAILED_BACKGROUND_AGENTS="$(printf '%s\n' "$kept" | sed '/^$/d')"
 }
 
+# add_ladder_jobs_in_flight
+# A live background `run_ladder_review.sh <PR>` is a review in flight for that PR (#1188): it has
+# to be queued as a Bash job (the script refuses heads under 10 minutes old), so no Agent named
+# review-pr-<PR> exists for it. The PR must be the argument right after the script, itself argv[0]
+# or argv[1] behind an interpreter, so `grep run_ladder_review.sh 12` and PR 52 vs 520 never match.
+#
+# Only a job working in THIS repo counts: the wrapper takes OWNER/REPO from its cwd's origin, so a
+# `run_ladder_review.sh 520` in another checkout reviews that repo's #520. The job's cwd is read from
+# $REVIEW_FANOUT_PROC_DIR/<pid>/cwd (default /proc) and its origin compared with the loop repo's;
+# an unreadable cwd or origin, on either side, is not covered (fail toward listing the PR).
+add_ladder_jobs_in_flight() {
+	local mine theirs pid pr jobcwd proc="${REVIEW_FANOUT_PROC_DIR:-/proc}"
+	mine="$(repo_origin_key "$1")" || return 0
+	while read -r pid pr; do
+		jobcwd="$(readlink "$proc/$pid/cwd" 2>/dev/null)" || continue
+		theirs="$(repo_origin_key "$jobcwd")" || continue
+		[ "$theirs" = "$mine" ] && REVIEW_PRS_IN_FLIGHT="$REVIEW_PRS_IN_FLIGHT$pr "
+	done < <(ps -ewwo pid=,args= 2>/dev/null | awk '{
+		for (i = 2; i <= 3 && i <= NF; i++)
+			if ($i ~ /(^|\/)run_ladder_review\.sh$/ && (i == 2 || $2 ~ /(^|\/)(ba|da)?sh$/) && $(i + 1) ~ /^[0-9]+$/)
+				print $1, $(i + 1)
+	}')
+	return 0
+}
+
+# repo_origin_key DIR — DIR's origin as a lowercase host/owner/repo key (https and ssh forms agree),
+# or fail when DIR is no checkout or has no origin.
+repo_origin_key() {
+	local url
+	[ -d "$1" ] || return 1
+	url="$($GIT -C "$1" remote get-url origin 2>/dev/null)" || return 1
+	[ -n "$url" ] || return 1
+	printf '%s\n' "$url" | sed -E 's#^(ssh://)?(git@|https?://)##; s#^([^:/]+)[:/]#\1/#; s#\.git$##; s#/$##' | tr '[:upper:]' '[:lower:]'
+}
+
+# issue_is_closed CWD ISSUE — true only when REST reads `closed` with state_reason `completed`
+# (the work shipped). Closed as not planned, closed with no reason, or any other or no answer is
+# "not proven done": the agent stays listed, so rescuable work is never hidden (fail toward listing).
+issue_is_closed() {
+	local state
+	declare -gA ISSUE_DONE_CACHE
+	# One read per issue per run: the same issue can sit in both the FAILED and the in-flight list.
+	if [ -z "${ISSUE_DONE_CACHE[$2]+set}" ]; then
+		state="$(cd "$1" && timeout 20 gh api "repos/{owner}/{repo}/issues/$2" \
+			--jq '"\(.state) \(.state_reason // "")"' 2>/dev/null)" || state=unreadable
+		ISSUE_DONE_CACHE["$2"]="$state"
+	fi
+	[ "${ISSUE_DONE_CACHE[$2]}" = "closed completed" ]
+}
+
+# drop_closed_issue_agents CWD
+# An `issue-<N>[-slug]` agent whose issue is closed has nothing left to rescue or wait on (#1188):
+# drop it from both the FAILED and the in-flight lists. Same family as drop_closed_pr_failures.
+drop_closed_issue_agents() {
+	local list label kept n var
+	for var in FAILED_BACKGROUND_AGENTS OTHER_AGENTS_IN_FLIGHT; do
+		list="${!var}"
+		[ -n "$list" ] || continue
+		kept=""
+		while IFS= read -r label; do
+			if [[ "$label" =~ ^issue-([0-9]+)(-|$) ]]; then
+				n="${BASH_REMATCH[1]}"
+				issue_is_closed "$1" "$n" && continue
+			fi
+			kept="$(printf '%s\n%s' "$kept" "$label")"
+		done <<<"$list"
+		printf -v "$var" '%s' "$(printf '%s\n' "$kept" | sed '/^$/d')"
+	done
+}
+
 # refresh_running LOCK — a detached refresh holds LOCK (a dir; its pid file is written once the
 # refresh starts). Running = the dir is younger than the refresh timeout and its pid, if any,
 # is alive — a killed refresh leaves its lock behind, and it must not block Stops for 16 minutes.
@@ -662,6 +732,8 @@ main() {
 	# cache on purpose: the cache key needs open_pr_heads, itself a gh call.
 	stop_budget_gate || exit 0
 	drop_closed_pr_failures "$cwd"
+	drop_closed_issue_agents "$cwd"
+	add_ladder_jobs_in_flight "$cwd"
 
 	[ -r "$PLANNER" ] || block_unreadable "no review fan-out planner at $PLANNER (run 'make ai_clients')."
 

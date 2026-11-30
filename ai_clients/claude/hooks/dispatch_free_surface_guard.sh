@@ -494,9 +494,28 @@ rescue_note() {
 	echo
 }
 
+# apply_held_claims CWD PLAN
+# PLAN with every dispatchable issue whose surface holds a path that ANOTHER issue has live in
+# the claims registry moved to `excluded` as `surface held by #<holder>` — claim_files's own
+# HELD verdict, read-only, never claiming (dotfiles-linux-dev#1188). An unreadable registry
+# returns PLAN unchanged: fail toward listing.
+apply_held_claims() {
+	local claims live
+	claims="$(cd "$1" && dispatch_claims_file)" || { printf '%s' "$2"; return; }
+	live="$(_dispatch_live_claims "$claims")"
+	[ -n "$live" ] || { printf '%s' "$2"; return; }
+	printf '%s' "$2" | jq -c --arg live "$live" '
+		($live | split("\n") | map(split("\t") | select(length == 3) | {n: .[1], p: .[2]})) as $c
+		| [(.dispatchable // [])[] | . as $x
+			| {x: $x, h: ([$c[] | select(.n != ($x.issue | tostring) and (.p as $p | ($x.surface // []) | index($p)))] | first)}] as $r
+		| .dispatchable = [$r[] | select(.h == null) | .x]
+		| .excluded += [$r[] | select(.h != null) | {issue: .x.issue, reason: ("surface held by #" + .h.n)}]' 2>/dev/null ||
+		printf '%s' "$2"
+}
+
 main() {
 	local payload active cwd transcript plan dispatchable undeclared
-	local in_flight claimed remaining missing queued slots hitl cached
+	local in_flight claimed remaining missing queued slots hitl held cached
 
 	payload="$(cat)"
 
@@ -555,6 +574,7 @@ main() {
 	fi
 	[ "$cached" -eq 1 ] || stop_plan_cache_write dispatch_plan "$cwd" "$transcript" "$plan"
 
+	plan="$(apply_held_claims "$cwd" "$plan")"
 	dispatchable="$(printf '%s' "$plan" | jq -r '.dispatchable[]? | .issue')"
 	undeclared="$(printf '%s' "$plan" |
 		jq -r --arg t "$DISPATCH_UNDECLARED_TOKEN" \
@@ -570,6 +590,11 @@ main() {
 	parents="$(printf '%s' "$plan" |
 		jq -r '.excluded[]? | select(.reason | startswith("PARENT:")) |
 			"excluded: #\(.issue) (parent" + (if (.reason | test("ready to close")) then ", ready to close" else "" end) + ")"')"
+
+	# A surface held by another issue claim (#1188) is excluded by apply_held_claims above; named
+	# here so the exclusion stays visible, like hitl and parent.
+	held="$(printf '%s' "$plan" |
+		jq -r '.excluded[]? | select(.reason | startswith("surface held by #")) | "excluded: #\(.issue) (\(.reason))"')"
 
 	# Two independent in-flight sources, unioned: this session's own unresolved dispatches, and
 	# the cross-worktree claims registry (an agent of ANOTHER session holds those).
@@ -625,6 +650,10 @@ main() {
 				echo
 				printf '%s\n' "$parents"
 			fi
+			if [ -n "$held" ]; then
+				echo
+				printf '%s\n' "$held"
+			fi
 			echo
 			echo "Claim each issue's surface BEFORE the Agent call (hooks/lib/dispatch_claims.sh):"
 			echo "  cd <repo> && source ai_clients/claude/hooks/lib/dispatch_claims.sh && claim_files <issue> <paths…>"
@@ -649,12 +678,14 @@ main() {
 			echo "Declaring the surface is refinement work this round can do: add a"
 			echo "\`\`\`surface block listing the exact paths, then re-run the round."
 			[ -z "$parents" ] || { echo; printf '%s\n' "$parents"; }
+			[ -z "$held" ] || { echo; printf '%s\n' "$held"; }
 		} >&2
 		exit 2
 	fi
 
 	[ -z "$hitl" ] || printf '%s\n' "$hitl" >&2
 	[ -z "$parents" ] || printf '%s\n' "$parents" >&2
+	[ -z "$held" ] || printf '%s\n' "$held" >&2
 	exit 0
 }
 

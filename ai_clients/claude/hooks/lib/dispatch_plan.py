@@ -836,6 +836,52 @@ def open_pr_hot_holders(slug: str, prs: list[dict], patterns: list[str]) -> dict
 	return holders
 
 
+CLAIM_TTL_DEFAULT = 7200
+
+
+def live_claims(root: Path) -> list[tuple[str, str]]:
+	"""Return the live ``(issue, path)`` lines of the claims registry, read-only (#1188).
+
+	The registry is ``<git-common-dir>/dispatch-claims.tsv`` (lib/dispatch_claims.sh): one
+	``epoch<TAB>issue<TAB>path`` line per claimed path, expired after ``DISPATCH_CLAIM_TTL``
+	seconds. An unreadable registry is ``[]``: nothing is known held, the plan stays as it was.
+	"""
+	try:
+		common = _run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"])
+		lines = (Path(common) / "dispatch-claims.tsv").read_text().splitlines()
+		ttl = int(os.environ.get("DISPATCH_CLAIM_TTL") or CLAIM_TTL_DEFAULT)
+	except (OSError, UnicodeDecodeError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+		return []
+	now = time.time()
+	claims = []
+	for line in lines:
+		parts = line.split("\t")
+		if len(parts) == 3 and parts[0].isdigit() and int(parts[0]) + ttl > now:
+			claims.append((parts[1], parts[2]))
+	return claims
+
+
+def split_held(
+	candidates: list[dict], claims: list[tuple[str, str]]
+) -> tuple[list[dict], list[dict]]:
+	"""Split off candidates whose surface another issue holds in ``claims`` (#1188).
+
+	Run BEFORE ``select_disjoint``: a held candidate that is selected first reserves its paths
+	and makes a free candidate read as colliding with something that cannot be dispatched.
+	"""
+	free: list[dict] = []
+	held: list[dict] = []
+	for cand in candidates:
+		holder = next(
+			(i for i, p in claims if i != str(cand["issue"]) and p in cand["surface"]), None
+		)
+		if holder is None:
+			free.append(cand)
+		else:
+			held.append({"issue": cand["issue"], "reason": f"surface held by #{holder}"})
+	return free, held
+
+
 def select_disjoint(candidates: list[dict]) -> tuple[list[dict], list[dict]]:
 	"""Greedily select the largest disjoint set of candidates and name every collision.
 
@@ -1110,6 +1156,8 @@ def _build_plan(pool: concurrent.futures.ThreadPoolExecutor) -> dict:
 					{"issue": number, "reason": f"surface held by a live agent: {held_paths}"}
 				)
 
+	candidates, claim_held = split_held(candidates, live_claims(root))
+	excluded.extend(claim_held)
 	dispatchable, disjoint_excluded = select_disjoint(candidates)
 	excluded.extend(disjoint_excluded)
 
