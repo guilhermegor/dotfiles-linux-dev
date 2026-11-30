@@ -1940,7 +1940,7 @@ commit_expand_script() {
         # The skip holds only for bash: a `sh` (dash) or a non-bash shebang runs the file past the NUL.
         if head -n 1 "$path" | head -c 80 | LC_ALL=C grep -qaP '\x00'; then
             nulfirst="$(head -n 1 "$path" | head -c 80 | tr -d '\0')"
-            [[ "$shape" == direct && "$nulfirst" == '#!'* && "$nulfirst" != *bash* ]] && interp=sh
+            [[ "$shape" == direct && "$nulfirst" == '#!'* && "$nulfirst" != *bash* ]] && interp='sh'
             [[ "$interp" == bash ]] && return 0
         fi
         if (($(wc -c < "$path") > 262144)); then
