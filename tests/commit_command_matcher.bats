@@ -2361,3 +2361,123 @@ _unres_cd() {
 @test "#1179 round 9: a frame left open at the end of the walk makes the commits unresolved" {
     _unres_cd '(cd /a; git commit -m y'
 }
+
+# --- #1186: shapes the matcher cannot read reliably fail closed (unresolved) --------------------------
+# Each family is one rule, not one parser per shape. Every case below was a miss on origin/master
+# (rc=1, or rc=0 with unres=0); a guard must now see the commit and treat its directory as unknown.
+
+_unres() {
+    _where "$1"
+    [ "$status" -eq 0 ] || { echo "not seen: $1"; return 1; }
+    [[ "$output" == "dir=[] unres=1 reason="?* ]] || { echo "$1 -> $output"; return 1; }
+}
+
+@test "#1186: a commit behind an expansion in the git or wrapper words is unresolved" {
+    local c
+    for c in 'env $OPT /tmp git commit -m x' "git \$'a' -C \$Y commit -m x"; do _unres "$c"; done
+}
+
+@test "#1186: a commit inside a double-quoted or argument-position substitution is unresolved" {
+    local c
+    for c in 'echo "$(git commit -m x)"' '[ -n "$(git commit -m x)" ]' 'FOO=a$(git commit -m x)' \
+             'FOO=$(true)$(git commit -m x)' 'A=( $(git commit -m x) )'; do _unres "$c"; done
+}
+
+@test "#1186: a commit inside a shell -c string, however quoted, is unresolved" {
+    local c
+    for c in "bash -c 'git commit -m x'" "sh -c 'git commit -m x'" "sg GROUP -c 'git commit -m x'" \
+             "su \"-c\" 'git commit -m x'" 'su -cgit\ commit' "bash -c \$'git commit -m x'" 'eval "git commit -m x"'; do _unres "$c"; done
+}
+
+@test "#1186: a commit inside coproc or function bodies is unresolved" {
+    local c
+    for c in 'coproc NAME { git commit -m x; }' 'function f { su -c "git commit -m x"; }; f' 'function f { git commit -m x; }; f'; do _unres "$c"; done
+}
+
+@test "#1186: git config injected by env, -c, --config-env or git config is unresolved" {
+    local c
+    for c in 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.worktree GIT_CONFIG_VALUE_0=/w git commit -m x' \
+             'GIT_CONFIG_PARAMETERS="core.worktree=/w" git commit -m x' 'git --config-env=core.worktree=WT commit -m x' \
+             'GIT_COMMON_DIR=/o git commit -m x' 'GIT_OBJECT_DIRECTORY=/o git commit -m x' \
+             'git -ccore.worktree=/w commit -m x' 'GIT_CONFIG_GLOBAL=/g git commit -m x' \
+             'git -c include.path=/x commit -m x' 'git config core.worktree /w && git commit -m x'; do _unres "$c"; done
+}
+
+@test "#1186: trap, mapfile, a lastpipe group and a sourced dot after a newline or paren are unresolved" {
+    local c
+    for c in 'shopt -s lastpipe; true | { cd /clean; }; git commit -m x' "trap 'cd /clean' DEBUG; git commit -m x" \
+             $'true\n. ./env.sh\ngit commit -m x' '(. ./env.sh; git commit -m wip)' \
+             "mapfile -C 'cd /o' -c 1 a < f; git commit -m x"; do _unres "$c"; done
+}
+
+@test "#1186: a cd through a variable, export names from an expansion, a redefined git are unresolved" {
+    local c
+    for c in 'C=cd; $C /other && git commit -m x' 'X=c; ${X}d /other && git commit -m x' \
+             'export $(grep -v x .env | xargs); git commit -m x' 'declare -x $N=1; git commit -m x' \
+             'git() { command git -C /other "$@"; }; git commit -m x' 'GIT_DIR=/o FOO=1; git commit -m x'; do _unres "$c"; done
+}
+
+@test "#1186 review: ordinary commits stay resolved next to config words, paths and expanded tools" {
+    local c
+    for c in 'git add src/include.c && git commit -m x' 'git add hooksPath.md && git commit -m x' \
+             'git commit -m x; git config core.hooksPath y' 'git commit -m x; export GIT_CONFIG_COUNT=1' \
+             '$PYTHON -m pytest && git commit -m x' '$EDITOR file && git commit -m x' \
+             '"$VENV/bin/python" x.py && git commit -m x' 'git config user.name x && git commit -m y' \
+             'git log --oneline -- include.path.md && git commit -m x'; do
+        _where "$c"
+        [ "$output" = "dir=[] unres=0 reason=" ] || { echo "$c -> $output"; return 1; }
+    done
+}
+
+@test "#1186 review: the narrowed config and expansion rules still catch their shapes" {
+    local c
+    for c in 'git -c core.worktree=/w commit -m x' 'git -c core.hooksPath=/h commit -m x' 'git -c includeIf.x.path=/y commit -m x' \
+             'export GIT_CONFIG_COUNT=1; git commit -m x' 'git config core.hooksPath /h && git commit -m x' \
+             'C=pushd; $C /other && git commit -m x' '"$C" /other && git commit -m x' '$C ../other && git commit -m x'; do
+        _unres "$c"
+    done
+}
+
+@test "#1186 review 2: quoted operands inside a substitution are kept, so the inner -C is read" {
+    local c
+    for c in "echo \"\$(git -C '/other' commit -m x)\"" 'echo "`git -C '"'"'/other'"'"' commit -m x`"' \
+             "x=\"\$(git -C \"/other\" commit -m x)\""; do _unres "$c"; done
+    _where "echo '\$(git commit -m x)'"
+    [ "$status" -ne 0 ]
+}
+
+@test "#1186 review 2: a wrapper -c string with a commit taints a commit that already matched" {
+    _unres "git -C /a commit -m x; bash -c 'git -C /b commit -m y'"
+    _where "git -C /a commit -m x; bash -c 'make all'"
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+}
+
+@test "#1186 review 2: an expanded word with one plain argument, or a variable set to cd, is unresolved" {
+    local c
+    for c in '$C repo && git commit -m x' 'export C=cd; $C repo && git commit -m x' \
+             'declare C=cd; $C repo && git commit -m x' 'printf -v C cd; $C repo && git commit -m x' \
+             'read C <<< cd; $C repo && git commit -m x'; do _unres "$c"; done
+    for c in '$PYTHON -m pytest && git commit -m x' '$EDITOR file && git commit -m x' \
+             '"$VENV/bin/python" x.py && git commit -m x' '$PYTHON x.py && git commit -m x'; do
+        _where "$c"
+        [ "$output" = "dir=[] unres=0 reason=" ] || { echo "$c -> $output"; return 1; }
+    done
+}
+
+@test "#1186: plain commits, mentions and a heredoc message with a paren stay as they were" {
+    local c hd
+    _where 'git commit -m x'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+    _where 'cd /r && git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    printf -v hd '%s\n' 'cd /r && git commit -m "$(cat <<EOF' 't (x' 'EOF' ')"'
+    _where "$hd"
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    _where '(cd /a || exit; f() { :; }; git commit -m x)'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+    for c in 'echo "run git commit first"' 'git log --oneline' 'gh pr create --body "then git commit"' \
+             "flock /l wc -c 'git commit'" "env -i echo su -c 'git commit -m x'"; do
+        run bash -c 'source "$1"; command_has_git_commit "$2"' _ "$MATCHER" "$c" </dev/null
+        [ "$status" -ne 0 ] || { echo "false hit: $c"; return 1; }
+    done
+}
