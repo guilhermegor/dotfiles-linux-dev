@@ -342,6 +342,26 @@ run_guard_in() {
     [[ "$output" == *"Cause: the commit's directory is relative"* ]]
 }
 
+@test "#1186: a payload cwd that is relative or no directory blocks instead of using the hook cwd" {
+    local p
+    for p in relative/dir "$TEST_TMP/secret.txt" "$TEST_TMP/missing"; do
+        run bash -c 'jq -nc --arg c "git commit -m wip" --arg d "$2" "{tool_name:\"Bash\",tool_input:{command:\$c},cwd:\$d}" | "$1"' _ "$GUARD" "$p"
+        [ "$status" -eq 2 ] || { echo "allowed: $p"; return 1; }
+        [[ "$output" == *"payload's cwd is relative or is not a directory"* ]]
+    done
+}
+
+@test "#1186: shapes the matcher reads only as unresolved are blocked, not scanned in the wrong repo" {
+    local c
+    for c in 'echo "$(git commit -m x)"' "bash -c 'git commit -m x'" 'env $OPT /tmp git commit -m x' \
+             'GIT_CONFIG_PARAMETERS="core.worktree=/w" git commit -m x' "trap 'cd /clean' DEBUG; git commit -m x" \
+             'C=cd; $C /other && git commit -m x'; do
+        run run_guard "$c"
+        [ "$status" -eq 2 ] || { echo "allowed: $c"; return 1; }
+        [[ "$output" == *"cannot tell which repository"* ]]
+    done
+}
+
 @test "#1179 round 4: stray and sourced have their own Cause sentences" {
     run run_guard "git help commit && git commit -m wip"
     [ "$status" -eq 2 ]

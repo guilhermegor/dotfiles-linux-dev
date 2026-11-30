@@ -774,6 +774,10 @@ _unwrap_scan() {
             elif ((head)) && [[ "$rest" =~ ^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?= ]]; then   # not in argument position
                 name="${BASH_REMATCH[0]}" after="${s:i+${#BASH_REMATCH[0]}}" dq=0 inner='' len=0
                 if [[ "$after" == '"'* ]]; then dq=1 after="${after:1}"; fi
+                # `FOO=a$(cmd)`: literal text before the substitution is part of the name side (#1186)
+                if ((!dq)) && [[ "$after" =~ ^([^[:space:]\$\`\'\"\;\&\|\(\)]+)(\$\(.*)$ ]]; then
+                    name+="${BASH_REMATCH[1]}" after="${BASH_REMATCH[2]}"
+                fi
                 if [[ "$after" == '$('* ]]; then
                     if _ccm_close_subst "${after:2}"; then inner="$_CCM_SUB_INNER" len=$((2 + _CCM_SUB_LEN)); fi
                 elif [[ "$after" =~ ^\`([^\`]*)\` ]]; then

@@ -92,8 +92,12 @@ main() {
         dirs+=("${COMMIT_MESSAGE_DIRS[idx]}")
         # An empty paragraph is shell expansion we could not read: skip the body rules, never guess.
         if [[ -n "$set" && "$set" != "$_MSG_SEP"*&& "$set" != *"$_MSG_SEP" && "$set" != *"$_MSG_SEP$_MSG_SEP"* ]]; then
-            bodies+=("${set//"$_MSG_SEP"/$'\n\n'}")
-            bdirs+=("${COMMIT_MESSAGE_DIRS[idx]}")
+            # A commit whose repository the matcher could not name (#1186) has no repo to read B5/B6
+            # from: its title is still measured (against the cwd's limit), its body rules are skipped.
+            if [[ "${COMMIT_MESSAGE_UNRESOLVED[idx]:-0}" != 1 ]]; then
+                bodies+=("${set//"$_MSG_SEP"/$'\n\n'}")
+                bdirs+=("${COMMIT_MESSAGE_DIRS[idx]}")
+            fi
         fi
         idx=$((idx + 1))
     done

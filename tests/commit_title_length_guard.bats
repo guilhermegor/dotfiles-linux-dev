@@ -621,6 +621,20 @@ abcdefghi'"
     [ "$status" -eq 0 ]
 }
 
+@test "#1186: a long title in an unresolved commit (substitution, -c string) is still blocked" {
+    local long
+    long="fix: $(printf 'x%.0s' {1..80})"
+    run run_guard "FOO=a\$(git commit -m '$long')"
+    [ "$status" -eq 2 ]
+    run run_guard "su -c \"git commit -m '$long'\""
+    [ "$status" -eq 2 ]
+}
+
+@test "#1186: a short title in an unresolved commit passes" {
+    run run_guard "FOO=a\$(git commit -m 'fix: x')"
+    [ "$status" -eq 0 ]
+}
+
 @test "#1002: a 'cd' line inside a heredoc body is data, not a command" {
     mkdir "$TEST_TMP/other" && git -C "$TEST_TMP/other" init -q
     printf '[body-min-length]\nmin-length=500\n' > "$TEST_TMP/other/.gitlint"

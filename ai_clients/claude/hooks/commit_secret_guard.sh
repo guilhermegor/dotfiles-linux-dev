@@ -62,6 +62,7 @@ PLACEHOLDER_RE='(process\.env|os\.environ|getenv|env\[|\$\{|\{\{|your[_-]|change
 # A relative directory (`cd sub && git commit`) resolves against it; with no payload cwd it cannot be
 # placed, and main blocks it instead (#1179).
 HOOK_CWD=""
+HOOK_CWD_BAD=0
 scan_git() {
     local dir="$COMMIT_COMMAND_GIT_DIR"
     if [[ -n "$dir" && "$dir" != /* && -n "$HOOK_CWD" ]]; then dir="${HOOK_CWD%/}/$dir"; fi
@@ -84,12 +85,19 @@ main() {
     command="$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null)"
     [[ -n "$command" ]] || exit 0
     HOOK_CWD="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
-    [[ -d "$HOOK_CWD" ]] || HOOK_CWD=""
+    # A payload cwd that is relative, missing or no directory cannot place the commit (#1186): block
+    # rather than fall back to the hook process's own cwd. An absent cwd stays as it was.
+    HOOK_CWD_BAD=0
+    if [[ -n "$HOOK_CWD" && ( "$HOOK_CWD" != /* || ! -d "$HOOK_CWD" ) ]]; then HOOK_CWD_BAD=1 HOOK_CWD=""; fi
 
     # Only act on an actual `git commit`. Every accepted spelling — and the per-segment anchor
     # that keeps a mere *mention* of "git commit" from tripping this — lives in the shared
     # matcher; see its header for the four shapes the old inline regex missed.
     command_has_git_commit "$command" || exit 0
+    if ((HOOK_CWD_BAD)); then
+        COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=badcwd
+        block_unresolved "$command"
+    fi
 
     # The matcher could not name the repository this commit targets (an expansion in `-C`, an
     # absolute GIT_DIR, a sudo chroot). Scanning the cwd would check some OTHER repository, or
@@ -241,6 +249,11 @@ block_unresolved() {
                 echo "Cause: the commit's directory is relative (${COMMIT_COMMAND_GIT_DIR}) and the hook payload"
                 echo "carries no cwd to resolve it against. Use an absolute path (git -C /absolute/path commit"
                 echo "...), then re-run the SAME commit. $bypass"
+                ;;
+            badcwd)
+                echo "Cause: the hook payload's cwd is relative or is not a directory, so the repository the"
+                echo "commit runs in cannot be placed. Use git -C /absolute/path commit ..., then re-run the"
+                echo "SAME commit. $bypass"
                 ;;
             stray)
                 echo "Cause: a word commit sits in a command this guard does not read as a commit (git help"
