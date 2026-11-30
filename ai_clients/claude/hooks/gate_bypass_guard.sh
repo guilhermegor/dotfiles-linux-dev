@@ -420,7 +420,7 @@ block_stdin() {
 # `$'...'` (ANSI-C: backslash escapes, only an unescaped ' ends it) and `$"..."` are understood.
 read -r -d '' _HD_AWK <<'AWK'
 BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0; pd = 0; cont = 0 }
-function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
+function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len) {
     len = length(line)
     for (i = 1; i <= len; i++) {
         c = substr(line, i, 1)
