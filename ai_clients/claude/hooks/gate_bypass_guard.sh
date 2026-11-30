@@ -393,7 +393,7 @@ block_stdin() {
 #           quote is still open at end of input
 # `$'...'` (ANSI-C: backslash escapes, only an unescaped ' ends it) and `$"..."` are understood.
 read -r -d '' _HD_AWK <<'AWK'
-BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0; pd = 0 }
+BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0; pd = 0; cont = 0 }
 function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
     len = length(line)
     for (i = 1; i <= len; i++) {
@@ -410,7 +410,7 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
             if (nx == dq) { q = dq; i++; continue }
             if (nx == "(") { pd++; i++; continue }
         }
-        if (c == "\\") { i++; continue }
+        if (c == "\\") { if (i == len) cont = 1; i++; continue }
         # Mirror of the tokenizer's `)` rule (#1177, #1187): an unquoted `)` is a boundary unless it
         # closes a `$(` opened since the last boundary. A boundary inside `$(..)` resets the depth, so
         # in `b=$(a | c)` the `|` counts AND the closing `)` counts, exactly as the tokenizer cuts it.
@@ -421,6 +421,8 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
             # A comment holds no openers and, like the shared tokenizer, no command boundaries.
             return
         }
+        # `>&2`, `<&3`, `&>f` are redirections, not a background `&` (tokenizer rule, #1166, #1187)
+        if (c == "&" && (substr(line, i - 1, 1) ~ /[<>]/ || substr(line, i + 1, 1) == ">")) continue
         if (c == ";" || c == "&") { cmd++; pd = 0; continue }
         if (c == "|") { pd = 0; if (substr(line, i + 1, 1) == "|") { i++; cmd += 2 } else { pipe = 1; cmd++ } continue }
         if (c != "<") continue
@@ -451,9 +453,11 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
         next
     }
     if (mode == "skel") print
-    if (pend) cmd++
+    # A newline is a command boundary only outside quotes and not after a `\` line continuation
+    # (the tokenizer removes it, #1177): a multi-line "..." or `cmd \` + newline is ONE command.
+    if (pend && q == "" && !cont) { cmd++; pd = 0 }
+    cont = 0
     pend = 1
-    pd = 0
     scan($0)
     if ($0 != "") endcmd = cmd
 }

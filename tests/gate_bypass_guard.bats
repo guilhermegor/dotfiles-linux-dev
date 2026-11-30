@@ -698,6 +698,35 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
     assert_allowed 'bash sweep.sh <<<'"'"'{}'"'"
 }
 
+@test "allows fd redirections (2>&1, >&2, &>f) next to a git mention" {
+    assert_allowed 'command -v gh >/dev/null 2>&1 || exit 0; git status'
+    assert_allowed 'git log >&2 && git status &> out.txt'
+    assert_allowed 'git status 2>&1 | head -1'
+}
+
+@test "still refuses a bypass commit chained after an fd redirection or a lone &" {
+    assert_refused 'git status 2>&1 && git commit --no-verify -m x'
+    assert_refused 'sleep 1 & git commit --no-verify -m x'
+}
+
+@test "allows a newline inside quotes and a backslash line continuation" {
+    assert_allowed "$(printf '%s\n' 'x="$(gh api r \' '  --jq q 2>/dev/null)"; git status')"
+    assert_allowed "$(printf '%s\n' 'echo "first git line' 'second line"' 'git status')"
+    assert_allowed "$(printf '%s\n' 'git log \' '  --oneline')"
+}
+
+@test "still refuses a bypass commit after a multi-line quote or a continuation" {
+    assert_refused "$(printf '%s\n' 'echo "first git line' 'second line" && git commit --no-verify -m x')"
+    assert_refused "$(printf '%s\n' 'git status \' '  && git commit --no-verify -m x')"
+}
+
+@test "allows the real subagent_stop_sweep.sh run by path, piped or fed a here-string" {
+    sweep="$BATS_TEST_DIRNAME/../ai_clients/claude/hooks/subagent_stop_sweep.sh"
+    cp "$sweep" ./sweep_real.sh
+    assert_allowed 'bash sweep_real.sh <<<'"'"'{}'"'"
+    assert_allowed 'echo "{}" | bash sweep_real.sh | jq -r .hookSpecificOutput.additionalContext'
+}
+
 @test "allows echo \$(a | b) followed by more words and a nested \$((..))" {
     assert_allowed 'echo $(git log | head -1) $((1 + 2)) done; git status'
 }
