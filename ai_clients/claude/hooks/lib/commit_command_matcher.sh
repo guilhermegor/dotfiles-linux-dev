@@ -1854,22 +1854,24 @@ _expand_substitution() {
 # can scan the commits inside. A script is `bash|sh [flags] <file>.sh`, `. <file>`, `source <file>`
 # or a direct path (`./x.sh`, `sub/x`). A relative path resolves through the directory the command
 # starts in (DIR, default the working directory; DIR_OK=0 says it is unknown) moved by every
-# `cd` before it, and a script a `$(..)` after a `cd` runs is read the same way. One level only, no
-# recursion. A readable regular text file of at most 256 KiB is appended.
+# `cd` before it. The bodies of a `$(..)` or backtick after a `cd` are expanded the same way, so
+# that part recurses through nested bodies; a script file is read one level only, never its own
+# scripts. A readable regular file of at most 256 KiB is appended.
 # When a script path cannot be resolved (#1196) the text ends in a \036 separator byte instead,
 # which the guards that must not miss a hidden commit already refuse (gate_bypass_guard treats it
-# as a desync): a relative path whose directory is unknown, a file that does not exist after a `cd`
-# or in the `.`/source/direct shapes, or one that exists but cannot be read. Skipped (fail open,
-# nothing appended): syntax-only runs (`-n`), a path built from expansion (`$x`, a backtick, `~`),
-# a plain `bash x.sh` that does not exist with no `cd` before it, a binary, a directory, and an
-# oversized file. Heredoc bodies are KEPT here (the title guard reads a `-F-` heredoc title from
-# them); commit_inline_messages() drops them before parsing commands.
+# as a desync): a relative path whose directory is unknown, a file that exists but cannot be read
+# or is over 256 KiB, and a file that does not exist after a `cd`, in the `.`/source shape, or as a
+# direct `.sh`. Skipped (fail open, nothing appended): syntax-only runs (`-n`), a path built from
+# expansion (`$x`, a backtick, `~`), a missing plain `bash x.sh` or direct non-`.sh` path with no
+# `cd` before it (`make && ./build/app`), a file with a NUL in its first line (bash refuses it
+# too), and a directory. Heredoc bodies are KEPT here (the title guard reads a `-F-` heredoc title
+# from them); commit_inline_messages() drops them before parsing commands.
 commit_expand_script() {
     _EXPANDED="$1"
-    _XDIR="${2:-}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}"
+    _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}"
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     _expand_one() {
-        local file='' path w syntax_only=0 first="${_CMD_WORDS[0]:-}" shape=''
+        local file='' path w syntax_only=0 strict first="${_CMD_WORDS[0]:-}" shape=''
         case "$first" in
             # A cd that ends at a pipe or `&`, or follows a pipe, runs in a child shell: it moves nothing.
             cd | pushd | popd) ((_CMD_END & 96 || _CMD_PREV & 32)) || _expand_cd; return 0 ;;
@@ -1901,15 +1903,20 @@ commit_expand_script() {
             path="${_XDIR:+$_XDIR/}$file"
         fi
         if [[ ! -e "$path" ]]; then
-            [[ "$shape" == shell ]] && ((!_XDIR_CD)) || _expand_unresolved
+            # Missing is refused only where it can hide a script: after a cd, in the `.`/source shape,
+            # or for a `.sh`. A plain `bash x.sh` and a build output (`make && ./build/app`) stay allowed.
+            strict=1
+            [[ "$shape" == shell || ( "$shape" == direct && "$file" != *.sh ) ]] && strict=$_XDIR_CD
+            ((strict)) && _expand_unresolved
             return 0
         fi
         [[ -f "$path" ]] || return 0
         [[ -r "$path" ]] || { _expand_unresolved; return 0; }
-        # An executable run by path may be a binary: only text can hold a commit.
-        [[ "$shape" == shell ]] || LC_ALL=C grep -qI . "$path" || return 0
-        (($(wc -c < "$path") <= 262144)) || return 0
-        _EXPANDED+=$'\n'"$(cat "$path")"
+        # bash refuses a file only when a NUL sits in its first line (check_binary_file): a NUL later
+        # on does not stop it, so only that case is skipped as a binary.
+        head -n 1 "$path" | head -c 80 | LC_ALL=C grep -qaP '\x00' && return 0
+        (($(wc -c < "$path") <= 262144)) || { _expand_unresolved; return 0; }
+        _EXPANDED+=$'\n'"$(cat "$path" 2>/dev/null)"
     }
     _for_each_command "$1" _expand_one
     printf '%s' "$_EXPANDED"

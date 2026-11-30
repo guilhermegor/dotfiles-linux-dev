@@ -1032,6 +1032,7 @@ evil_script_tree() {
     assert_allowed 'cd sub; bash ok.sh'
     assert_allowed "cd $PWD/sub; bash ok.sh"
     assert_allowed 'b=$(cd sub; bash ok.sh)'
+    assert_allowed 'cd sub; cd ..; bash ok.sh'
     assert_allowed 'cd sub; echo hi'
     assert_allowed 'b=$(. ok.sh)'
     assert_allowed 'source ./ok.sh'
@@ -1049,4 +1050,24 @@ evil_script_tree() {
     assert_allowed '. "$f"'
     assert_allowed 'bash missing.sh'
     assert_allowed 'bash script.sh -c git'
+}
+
+@test "allows a build-then-run of a path that does not exist yet" {
+    evil_script_tree
+    assert_allowed 'make && ./build/app'
+    assert_allowed 'cmake --build b && b/bin/tool'
+    assert_allowed 'npm i && node_modules/.bin/x'
+    assert_refused 'cd sub; ./app'
+}
+
+@test "refuses a script bash would run past a NUL, and one over 256 KiB" {
+    printf '%s\n\0' 'git commit --no-verify -m x' > nul.sh
+    { echo 'git commit --no-verify -m x'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > big.sh
+    chmod +x nul.sh big.sh
+    assert_refused './nul.sh'
+    assert_refused '. ./nul.sh'
+    assert_refused 'bash nul.sh'
+    assert_refused './big.sh'
+    assert_refused '. ./big.sh'
+    assert_refused 'bash big.sh'
 }

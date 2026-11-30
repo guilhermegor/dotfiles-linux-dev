@@ -2536,10 +2536,49 @@ _expand_tree() {
     ln -s "$BATS_TEST_TMPDIR/other/deep" "$BATS_TEST_TMPDIR/lnk"
     run _expand 'cd lnk; cd ..; bash t.sh' "$BATS_TEST_TMPDIR"
     [[ "$output" == *MARK-TOP* && "$output" != *MARK-OTHER* && "$output" != *$'\036'* ]]
-    run _expand 'cd lnk; cd ..; bash t.sh'
+    run _expand 'cd lnk; cd ..; bash t.sh' rel
     [[ "$output" == *$'\036'* ]]
+    run _expand 'cd sub; cd .; bash s.sh' rel
+    [[ "$output" == *$'\036'* ]]
+}
+
+@test "commit_expand_script: with no DIR the base is the working directory, so cd .. resolves" {
+    _expand_tree
+    run _expand 'cd sub; cd ..; bash t.sh'
+    [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
     run _expand 'cd sub; cd .; bash s.sh'
-    [[ "$output" == *$'\036'* ]]
+    [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
+}
+
+@test "commit_expand_script: a missing direct path is refused after a cd or when it is a .sh" {
+    _expand_tree
+    for c in 'make && ./build/app' 'cmake --build b && b/bin/tool' 'npm i && node_modules/.bin/x'; do
+        run _expand "$c"
+        [ "$output" = "$c" ] || { echo "refused a build-then-run: $c"; return 1; }
+    done
+    for c in './gone.sh' 'cd sub; ./gone' 'cd sub; ./app'; do
+        run _expand "$c"
+        [[ "$output" == *$'\036' ]] || { echo "not refused: $c"; return 1; }
+    done
+}
+
+@test "commit_expand_script: a file bash would still run is never skipped as binary or as too big" {
+    _expand_tree
+    printf '%s\n\0' 'echo MARK-NUL' > "$BATS_TEST_TMPDIR/nul.sh"
+    { echo 'echo MARK-BIG'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > "$BATS_TEST_TMPDIR/big.sh"
+    chmod +x "$BATS_TEST_TMPDIR/nul.sh" "$BATS_TEST_TMPDIR/big.sh"
+    for c in './nul.sh' '. ./nul.sh' 'bash nul.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-NUL* && "$output" != *$'\036'* ]] || { echo "NUL file skipped: $c"; return 1; }
+    done
+    for c in './big.sh' '. ./big.sh' 'bash big.sh'; do
+        run _expand "$c"
+        [[ "$output" == *$'\036' && "$output" != *MARK-BIG* ]] || { echo "oversized not refused: $c"; return 1; }
+    done
+    printf '\0abc\n' > "$BATS_TEST_TMPDIR/bin.dat"
+    chmod +x "$BATS_TEST_TMPDIR/bin.dat"
+    run _expand './bin.dat'
+    [ "$output" = './bin.dat' ]
 }
 
 @test "commit_expand_script: a cd in a pipeline or in the background does not move the shell" {
