@@ -1188,6 +1188,27 @@ swapped_script_tree() {
     assert_allowed 'set -P; cd real/deep; cd ..; cd ..; bash x.sh'
 }
 
+@test "#1199: set -P with a physical lookup that fails now makes the directory unknown" {
+    mkdir -p real/deep
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > real/x.sh
+    assert_refused 'set -P; cd lnk2 && cd ..; bash x.sh'
+    assert_refused 'set -P; ln -s real/deep lnk2 && cd lnk2 && cd ..; bash x.sh'
+    assert_allowed 'set -P; mkdir r && cd r && bash install.sh'
+}
+
+@test "#1199: set +P and set +o physical switch the physical resolution back off" {
+    mkdir -p real/deep
+    ln -s real/deep lnk
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > real/x.sh
+    assert_allowed 'set -P; set +P; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -P; set +o physical; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set +o physical; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -P; cd lnk; set +P; cd ..; bash x.sh'
+    assert_refused 'set -P; cd lnk; cd ..; bash x.sh'
+}
+
 @test "#1199: a slash-less source reads the file bash finds on PATH first" {
     mkdir -p bin
     printf '%s\n' 'git commit --no-verify -m x' > bin/pathy.sh

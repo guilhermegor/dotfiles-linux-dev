@@ -1810,8 +1810,14 @@ _expand_cd() {
         return 0
     elif [[ "$target" == /* ]]; then
         dest="$target"
-        ((_XPHYS)) && dest="$(CDPATH='' cd -P -- "$target" 2>/dev/null && pwd -P)"
-        [[ -n "$dest" ]] || dest="$target"
+        if ((_XPHYS)); then
+            dest="$(CDPATH='' cd -P -- "$target" 2>/dev/null && pwd -P)"
+            if [[ -z "$dest" ]]; then
+                # Not resolvable now, and bash will resolve it physically later: lexical is no answer.
+                [[ "/$target/" == *'/../'* ]] && { _XDIR_OK=0 _XPEND=0; return 0; }
+                dest="$target"
+            fi
+        fi
     elif ((_XDIR_OK)); then
         if [[ "$_XDIR" == /* ]]; then
             _ccw_fold "$_XDIR/$target"   # bash's default cd -L folds `..` lexically, never through a link
@@ -1819,7 +1825,8 @@ _expand_cd() {
             # After `set -P` the shell follows the physical parent of a linked directory instead.
             if ((_XPHYS)); then
                 _CCW_FOLDED="$(CDPATH='' cd -P -- "$_XDIR" 2>/dev/null && cd -P -- "$target" 2>/dev/null && pwd -P)"
-                [[ -n "$_CCW_FOLDED" ]] && dest="$_CCW_FOLDED"
+                if [[ -n "$_CCW_FOLDED" ]]; then dest="$_CCW_FOLDED"
+                elif [[ "/$target/" == *'/../'* ]]; then _XDIR_OK=0 _XPEND=0; return 0; fi
             fi
         else
             _XDIR="${_XDIR:+$_XDIR/}$target"
@@ -2018,8 +2025,21 @@ commit_expand_script() {
         [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' sourcepath '* && " ${_CMD_WORDS[*]} " == *' -u '* ]] && _XSRCPATH=0
         # `set -P` and `set -o physical` make `cd ..` follow the physical parent of a linked directory.
         if [[ "$first" == set ]]; then
+            local swarg=''
             for w in "${_CMD_WORDS[@]:1}"; do
-                [[ "$w" == -*P* || "$w" == physical ]] && _XPHYS=1
+                if [[ "$swarg" == -o || "$swarg" == +o ]]; then
+                    [[ "$w" == physical ]] && { [[ "$swarg" == -o ]] && _XPHYS=1 || _XPHYS=0; }
+                    swarg=''
+                    continue
+                fi
+                swarg=''
+                case "$w" in
+                    -o | +o) swarg="$w" ;;
+                    --) break ;;
+                    --*) ;;
+                    -[a-zA-Z]*) [[ "$w" == *P* ]] && _XPHYS=1 ;;
+                    +[a-zA-Z]*) [[ "$w" == *P* ]] && _XPHYS=0 ;;
+                esac
             done
         fi
         case "$first" in
