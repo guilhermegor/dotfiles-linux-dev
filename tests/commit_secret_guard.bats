@@ -240,3 +240,114 @@ run_guard() {
         [[ "$output" != *"an expansion"* ]]
     done
 }
+
+@test "#1179: a cd before the commit scans the directory it moves into, not the cwd" {
+    local elsewhere
+    elsewhere="$(mktemp -d)"
+    cd "$elsewhere"
+    run run_guard "cd '$TEST_TMP' && git commit -m wip"
+    cd "$TEST_TMP"
+    rm -rf "$elsewhere"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"appear to contain a secret"* ]]
+}
+
+@test "#1179 review: each unresolved reason prints its own Cause sentence" {
+    local c cause
+    while IFS='|' read -r cause c; do
+        run run_guard "$c"
+        [ "$status" -eq 2 ] || { echo "$c -> $status"; return 1; }
+        [[ "$output" == *"Cause: $cause"* ]] || { echo "$c -> $output"; return 1; }
+    done <<'CASES'
+GIT_WORK_TREE / --work-tree / core.worktree|GIT_WORK_TREE=/w git commit -m wip
+GIT_INDEX_FILE makes the commit|GIT_INDEX_FILE=/i git commit -m wip
+GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE is exported|export GIT_INDEX_FILE=/i && git commit -m wip
+a cd (or pushd / popd) before the commit|cd /missing; git commit -m wip
+the command holds several commits|git commit -m a && git -C /o commit -m b
+CASES
+}
+
+@test "#1179 review: a published directory that is no repository blocks, it does not skip the scan" {
+    run run_guard "git -C /nonexistent-1179-dir commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"cannot tell which repository"* ]]
+}
+
+run_guard_in() {
+    jq -nc --arg cmd "$2" --arg cwd "$1" '{tool_name: "Bash", cwd: $cwd, tool_input: {command: $cmd}}' | "$GUARD"
+}
+
+@test "#1179 round 2: the missing-directory block names the path and its Cause" {
+    run run_guard "git -C /nonexistent-1179-dir commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: the directory this commit was read to run in is not a git repository"* ]]
+    [[ "$output" == *"/nonexistent-1179-dir"* ]]
+}
+
+@test "#1179 round 2: bootstrap one-liners into a directory that does not exist yet stay blocked" {
+    # mkdir -p and git init both succeed on a directory that already holds staged work, so a
+    # commit after them cannot be assumed to have nothing to scan
+    # sent WITH a payload cwd: without one a relative directory blocks as `nocwd` and never reaches `missing`
+    run run_guard_in "$TEST_TMP" "git init -q x1179 && git -C x1179 commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: the directory this commit was read to run in"* ]]
+    [[ "$output" == *"x1179"* ]]
+    # the mkdir && cd form blocks too, but as an unreadable cd: a cd after another command of its list
+    # may have been skipped, so it never gets as far as `missing`
+    run run_guard_in "$TEST_TMP" "mkdir x1179 && cd x1179 && git init -q && git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: a cd (or pushd / popd) before the commit"* ]]
+}
+
+@test "#1179 round 2: chroot and pushd have their own rows in the Cause table" {
+    run run_guard "chroot /jail git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: sudo -R / --chroot runs git inside a jail"* ]]
+    run run_guard "pushd /a && git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: a cd (or pushd / popd) before the commit"* ]]
+}
+
+@test "#1179 round 2: the scan runs in the payload cwd, not the hook process cwd" {
+    local elsewhere
+    elsewhere="$(mktemp -d)"
+    cd "$elsewhere"
+    run run_guard_in "$TEST_TMP" "git commit -m wip"
+    cd "$TEST_TMP"
+    rm -rf "$elsewhere"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"appear to contain a secret"* ]]
+}
+
+@test "#1179 round 2: a relative directory from a cd resolves against the payload cwd" {
+    local elsewhere
+    mkdir "$TEST_TMP/sub"
+    git -C "$TEST_TMP/sub" init -q -b main
+    # the fixture key is assembled so this test file carries no token literal of its own
+    printf 'aws_key = "%s%s"\n' AKIA ABCDEFGHIJKLMNOP > "$TEST_TMP/sub/s.txt"
+    git -C "$TEST_TMP/sub" add s.txt
+    git -C "$TEST_TMP" reset -q secret.txt
+    elsewhere="$(mktemp -d)"
+    cd "$elsewhere"
+    run run_guard_in "$TEST_TMP" "cd sub && git commit -m wip"
+    cd "$TEST_TMP"
+    rm -rf "$elsewhere"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"appear to contain a secret"* ]]
+}
+
+@test "#1179 round 2: a relative directory with no payload cwd is unresolved" {
+    run run_guard "cd sub && git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: the commit's directory is relative"* ]]
+}
+
+@test "#1179 round 4: stray and sourced have their own Cause sentences" {
+    run run_guard "git help commit && git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: a word commit sits in a command this guard does not read as a commit"* ]]
+    run run_guard "source ./e && git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: a sourced file or eval string can change the directory or the environment"* ]]
+    [[ "$output" != *"is exported"* ]]
+}

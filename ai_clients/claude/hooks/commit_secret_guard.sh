@@ -56,9 +56,19 @@ PLACEHOLDER_RE='(process\.env|os\.environ|getenv|env\[|\$\{|\{\{|your[_-]|change
 # commit` stages into ../other, so an unqualified scan here would both miss that repo's secrets
 # and block on unrelated staged content of our own. COMMIT_COMMAND_GIT_DIR is set by the matcher
 # on a successful match, and is empty for the ordinary same-directory commit.
+#
+# "The cwd" is the one the hook payload reports (`.cwd`, HOOK_CWD): the harness resets the shell's
+# directory between calls, so the hook process's own cwd is not the directory the command runs from.
+# A relative directory (`cd sub && git commit`) resolves against it; with no payload cwd it cannot be
+# placed, and main blocks it instead (#1179).
+HOOK_CWD=""
 scan_git() {
-    if [[ -n "$COMMIT_COMMAND_GIT_DIR" ]]; then
-        git -C "$COMMIT_COMMAND_GIT_DIR" "$@"
+    local dir="$COMMIT_COMMAND_GIT_DIR"
+    if [[ -n "$dir" && "$dir" != /* && -n "$HOOK_CWD" ]]; then dir="${HOOK_CWD%/}/$dir"; fi
+    if [[ -n "$dir" ]]; then
+        git -C "$dir" "$@"
+    elif [[ -n "$HOOK_CWD" ]]; then
+        git -C "$HOOK_CWD" "$@"
     else
         git "$@"
     fi
@@ -73,6 +83,8 @@ main() {
 
     command="$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null)"
     [[ -n "$command" ]] || exit 0
+    HOOK_CWD="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
+    [[ -d "$HOOK_CWD" ]] || HOOK_CWD=""
 
     # Only act on an actual `git commit`. Every accepted spelling — and the per-segment anchor
     # that keeps a mere *mention* of "git commit" from tripping this — lives in the shared
@@ -86,7 +98,21 @@ main() {
         block_unresolved "$command"
     fi
 
-    scan_git rev-parse --show-toplevel >/dev/null 2>&1 || exit 0
+    # A directory the matcher NAMED that is no repository (a cd or -C into a missing path) cannot be
+    # scanned, and skipping the scan would let a commit that runs elsewhere through: fail closed (#1179).
+    # Only the cwd itself may be a non-repository without blocking, as before.
+    if [[ -n "$COMMIT_COMMAND_GIT_DIR" && "$COMMIT_COMMAND_GIT_DIR" != /* && -z "$HOOK_CWD" ]]; then
+        COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=nocwd
+        block_unresolved "$command"
+    fi
+    if ! scan_git rev-parse --show-toplevel >/dev/null 2>&1; then
+        [[ -n "$COMMIT_COMMAND_GIT_DIR" ]] || exit 0
+        # the path stays set: the message names it. `mkdir x && cd x && git init && git commit` blocks
+        # too, on purpose: mkdir -p and git init also succeed on a directory that already holds staged
+        # work, so the commit cannot be assumed to have nothing to scan.
+        COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=missing
+        block_unresolved "$command"
+    fi
 
     # `git commit -a`/`--all` also commits tracked-but-unstaged changes, which are not in
     # `git diff --cached`. Detect the flag and widen the scan to `git diff HEAD` in that case.
@@ -182,6 +208,53 @@ block_unresolved() {
                 echo "Cause: the commit runs inside a \$(...) or \`...\` substitution, so a cd or env -C before"
                 echo "it may change its repository, and this guard cannot tell which one. Run"
                 echo "git -C /path commit ... as a command of its own, then re-run the SAME commit. $bypass"
+                ;;
+            worktree)
+                echo "Cause: GIT_WORK_TREE / --work-tree / core.worktree makes git read the commit's files from"
+                echo "another tree than the repository's own, so a scan of the repository would miss them."
+                echo "Run the commit without it, then re-run the SAME commit. $bypass"
+                ;;
+            index)
+                echo "Cause: GIT_INDEX_FILE makes the commit take its content from another index than the"
+                echo "default one, which is the only one this guard can scan. Run the commit without it,"
+                echo "then re-run the SAME commit. $bypass"
+                ;;
+            cd)
+                echo "Cause: a cd (or pushd / popd) before the commit, or one next to a pipe, ||, & or inside"
+                echo "if / case / a function, so the directory the commit runs in cannot be read statically."
+                echo "Use git -C /absolute/path commit ... and drop the cd, then re-run the SAME commit. $bypass"
+                ;;
+            env)
+                echo "Cause: GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE is exported before the commit, so it may"
+                echo "target another repository, tree or index. Run the commit without them, then re-run the"
+                echo "SAME commit. $bypass"
+                ;;
+            missing)
+                echo "Cause: the directory this commit was read to run in is not a git repository (or does"
+                echo "not exist): ${COMMIT_COMMAND_GIT_DIR}"
+                echo "Nothing can be scanned there, and a skipped scan would let the commit through wherever"
+                echo "it really runs. Check the path (a repository created in the same command, as in"
+                echo "mkdir x && cd x && git init && git commit, is not scanned either), then re-run the"
+                echo "SAME commit. $bypass"
+                ;;
+            nocwd)
+                echo "Cause: the commit's directory is relative (${COMMIT_COMMAND_GIT_DIR}) and the hook payload"
+                echo "carries no cwd to resolve it against. Use an absolute path (git -C /absolute/path commit"
+                echo "...), then re-run the SAME commit. $bypass"
+                ;;
+            stray)
+                echo "Cause: a word commit sits in a command this guard does not read as a commit (git help"
+                echo "commit, echo commit, a spelling it cannot place), so it cannot rule out a second commit"
+                echo "that runs somewhere else. Run that command on its own, then re-run the SAME commit. $bypass"
+                ;;
+            sourced)
+                echo "Cause: a sourced file or eval string can change the directory or the environment before"
+                echo "the commit, and this guard cannot read it. Run the source / eval as its own command, then"
+                echo "the commit with git -C /absolute/path commit ... . $bypass"
+                ;;
+            multiple)
+                echo "Cause: the command holds several commits that target different repositories, and only one"
+                echo "answer can be scanned. Run each commit as its own command, then re-run. $bypass"
                 ;;
             *)
                 echo "Cause: an expansion (\$VAR, \$(...), a glob) in the target path cannot be resolved"

@@ -74,6 +74,15 @@ _ccm_wflags() {
     _CCM_WF=$f
 }
 
+# _ccm_escaped_at INDEX
+# True when the character at INDEX of the tokenizer's `segment` is escaped: an odd run of backslashes
+# right before it. `log\&&` is the word `log&` and a lone `&`, not an `&&` (#1179).
+_ccm_escaped_at() {
+    local j=$1 n=0
+    while ((j > 0)) && [[ "${segment:j-1:1}" == "\\" ]]; do n=$((n + 1)); j=$((j - 1)); done
+    ((n % 2))
+}
+
 # _tokenize_segment SEGMENT
 # Split SEGMENT into the global array `_SEGMENT_WORDS`, keeping quoted runs as single tokens so
 # `git -C '/tmp/repo with spaces' commit` reads as four words, not six.
@@ -155,13 +164,23 @@ _tokenize_segment() {
             # flag, not the word text: a quoted `'a>'|x` is a real pipe.
             [[ "$char" == '|' ]] && ((prev_gt)) && _SEGMENT_SOFT+=("${#_SEGMENT_WORDS[@]}")
             _SEGMENT_WORDS+=("$_BOUNDARY")
-            _SEGMENT_QLEAD+=(0)
+            # The boundary's own flag word (#1179): 32 a single `|`, 256 a `|` of `||`, 64 a lone `&`, 128 a
+            # `&` of `&&`, 0 any other. A pipe or a background job runs its left side in a subshell, and
+            # `&&` / `||` make the right side conditional, so a `cd` next to one is not a plain move.
+            if [[ "$char" == '|' ]]; then
+                if [[ "${segment:i+1:1}" == '|' ]] || { ((i > 0)) && [[ "${segment:i-1:1}" == '|' ]] && ! _ccm_escaped_at $((i - 1)); }; then _SEGMENT_QLEAD+=(256)
+                else _SEGMENT_QLEAD+=(32); fi
+            elif [[ "$char" == '&' ]]; then
+                if [[ "${segment:i+1:1}" == '&' ]] || { ((i > 0)) && [[ "${segment:i-1:1}" == '&' ]] && ! _ccm_escaped_at $((i - 1)); }; then _SEGMENT_QLEAD+=(128)
+                elif ((i > 0)) && [[ "${segment:i-1:1}" == '|' ]] && ! _ccm_escaped_at $((i - 1)); then _SEGMENT_QLEAD+=(32)   # the & of `|&`
+                else _SEGMENT_QLEAD+=(64); fi
+            else _SEGMENT_QLEAD+=(0); fi
         elif [[ -n "$split" && "$char" == ')' ]] && ((!sd && !sbt && !pd)); then
             # An unquoted `)` ends a command too (#1177): `(git commit -m x)`, `case x in p) git commit`,
             # `f() { git commit; }`. `;;` is already a boundary run. Segment mode never sees it.
             ((started)) && { _ccm_wflags; _SEGMENT_WORDS+=("$current"); _SEGMENT_QLEAD+=("$_CCM_WF"); current=''; started=0; qlead=0; curq=0 wexp=0 wuq=0 ldpos=-1 qfirst=-1; }
             _SEGMENT_WORDS+=("$_BOUNDARY")
-            _SEGMENT_QLEAD+=(0)
+            _SEGMENT_QLEAD+=(16)   # a `)` boundary (#1179): closes a subshell, so a `cd` inside it ends there
         elif [[ -z "$literal" && "$char" == [\<\>] ]] && ((started && !prev_gt && !prev_lt)) \
              && { ((curq)) || [[ ! "$current" =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})$ ]]; }; then
             # A redirect glued to the word before it (`git>f commit`, #1173): that word ends here, unless
@@ -351,6 +370,7 @@ _ccm_wrapper_spec() {
         taskset | chrt) _CCM_WVALS='' _CCM_WNPOS=1 ;;   # the CPU mask / the priority
         flock) _CCM_WVALS=' -w -E -c --timeout --conflict-exit-code --command ' _CCM_WNPOS=1 ;;   # the lock file
         strace) _CCM_WVALS=' -o -e -p -P -s -u -E -a -b -S -U -X -O -I --output --trace --attach --string-limit --user --env --signal --abbrev --status --inject --fault ' ;;
+        chroot) _CCM_WVALS=' --userspec --groups ' _CCM_WNPOS=1 ;;   # the new root
         setsid | command | builtin | nohup | coproc) _CCM_WVALS='' ;;
         *) return 1 ;;
     esac
@@ -372,7 +392,7 @@ _ccm_wrapper_spec() {
 _skip_prefix() {
     local i=$1 w vals wrap='' wseen=0 pending=0 popt='' popt_i=-1 npos=0 rest
     _CCM_QUERY=0 _CCM_WDIR='' _CCM_WDIR_BAD=0 _CCM_SPLIT_IDX=-1 _CCM_SPLIT_VAL='' _CCM_SPLIT_OPT=-1
-    _CCM_PFX_EXP=0 _CCM_GITDIR_SET=0 _CCM_CHROOT=0 _CCM_WBASE='' _CCM_WBASE_BAD=0
+    _CCM_PFX_EXP=0 _CCM_GITDIR_SET=0 _CCM_CHROOT=0 _CCM_WBASE='' _CCM_WBASE_BAD=0 _CCM_WTREE=0 _CCM_INDEX=0
     # Bounded by the array, not by an empty word: an option's value may be '' (`env -S ''`)
     while ((i < ${#_CMD_WORDS[@]})); do
         w="${_CMD_WORDS[i]}"
@@ -411,6 +431,9 @@ _skip_prefix() {
         wrap=''
         if [[ "$w" =~ $_CCM_ASSIGN_RE || "$w" =~ ^([0-9]+-?|-)$ ]]; then
             [[ "$w" == GIT_DIR=* ]] && _ccm_note_gitdir "${w#GIT_DIR=}"
+            [[ "$w" == GIT_DIR+=* ]] && _ccm_note_gitdir "${w#GIT_DIR+=}"
+            [[ "$w" == GIT_WORK_TREE=* || "$w" == GIT_WORK_TREE+=* ]] && _CCM_WTREE=1   # the commit reads its files from that tree (#1179)
+            [[ "$w" == GIT_INDEX_FILE=* || "$w" == GIT_INDEX_FILE+=* ]] && _CCM_INDEX=1   # and commits whatever that index holds
             i=$((i + 1))
             continue
         fi
@@ -423,6 +446,7 @@ _skip_prefix() {
         _ccm_wrapper_spec "${w##*/}" || break
         vals="$_CCM_WVALS" npos=$_CCM_WNPOS
         wrap="${w##*/}" wseen=1
+        [[ "$wrap" == chroot ]] && _CCM_CHROOT=1   # its paths are the jail's, not the host's (#1179)
         _CCM_WBASE="$_CCM_WDIR" _CCM_WBASE_BAD=$_CCM_WDIR_BAD
         i=$((i + 1))
     done
@@ -548,6 +572,7 @@ _words_invoke_commit_once() {
         elif [[ "${words[i]:-}" != -* ]]; then break; fi
         flag="${words[i]}"
         [[ "$flag" == --git-dir=* ]] && _ccm_note_gitdir "${flag#--git-dir=}"
+        [[ "$flag" == --work-tree || "$flag" == --work-tree=* ]] && _CCM_WTREE=1
         i=$((i + 1))
         if [[ "$_GIT_VALUE_FLAGS" == *" $flag "* ]]; then
             # a redirection may sit between the option and its value: `git -C > f /tmp commit`
@@ -560,6 +585,7 @@ _words_invoke_commit_once() {
                 dir="$_CCM_STEP" dir_bad=$_CCM_STEPBAD
             fi
             [[ "$flag" == "--git-dir" ]] && _ccm_note_gitdir "${words[i]:-}"
+            [[ "$flag" == "-c" && "${words[i],,}" == core.worktree* ]] && _CCM_WTREE=1
             i=$((i + 1))
         fi
     done
@@ -583,6 +609,8 @@ _words_invoke_commit_once() {
     if ((_CCM_PFX_EXP)); then dir='' unres=1 reason=prefix; fi
     ((_CCM_GITDIR_SET)) && dir='' unres=1 reason=gitdir
     ((_CCM_CHROOT)) && dir='' unres=1 reason=chroot
+    ((_CCM_INDEX)) && dir='' unres=1 reason=index
+    ((_CCM_WTREE)) && dir='' unres=1 reason=worktree
     COMMIT_COMMAND_GIT_DIR="$dir"
     # shellcheck disable=SC2034  # read by the hooks that source this file
     COMMIT_COMMAND_GIT_DIR_UNRESOLVED=$unres
@@ -827,6 +855,367 @@ _unwrap_scan() {
     _CCM_UNWRAPPED="$out"
 }
 
+# --- where the commit really runs: cd, subshells, exported git variables (#1179) --------------------
+#
+# The directory a commit lands in is the shell's working directory when it runs, moved by every `cd`
+# before it, undone when a `( .. )` subshell ends, and overridden by exported `GIT_*` variables. The
+# walk below reads the commands in order and keeps that state. Anything it cannot read for certain
+# (`cd -`, an expanded path, a `cd` inside `if` / `case` / a function or next to `|`, `||`, `&`)
+# leaves the directory unknown, and a commit after it is unresolved.
+
+# Boundary flags kept in `_SEGMENT_QLEAD` for a boundary word (a word's own flags use bits 1, 2, 4 and 8,
+# see _ccm_wflags, so these cannot collide): 16 a `)`, 32 a single `|` (pipe), 64 a lone `&`
+# (background), 128 either `&` of `&&`, 256 either `|` of `||`; 0 for `;` and a newline. A reader only
+# looks at them through _CMD_END (what ended this command) and _CMD_PREV (what ended the one before).
+
+# The walk keeps a stack of open `( .. )` subshells and `{ .. }` groups. A frame holds the state to go
+# back to: cwd, whether it is unknown, whether a cd made it tentative, and whether the group is a
+# pipeline element (it then runs in a subshell).
+# _ccw_push KIND SUBSHELL FUNCTION: open a frame (KIND p subshell, g group) on the current state. A
+# FUNCTION frame is a function body: its commands run later, wherever the function is called.
+_ccw_push() {
+    _CCW_FK+=("$1") _CCW_FC+=("$_CCW_CWD") _CCW_FB+=("$_CCW_BAD") _CCW_FT+=("$_CCW_TENT") _CCW_FS+=("$2") _CCW_FF+=("${3:-0}")
+    ((${3:-0})) && _CCW_FUNC=$((_CCW_FUNC + 1))
+    return 0
+}
+
+# _ccw_pop KIND FORCE: close the top frame. A frame of the other kind is a stack the walk cannot keep
+# straight (a `case` pattern `)`, a stray `}`): that is DESYNC, and a commit is then unresolved. A
+# subshell restores the state it was opened on; a group only when FORCE or it was a pipeline element.
+_ccw_pop() {
+    local n=${#_CCW_FK[@]}
+    if ((!n)); then
+        ((_CCW_CDEPTH || _CCW_FUNC)) || _CCW_DESYNC=1   # `f()` and a case pattern leave a `)` with nothing open
+        return 0
+    fi
+    n=$((n - 1))
+    ((_CCW_FF[n])) && _CCW_FUNC=$((_CCW_FUNC - 1))
+    if [[ "${_CCW_FK[n]}" != "$1" ]]; then
+        _CCW_DESYNC=1
+    elif [[ "$1" == p ]] || (($2 || _CCW_FS[n])); then
+        _CCW_CWD="${_CCW_FC[n]}" _CCW_BAD="${_CCW_FB[n]}" _CCW_TENT="${_CCW_FT[n]}"
+    fi
+    _CCW_FK=("${_CCW_FK[@]:0:n}") _CCW_FC=("${_CCW_FC[@]:0:n}") _CCW_FB=("${_CCW_FB[@]:0:n}")
+    _CCW_FT=("${_CCW_FT[@]:0:n}") _CCW_FS=("${_CCW_FS[@]:0:n}") _CCW_FF=("${_CCW_FF[@]:0:n}")
+}
+
+
+# _ccw_fold PATH: PATH with its `.` and `..` segments folded lexically into `_CCW_FOLDED`. That is where
+# bash's default `cd -L` stands: `cd /safe/link/..` is /safe, whatever the link points to.
+_ccw_fold() {
+    local -a out=()
+    local rest="$1/" p n
+    while [[ -n "$rest" ]]; do
+        p="${rest%%/*}"
+        rest="${rest#*/}"
+        case "$p" in
+            '' | .) ;;
+            ..) n=${#out[@]}; ((n)) && out=("${out[@]:0:n - 1}") ;;
+            *) out+=("$p") ;;
+        esac
+    done
+    local IFS=/
+    printf -v _CCW_FOLDED '/%s' "${out[*]:-}"   # not $(..): it would strip a trailing newline
+}
+
+# _ccw_cd: the current `_CMD_WORDS` is a `cd`. Its effect is certain only when it runs in the shell the
+# commit runs in, is not conditional, and bash can say where it lands. A cd that does not lead into the
+# commit through `&&` is TENTATIVE (it may have failed, and the next list runs anyway): _ccw_note taints
+# the walk when the next list starts.
+_ccw_cd() {
+    local k op step i
+    local -a opidx=()
+    _CCW_SEEN=1
+    # a pipe on either side, a background job on its left, a conditional position, a compound command
+    # a `!` in front inverts it: `! cd /r && git commit` commits only when the cd FAILED
+    if ((_CCW_REDEF || _CCW_NEG || _CCW_CDEPTH || _CCW_FUNC || (_CMD_PREV & 288) || (_CMD_END & 96))); then _CCW_BAD=1; return 0; fi
+    if (((_CMD_PREV & 128) && !_CCW_LISTPURE)); then _CCW_BAD=1; return 0; fi
+    # the operands: every word after `cd` that is no redirection (`>/dev/null`, `2>&1`, `&>f`)
+    i=1
+    while ((i < ${#_CMD_WORDS[@]})); do
+        if _redir_len "$i"; then i=$((i + _CCM_RLEN)); else opidx+=("$i"); i=$((i + 1)); fi
+    done
+    k=0
+    [[ "${_CMD_WORDS[${opidx[0]:-0}]:-}" == -- ]] && k=1
+    if ((${#opidx[@]} != k + 1)) || [[ "${_CMD_WORDS[${opidx[k]}]}" == -* ]]; then _CCW_BAD=1; return 0; fi
+    k="${opidx[k]}"
+    _ccm_dir_word "${_CMD_WORDS[k]}" "$k"
+    if ((_CCM_DIRBAD)); then _CCW_BAD=1; return 0; fi
+    op="$_CCM_DIRW"
+    # CDPATH redirects a relative operand that is not `./x`, `../x`, `.` or `..`
+    if [[ "$op" != /* && "$op" != ./* && "$op" != ../* && "$op" != . && "$op" != .. ]] \
+        && { [[ -n "${CDPATH:-}" ]] || ((_CCW_CDPATH)); }; then _CCW_BAD=1; return 0; fi
+    _ccm_step "$_CCW_CWD" "$_CCW_BAD"
+    step="$_CCM_STEP"
+    if [[ "/$step/" == *'/./'* || "/$step/" == *'/../'* ]]; then
+        # under `set -P` links resolve first, so a `..` is no longer lexical
+        if ((_CCW_PHYSICAL)) || [[ "$step" != /* ]]; then _CCW_BAD=1; return 0; fi
+        _ccw_fold "$step"
+        step="$_CCW_FOLDED"
+    fi
+    _CCW_CWD="$step" _CCW_BAD=$_CCM_STEPBAD _CCW_TENT=1
+    # `cd X || exit`: a failed cd ends the list, so what follows `||` decides
+    if ((_CMD_END & 256)); then _CCW_ORGUARD=1; fi
+}
+
+# _ccw_commit: the current `_CMD_WORDS` is a commit. Compose its directory with the walk's, and merge
+# it into the answer for the whole command: a second commit that disagrees makes it unresolved.
+_ccw_commit() {
+    local dir="$COMMIT_COMMAND_GIT_DIR" unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
+    if ((!unres && _CCW_ENV)); then unres=1 reason=env; fi
+    if ((!unres && _CCW_SRC)); then unres=1 reason=sourced; fi
+    if ((!unres && _CCW_STICKY)) && [[ "$dir" != /* ]]; then unres=1 reason=cd; fi
+    # an absolute `-C` makes the working directory irrelevant: only a lost walk matters then
+    if ((!unres && _CCW_DESYNC && _CCW_HASCD)); then unres=1 reason=cd; fi
+    if ((!unres && _CCW_BAD)) && [[ "$dir" != /* ]]; then unres=1 reason=cd; fi
+    # a function or loop body runs later than its place in the text, maybe after a later cd
+    if ((!unres && _CCW_HASCD && (_CCW_FUNC || _CCW_LOOP))); then unres=1 reason=cd; fi
+    if ((unres)); then dir=''
+    elif [[ -z "$dir" ]]; then dir="$_CCW_CWD"
+    elif [[ "$dir" != /* && -n "$_CCW_CWD" ]]; then dir="${_CCW_CWD%/}/$dir"; fi
+    if ((_CCW_N == 0)); then
+        _CCW_DIR="$dir" _CCW_UNRES=$unres _CCW_REASON="$reason"
+    elif ((unres || _CCW_UNRES)); then
+        _CCW_DIR='' _CCW_UNRES=1
+        [[ -n "$_CCW_REASON" ]] || _CCW_REASON="$reason"
+    elif [[ "$dir" != "$_CCW_DIR" ]]; then
+        _CCW_DIR='' _CCW_UNRES=1 _CCW_REASON=multiple
+    fi
+    _CCW_N=$((_CCW_N + 1))
+}
+
+# _ccw_keyword WORD: compound-command bookkeeping for a command's first word.
+_ccw_keyword() {
+    case "$1" in
+        '!') _CCW_NEG=1 ;;
+        '{') _ccw_push g $((_CMD_PREV & 32 ? 1 : 0)) "$_CCW_FPEND"; _CCW_FPEND=0 ;;
+        '}') _ccw_pop g $((_CMD_END & 96 ? 1 : 0)) ;;
+        if) _CCW_CDEPTH=$((_CCW_CDEPTH + 1)) ;;
+        while | until | for | select) _CCW_CDEPTH=$((_CCW_CDEPTH + 1)) _CCW_LOOP=$((_CCW_LOOP + 1)) ;;
+        case)
+            ((${#_CCW_FK[@]})) && _CCW_DESYNC=1   # its patterns' `)` would pop an open subshell
+            _CCW_CDEPTH=$((_CCW_CDEPTH + 1)) _CCW_CASE=$((_CCW_CASE + 1)) ;;
+        function) _CCW_FPEND=1 ;;   # the next group is the function's body
+    esac
+    # the closers are tested apart: `esac)` and `fi)` are not valid case patterns
+    if [[ "$1" == "fi" || "$1" == "done" || "$1" == "esac" ]] && ((_CCW_CDEPTH)); then _CCW_CDEPTH=$((_CCW_CDEPTH - 1)); fi
+    if [[ "$1" == "done" ]] && ((_CCW_LOOP)); then _CCW_LOOP=$((_CCW_LOOP - 1)); fi
+    if [[ "$1" == "esac" ]] && ((_CCW_CASE)); then _CCW_CASE=$((_CCW_CASE - 1)); fi
+    return 0
+}
+
+# _ccw_redefines FIRST: from the TOKENIZED words of this command (quotes already read by the tokenizer,
+# so a message that says `cd() edge` is one quoted word and defines nothing), sets `_CCW_REDEF` when it
+# redefines cd, pushd, popd or exit: `cd() {`, `cd () {`, `function cd`, `alias cd=..`, `enable -n`. From
+# here on every cd and `|| exit` is unreadable. A definition after the cd cannot move it, and a function
+# body defined earlier that cds is already a sticky taint.
+_ccw_redefines() {
+    local w names='^(cd|pushd|popd|exit)'
+    case "$1" in
+        function) [[ "${_CMD_WORDS[1]:-}" =~ ${names}([[:space:]]|\(|$) ]] && _CCW_REDEF=1 ;;
+        alias) for w in "${_CMD_WORDS[@]:1}"; do [[ "$w" =~ ${names}= ]] && _CCW_REDEF=1; done ;;
+        # any flag: -n disables a builtin, -f loads a replacement, -d removes one; plain `enable cd` is fine
+        enable) for w in "${_CMD_WORDS[@]:1}"; do [[ "$w" == -* ]] && _CCW_REDEF=1; done ;;
+        cd | pushd | popd | exit) [[ "${_CMD_WORDS[1]:-}" == '(' ]] && _CCW_REDEF=1 ;;   # `cd () {`
+        *) [[ "$1" =~ ${names}\($ ]] && _CCW_REDEF=1 ;;   # `cd() {`
+    esac
+    return 0
+}
+
+# _ccw_peel: strip the leading `(` of the current `_CMD_WORDS` (`(cd`, `( cd`, `((x`), counting them in
+# `_CCW_PEELED`. A quoted first character is no opener.
+_ccw_peel() {
+    local w rest
+    _CCW_PEELED=0
+    while ((${#_CMD_WORDS[@]})) && (( !(${_CMD_QLEAD[0]:-0} & 1) )) && [[ "${_CMD_WORDS[0]}" == '('* ]]; do
+        w="${_CMD_WORDS[0]}"
+        rest="${w#"${w%%[!(]*}"}"
+        _CCW_PEELED=$((_CCW_PEELED + ${#w} - ${#rest}))
+        if [[ -z "$rest" ]]; then
+            _CMD_WORDS=("${_CMD_WORDS[@]:1}")
+            _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+        else
+            _CMD_WORDS[0]="$rest"
+            break
+        fi
+    done
+}
+
+# _ccw_note: _for_each_command callback of the walk.
+_ccw_note() {
+    local w opens=0 first k lookup pend=$_CCW_FPEND defn=0
+    local -a sw sq
+    # leading `(` are subshell openers: `(cd /r && ..)`, `( cd /r )`, `((cd /r); ..)`
+    _ccw_peel
+    opens=$_CCW_PEELED
+    # A command that starts a new and-or list: whatever the last cd left is tentative (it may have
+    # failed and the commit then runs where it was), unless `|| exit` ended the list on failure.
+    if ((${#_CMD_WORDS[@]} || opens)) && ((!(_CMD_PREV & 384))); then
+        ((_CCW_TENT)) && _CCW_BAD=1
+        _CCW_TENT=0 _CCW_LISTPURE=1
+    fi
+    for ((k = 0; k < opens; k++)); do
+        ((_CCW_CASE)) && _CCW_DESYNC=1   # a `)` of a case pattern cannot be told from a subshell's
+        _ccw_push p 0 "$_CCW_FPEND"
+        _CCW_FPEND=0
+    done
+    _CCW_NEG=0
+    first="${_CMD_WORDS[0]:-}"
+    while [[ -n "$first" && " ! { } if then else elif while until do time " == *" $first "* ]]; do
+        _ccw_keyword "$first"
+        _CMD_WORDS=("${_CMD_WORDS[@]:1}")
+        _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+        while [[ "$first" == time && "${_CMD_WORDS[0]:-}" == -* ]]; do   # `time -p (..)`
+            _CMD_WORDS=("${_CMD_WORDS[@]:1}")
+            _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+        done
+        # an opener behind a keyword (`! (:)`, `time (:)`, `if (:)`) is counted so its `)` pops its own
+        # frame, but it is a shape the walk does not model: desync, the commits after it are unresolved
+        _ccw_peel
+        for ((k = 0; k < _CCW_PEELED; k++)); do _CCW_DESYNC=1; _ccw_push p 0 0; done
+        first="${_CMD_WORDS[0]:-}"
+    done
+    # a definition `f()` waits for its body: the next command must open it, or the walk lost track
+    if ((pend && _CCW_FPEND && (${#_CMD_WORDS[@]} || opens))); then _CCW_DESYNC=1; _CCW_FPEND=0; fi
+    [[ -n "$first" ]] && _ccw_keyword "$first"
+    _ccw_redefines "$first"
+    if [[ "$first" == function ]]; then
+        # `function f { body; }`: the `{` is no first word, so open the body's frame here
+        for ((k = 0; k < ${#_CMD_WORDS[@]}; k++)); do [[ "${_CMD_WORDS[k]}" == '{' ]] && break; done
+        if ((k < ${#_CMD_WORDS[@]})); then
+            _ccw_push g 0 1
+            _CCW_FPEND=0
+            _CMD_WORDS=("${_CMD_WORDS[@]:k+1}")
+            _CMD_QLEAD=("${_CMD_QLEAD[@]:k+1}")
+            first="${_CMD_WORDS[0]:-}"
+        fi
+    fi
+    if ((${#_CMD_WORDS[@]})); then
+        # The `)` boundary after `f(` / `function f (` closes the definition, no subshell. Any other word
+        # ending in `(` (`arr=(`, `cd (`) has a `)` the walk would take for a subshell's: DESYNC.
+        if ((${#_CMD_WORDS[@]} == 1)) && [[ "${_CMD_WORDS[0]}" =~ ^[^=[:space:]]+\($ ]] && ((_CMD_END == 16)); then
+            _CCW_FPEND=1 defn=1
+        elif [[ "$first" == function ]] && ((_CMD_END == 16)); then
+            defn=1
+        else
+            for ((k = 0; k < ${#_CMD_WORDS[@]}; k++)); do
+                (("${_CMD_QLEAD[k]:-0}" & 1)) && continue
+                w="${_CMD_WORDS[k]//\$\(/}"
+                w="${w//<\(/}" w="${w//>\(/}"   # `$(..)`, `$((..))`, `<(..)` and `>(..)` keep their own parens
+                [[ "$w" == *'('* ]] && _CCW_DESYNC=1
+            done
+        fi
+        if ((_CCW_ORGUARD)); then
+            _CCW_ORGUARD=0
+            # only a bare `exit` ends the shell: `return` errors at the top level of `bash -c` and goes
+            # on, and `(exit 1)` leaves only its own subshell
+            # and `cd X || exit &` / `| cat` run the whole list in a background job or a pipeline
+            if [[ "$first" == exit ]] && ((!opens && !_CCW_REDEF && !(_CMD_END & 96))); then _CCW_TENT=0; else _CCW_BAD=1; fi
+        fi
+        # `cd /r && false || git commit`: a failed cd skips the middle command and `||` runs this one in
+        # the old cwd. Only the bare `|| exit` guard right after the cd (handled above) clears it.
+        if ((_CMD_PREV & 256 && _CCW_TENT)); then _CCW_BAD=1; fi
+        # `builtin cd`, `command cd`, `time cd` are a cd all the same: read past them for the dispatch
+        sw=("${_CMD_WORDS[@]}") sq=("${_CMD_QLEAD[@]}")
+        # leading `NAME=value` words are an environment for the command behind them (`CDPATH=/x cd app`)
+        while ((${#_CMD_WORDS[@]} > 1)) && [[ "$first" =~ $_CCM_ASSIGN_RE ]]; do
+            _CMD_WORDS=("${_CMD_WORDS[@]:1}")
+            _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+            first="${_CMD_WORDS[0]}"
+        done
+        lookup=0
+        while [[ "$first" == builtin || "$first" == command || "$first" == time ]]; do
+            _CMD_WORDS=("${_CMD_WORDS[@]:1}")
+            _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+            while [[ "${_CMD_WORDS[0]:-}" == -* ]]; do
+                [[ "$first" == command && "${_CMD_WORDS[0]}" == *[vV]* ]] && lookup=1   # `command -v cd` only looks it up
+                _CMD_WORDS=("${_CMD_WORDS[@]:1}")
+                _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
+            done
+            first="${_CMD_WORDS[0]:-}"
+        done
+        ((lookup)) && first=''
+        _ccw_redefines "$first"   # again: `command enable -n cd`, `FOO=1 alias cd=x` hide it behind a prefix
+        # a function body runs wherever the function is CALLED: after it, no later absolute cd can say
+        # where that was, so the taint is sticky (only an absolute -C on the commit escapes it)
+        case "$first" in
+            cd | pushd | popd | eval | source | .) ((_CCW_FUNC)) && _CCW_STICKY=1 ;;
+        esac
+        case "$first" in
+            cd) _ccw_cd ;;
+            pushd | popd) _CCW_SEEN=1 _CCW_BAD=1 ;;
+            eval | source | .) _CCW_SEEN=1 _CCW_BAD=1 _CCW_SRC=1 ;;   # unreadable: may cd or export anything
+            export | declare | typeset | readonly | local)
+                [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*GIT_(DIR|WORK_TREE|INDEX_FILE)(\+?=|\ ) ]] && _CCW_ENV=1
+                [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*CDPATH(=|\ ) ]] && _CCW_CDPATH=1 ;;
+            GIT_DIR=* | GIT_WORK_TREE=* | GIT_INDEX_FILE=* | GIT_DIR+=* | GIT_WORK_TREE+=* | GIT_INDEX_FILE+=*)
+                # a bare assignment sets nothing git sees until an `export`: read it as one
+                ((${#_CMD_WORDS[@]} == 1)) && _CCW_ENV=1 ;;
+        esac
+        [[ "$first" == cd ]] || _CCW_LISTPURE=0
+        _CMD_WORDS=("${sw[@]}") _CMD_QLEAD=("${sq[@]}")
+        if _words_invoke_commit; then
+            _ccw_commit
+        else
+            # a `commit` word in a command the matcher does not read as a commit: a commit the walk
+            # cannot place, so its answer cannot be trusted over the matcher's
+            for w in "${_CMD_WORDS[@]}"; do [[ "$w" == commit ]] && _CCW_STRAY=1; done
+        fi
+    fi
+    if ((_CMD_END == 16 && !defn)); then _ccw_pop p 0; fi
+}
+
+# _ccm_walk_commits COMMAND
+# Re-reads COMMAND commit by commit when it can matter (a cd, an exported git variable, a quote or
+# backslash that may hide a second commit, or more than one commit), and composes the answer. It never
+# turns an unresolved answer into a resolved one. A walk that finds no commit although a cd or an
+# exported variable is there cannot vouch for the answer: it is unresolved.
+_ccm_walk_commits() {
+    local text="$1" stripped none="${1//commit/}" saved_dir="$COMMIT_COMMAND_GIT_DIR"
+    local saved_unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED saved_reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
+    [[ "$text" == *cd* || "$text" == *pushd* || "$text" == *popd* || "$text" == *GIT_* || "$text" == *[\\\"\']* \
+        || "$text" == *eval* || "$text" == *source* || "$text" == '. '* || "$text" == *[\;\&\|\ ]'. '* ]] \
+        || ((${#text} - ${#none} > 6)) || return 0
+    stripped="$(printf '%s' "$text" | _strip_heredoc_bodies)"
+    _CCW_FK=() _CCW_FC=() _CCW_FB=() _CCW_FT=() _CCW_FS=() _CCW_FF=()
+    _CCW_REDEF=0 _CCW_SRC=0 _CCW_STICKY=0
+    _CCW_LOOP=0 _CCW_FPEND=0 _CCW_NEG=0 _CCW_HASCD=0 _CCW_STRAY=0
+    _CCW_CWD='' _CCW_BAD=0 _CCW_TENT=0 _CCW_LISTPURE=1 _CCW_ORGUARD=0 _CCW_CDEPTH=0 _CCW_CASE=0 _CCW_FUNC=0
+    _CCW_DESYNC=0 _CCW_SEEN=0 _CCW_ENV=0 _CCW_CDPATH=0 _CCW_PHYSICAL=0 _CCW_N=0 _CCW_DIR='' _CCW_UNRES=0 _CCW_REASON=''
+    [[ "$stripped" == *CDPATH* || "$stripped" == *cdable_vars* ]] && _CCW_CDPATH=1
+    # a function or alias named like a builtin the walk reads (`cd() { :; }`, `function exit {`, `alias cd=`)
+    [[ "$stripped" == *cd* || "$stripped" == *pushd* || "$stripped" == *popd* || "$stripped" == *GIT_* ]] && _CCW_HASCD=1
+    [[ "$stripped" =~ set[[:space:]]+-[a-zA-Z]*P || "$stripped" == *physical* ]] && _CCW_PHYSICAL=1
+    _for_each_command "$stripped" _ccw_note
+    if ((_CCW_N)); then
+        if ((saved_unres && !_CCW_UNRES)); then
+            # the matcher's own reading could not name the directory, and the walk must not undo that
+            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON="$saved_reason"
+        elif ((!saved_unres && !_CCW_UNRES && !_CCW_SEEN)) && [[ "$_CCW_DIR" != "$saved_dir" ]]; then
+            # no cd moved anything, yet the two readings name different directories: a commit one of
+            # them does not see
+            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=multiple
+        else
+            COMMIT_COMMAND_GIT_DIR="$_CCW_DIR" COMMIT_COMMAND_GIT_DIR_UNRESOLVED=$_CCW_UNRES COMMIT_COMMAND_GIT_DIR_REASON="$_CCW_REASON"
+        fi
+        # a walk that lost its place (desync, or a frame still open at the end) vouches for nothing
+        if ((_CCW_HASCD && (_CCW_DESYNC || ${#_CCW_FK[@]}) && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
+            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON="cd"
+        fi
+        if ((_CCW_STRAY && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
+            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON="stray"
+        fi
+    elif ((_CCW_SEEN || _CCW_ENV)); then
+        COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1
+        if ((_CCW_ENV)); then COMMIT_COMMAND_GIT_DIR_REASON="env"
+        elif ((_CCW_SRC)); then COMMIT_COMMAND_GIT_DIR_REASON="sourced"
+        else COMMIT_COMMAND_GIT_DIR_REASON="cd"; fi
+    else
+        COMMIT_COMMAND_GIT_DIR="$saved_dir" COMMIT_COMMAND_GIT_DIR_UNRESOLVED=$saved_unres COMMIT_COMMAND_GIT_DIR_REASON="$saved_reason"
+    fi
+    return 0
+}
+
 # command_has_git_commit COMMAND
 # Return 0 if any segment of COMMAND (split on &&, ||, ; and |) is a git-commit invocation;
 # return 1 otherwise. On a match, COMMIT_COMMAND_GIT_DIR holds that invocation's `-C` directory
@@ -846,6 +1235,8 @@ command_has_git_commit() {
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=wrapper
     elif ((_CCM_UNWRAP_HIT)); then
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=substitution
+    else
+        _ccm_walk_commits "$1"
     fi
     return 0
 }
@@ -924,7 +1315,7 @@ _MSG_SEP=$'\x1f'
 # Tokenize COMMAND once with the quote-aware split mode and call CALLBACK with `_CMD_WORDS` set to
 # each simple command in turn. Quoted `;`/`&`/`|` never split, and nothing is evaluated.
 _for_each_command() {
-    local w cb="$2" i soft=" "
+    local w cb="$2" i soft=" " prev_bflag=0
     local -a all piece_words=() piece_len=() piece_ql=()
     _CMD_WORDS=()
     _CMD_QLEAD=()
@@ -946,6 +1337,9 @@ _for_each_command() {
         # A cut at `>|` is no command boundary (#1158): keep gathering. The group fires, in source
         # order and once, at its first real boundary.
         [[ "$soft" == *" $i "* ]] && continue
+        # What ended this command and what ended the one before it (see the boundary flags in the tokenizer)
+        _CMD_END="${_SEGMENT_QLEAD[i]:-0}" _CMD_PREV=$prev_bflag
+        prev_bflag=$_CMD_END
         _fire_group "$cb"
         piece_words=()
         piece_ql=()
