@@ -886,3 +886,84 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
 @test "still refuses an unterminated quote around a commit in a loop with \$(..)" {
     assert_desync_refused 'b=$(git x | wc -l); echo "oops; git commit --no-verify'
 }
+
+# --- #1193: shapes master also allowed ---------------------------------------------------------
+
+@test "an apostrophe in an unquoted heredoc body does not hide a later \$(..)" {
+    assert_refused "$(printf '%s\n' 'cat <<EOF' "it's \$(git commit --no-verify -m x)" 'EOF')"
+}
+
+@test "a leading # in an unquoted heredoc body does not hide a later \$(..)" {
+    assert_refused "$(printf '%s\n' 'cat <<EOF' '# $(git commit --no-verify -m x)' 'EOF')"
+}
+
+@test "an unquoted heredoc body with an apostrophe stays allowed" {
+    assert_allowed "$(printf '%s\n' 'git commit -m "$(cat <<EOF' "fix: it's fine" 'EOF' ')"')"
+    assert_allowed "$(printf '%s\n' 'git commit -F - <<EOF' "fix: it's fine" 'EOF')"
+    assert_allowed "$(printf '%s\n' 'cat <<EOF' "it's \$(date)" 'EOF')"
+}
+
+@test "a quoted heredoc body is still text, apostrophe or not" {
+    assert_allowed "$(printf '%s\n' "cat <<'EOF'" "it's \$(git commit --no-verify -m x)" 'EOF')"
+}
+
+@test "a relative -F after a directory change the command word hides fails closed" {
+    printf '%s\n' 'feat: x' > msg.txt
+    printf '%s\n' 'cd /tmp' > setup.sh
+    assert_desync_refused '. ./setup.sh; b=$(git commit -F msg.txt)'
+    assert_desync_refused '2>/dev/null cd /tmp; b=$(git commit -F msg.txt)'
+    assert_desync_refused 'c=cd; $c /tmp; b=$(git commit -F msg.txt)'
+    assert_allowed 'echo x; b=$(git commit -F msg.txt)'
+    assert_allowed 'git status 2>/dev/null; b=$(git commit -F msg.txt)'
+}
+
+@test "a dot or a wrapper name as an ARGUMENT is not a directory change" {
+    printf '%s\n' 'feat: x' > msg.txt
+    assert_allowed 'git add . && git commit -F msg.txt'
+    assert_allowed 'git add .; b=$(git commit -F msg.txt)'
+    assert_allowed 'find . -name x; git commit -F msg.txt'
+    assert_allowed 'ls .; git commit -F msg.txt'
+}
+
+@test "an unreadable command word ahead of a relative -F fails closed on purpose" {
+    printf '%s\n' 'feat: x' > msg.txt
+    assert_desync_refused '"$GIT" status; git commit -F msg.txt'
+    assert_desync_refused '2>/dev/null git status; git commit -F msg.txt'
+    assert_desync_refused '>|f git status; git commit -F msg.txt'
+}
+
+@test "an unterminated quoted heredoc delimiter fails closed" {
+    assert_desync_refused "$(printf '%s\n' "cat <<'EOF" 'echo $(git commit --no-verify -m x)')"
+    assert_desync_refused "$(printf '%s\n' 'cat <<"EOF' 'echo $(git commit --no-verify -m x)')"
+    assert_allowed "$(printf '%s\n' "cat <<'EOF'" 'x' 'EOF' 'git status')"
+}
+
+@test "a script run inside a substitution is expanded like the outer command" {
+    printf '%s\n' 'git commit --no-verify -m x' > evil.sh
+    printf '%s\n' 'echo hi' > ok.sh
+    assert_refused 'b=$(bash evil.sh)'
+    assert_refused 'echo `bash evil.sh`'
+    assert_allowed 'b=$(bash ok.sh)'
+}
+
+@test "a script run inside a substitution is refused when it holds a separator byte" {
+    printf 'echo a\036 git commit --no-verify -m x\n' > sep.sh
+    assert_desync_refused 'b=$(bash sep.sh)'
+}
+
+@test "a script that runs itself in a substitution does not loop" {
+    printf '%s\n' 'b=$(bash self.sh)' > self.sh
+    run run_guard 'b=$(bash self.sh)'
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"nested more than 4 levels"* ]]
+}
+
+@test "a \$'EOF' heredoc delimiter ends at EOF like bash" {
+    assert_refused "$(printf '%s\n' "cat <<\$'EOF'" 'x' 'EOF' 'git commit --no-verify -m x')"
+    assert_allowed "$(printf '%s\n' "cat <<\$'EOF'" 'x' 'EOF' 'git status')"
+    assert_allowed "$(printf '%s\n' 'cat <<$"EOF"' 'x' 'EOF' 'git status')"
+}
+
+@test "a \$'..' heredoc delimiter with an escape fails closed" {
+    assert_desync_refused "$(printf '%s\n' "cat <<\$'E\\x4fF'" 'x' 'EOF' 'git commit --no-verify -m x')"
+}
