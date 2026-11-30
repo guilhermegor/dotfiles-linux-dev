@@ -1239,7 +1239,30 @@ _ccm_walk_commits() {
 # `sh -c 'git commit'` in an argument over-blocks (fail closed), never lets one through.
 _CCM_SUSPECT=''
 _CCM_SHELLS=' sh bash dash zsh ksh ash csh tcsh fish su sg runuser '
-_CCM_CFG_RE='GIT_(CONFIG|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE)|--config-env|core\.(worktree|hooksPath)|include(If)?\.|hooksPath'
+# Variables assigned a directory-changing word earlier in the command (`C=cd; $C /x`), and whether a
+# commit was already seen: git config set AFTER the commit cannot move it (see _ccm_note_suspect).
+_CCM_CDVARS=' ' _CCM_COMMIT_SEEN=0
+
+# _ccm_cfg_word W: true when the word injects git config that can move a commit: a GIT_CONFIG_* /
+# GIT_COMMON_DIR / GIT_OBJECT_DIRECTORY assignment, --config-env, or a config KEY (whole token, optionally
+# glued to -c and followed by =value) of core.worktree, core.hooksPath, include.path, includeIf.*.
+_ccm_cfg_word() {
+    local k="$1"
+    case "$k" in
+        GIT_CONFIG*=* | GIT_COMMON_DIR=* | GIT_OBJECT_DIRECTORY=* | GIT_ALTERNATE_OBJECT_DIRECTORIES=* | --config-env | --config-env=*) return 0 ;;
+        -c?*) k="${k#-c}" ;;
+    esac
+    k="${k%%=*}" k="${k,,}"
+    [[ "$k" == core.worktree || "$k" == core.hookspath || "$k" == include.path || "$k" == includeif.* ]]
+}
+
+# _ccm_cfg_in WORDS...: true when any of WORDS is a _ccm_cfg_word.
+_ccm_cfg_in() {
+    local w
+    for w in "$@"; do _ccm_cfg_word "$w" && return 0; done
+    return 1
+}
+
 # the shapes above a walk or a pass over the commands must look at (see _ccm_walk_commits)
 _CCM_SHAPE_RE='trap|mapfile|readarray|shopt|GIT_CONFIG|GIT_COMMON_DIR|GIT_OBJECT_DIRECTORY|config-env|core\.|include|hooksPath|export|declare|typeset|readonly|local|git[[:space:]]*\(\)|(^|[[:space:];&|(])[.][[:space:]]|[$]'
 
@@ -1254,14 +1277,31 @@ _ccm_note_suspect() {
     local -a sw=("${_CMD_WORDS[@]}") sq=("${_CMD_QLEAD[@]}")   # _words_invoke_commit peels a `(` off a word
     local sd="$COMMIT_COMMAND_GIT_DIR" su="$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" sr="${COMMIT_COMMAND_GIT_DIR_REASON:-}" isc=0
     [[ "${_CMD_WORDS[*]}" == *commit* ]] && _words_invoke_commit && isc=1   # latency: most commands name no commit
-    for ((i = 0; isc && i < _COMMIT_ARGS_FROM && i < n; i++)); do pre+=" ${_CMD_WORDS[i]}"; done
+    local from=0
+    ((isc)) && from=$_COMMIT_ARGS_FROM
     _CMD_WORDS=("${sw[@]}") _CMD_QLEAD=("${sq[@]}")
     COMMIT_COMMAND_GIT_DIR="$sd" COMMIT_COMMAND_GIT_DIR_UNRESOLVED="$su" COMMIT_COMMAND_GIT_DIR_REASON="$sr"
     if ((isc)); then
-        [[ "$pre" =~ $_CCM_CFG_RE ]] && _CCM_SUSPECT=config
+        _CCM_COMMIT_SEEN=1
+        _ccm_cfg_in "${sw[@]:0:from}" && _CCM_SUSPECT=config
         return 0
     fi
-    if ((hi < n && ("${_CMD_QLEAD[hi]:-0}" & 8))) && [[ "$head" == *'$'* ]]; then _CCM_SUSPECT=${_CCM_SUSPECT:-shape}; fi
+    # an expanded command word taints only when it can be a directory change (#1186 review): a variable
+    # assigned cd/pushd/popd/./source earlier in the command, or an unseen value whose one argument looks
+    # like a directory. `$PYTHON -m pytest`, `$EDITOR file`, `"$VENV/bin/python" x.py` stay resolved.
+    if ((hi < n && ("${_CMD_QLEAD[hi]:-0}" & 10))) && [[ "$head" == *'$'* ]]; then
+        if [[ "$head" =~ ^\"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\"?$ && "$_CCM_CDVARS" == *" ${BASH_REMATCH[1]} "* ]]; then
+            _CCM_SUSPECT=${_CCM_SUSPECT:-shape}
+        elif ((n - hi == 2)) && [[ "$head" != */* && "${_CMD_WORDS[hi + 1]}" =~ ^(/|\./|\.\./|~|-$|\.$|\.\.$) ]]; then
+            _CCM_SUSPECT=${_CCM_SUSPECT:-shape}
+        fi
+    fi
+    if ((hi == n)); then   # bare `NAME=cd`: remember it for a later `$NAME`
+        for ((i = 0; i < n; i++)); do
+            w="${_CMD_WORDS[i]}"
+            case "${w#*=}" in cd | pushd | popd | . | source | eval) _CCM_CDVARS+="${w%%=*} " ;; esac
+        done
+    fi
     # `bash|sh|su|sg ... -c STRING` behind prefix words and options: the STRING runs a commit this reading
     # never opens (an argument-position mention, `echo su -c ..`, stops at its first non-prefix word)
     local j=$hi base
@@ -1290,10 +1330,19 @@ _ccm_note_suspect() {
             done ;;
     esac
     if ((hi == n && n > 1)) && [[ " ${_CMD_WORDS[*]} " == *' GIT_'* ]]; then _CCM_SUSPECT=${_CCM_SUSPECT:-shape}; fi
-    if [[ "$head" == git || "$head" == export || "$head" == declare || "$head" == typeset || "$head" == readonly || "$head" == local ]] \
-        || ((hi > 0)); then
-        pre=" ${_CMD_WORDS[*]}"
-        [[ "$pre" =~ $_CCM_CFG_RE ]] && _CCM_SUSPECT=config
+    # git config that runs BEFORE the commit (`git config core.worktree /w && git commit`), and GIT_CONFIG_*
+    # style assignments that persist (bare, or exported); one after the commit moves nothing
+    if ((!_CCM_COMMIT_SEEN)); then
+        if [[ "$head" == export || "$head" == declare || "$head" == typeset || "$head" == readonly || "$head" == local ]] \
+            || ((hi == n)); then
+            _ccm_cfg_in "${_CMD_WORDS[@]}" && _CCM_SUSPECT=config
+        elif [[ "$head" == git ]]; then
+            for ((i = hi + 1; i < n; i++)); do
+                [[ "${_CMD_WORDS[i]}" == config ]] || continue
+                _ccm_cfg_in "${_CMD_WORDS[@]:i+1}" && _CCM_SUSPECT=config
+                break
+            done
+        fi
     fi
     # git ... commit behind an expansion (`env $OPT /tmp git commit`, `git $'a' -C $Y commit`)
     for ((i = 0; i < n; i++)); do
@@ -1342,7 +1391,7 @@ _ccm_fail_closed() {
         && _ccm_subst_commit "$stripped"; then
         why=substitution
     elif ((!hit)) && [[ "$D" == *git*commit* ]]; then
-        _CCM_SUSPECT=''
+        _CCM_SUSPECT='' _CCM_CDVARS=' ' _CCM_COMMIT_SEEN=0
         _for_each_command "$stripped" _ccm_note_suspect
         case "$_CCM_SUSPECT" in
             wrapper) why=wrapper ;;
@@ -1366,7 +1415,7 @@ _ccm_fail_closed() {
 # Two readings, a hit on EITHER counts: the text as written, and the text with every `\<NL>`
 # joined. Over-reading is the safe direction for a guard (see _join_continuations).
 command_has_git_commit() {
-    _CCM_SUSPECT=''
+    _CCM_SUSPECT='' _CCM_CDVARS=' ' _CCM_COMMIT_SEEN=0
     if ! _command_has_git_commit "$1"; then _ccm_fail_closed "$1" 0; return; fi
     # A commit inside a `-c` string runs under the OUTER command's directory (`env -C /r flock l -c
     # '..'`, `GIT_DIR=/o su -c '..'`), which the opened-up text no longer carries. One answer is published

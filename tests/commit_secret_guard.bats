@@ -351,6 +351,13 @@ run_guard_in() {
     done
 }
 
+@test "#1186 review: a bad payload cwd does not block a commit with an absolute git -C" {
+    run bash -c 'jq -nc --arg c "git -C $2 commit -m wip" "{tool_name:\"Bash\",tool_input:{command:\$c},cwd:\"relative/dir\"}" | "$1"' _ "$GUARD" "$TEST_TMP"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"appear to contain a secret"* ]]
+    [[ "$output" != *"payload's cwd"* ]]
+}
+
 @test "#1186: shapes the matcher reads only as unresolved are blocked, not scanned in the wrong repo" {
     local c
     for c in 'echo "$(git commit -m x)"' "bash -c 'git commit -m x'" 'env $OPT /tmp git commit -m x' \

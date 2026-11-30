@@ -2417,6 +2417,27 @@ _unres() {
              'git() { command git -C /other "$@"; }; git commit -m x' 'GIT_DIR=/o FOO=1; git commit -m x'; do _unres "$c"; done
 }
 
+@test "#1186 review: ordinary commits stay resolved next to config words, paths and expanded tools" {
+    local c
+    for c in 'git add src/include.c && git commit -m x' 'git add hooksPath.md && git commit -m x' \
+             'git commit -m x; git config core.hooksPath y' 'git commit -m x; export GIT_CONFIG_COUNT=1' \
+             '$PYTHON -m pytest && git commit -m x' '$EDITOR file && git commit -m x' \
+             '"$VENV/bin/python" x.py && git commit -m x' 'git config user.name x && git commit -m y' \
+             'git log --oneline -- include.path.md && git commit -m x'; do
+        _where "$c"
+        [ "$output" = "dir=[] unres=0 reason=" ] || { echo "$c -> $output"; return 1; }
+    done
+}
+
+@test "#1186 review: the narrowed config and expansion rules still catch their shapes" {
+    local c
+    for c in 'git -c core.worktree=/w commit -m x' 'git -c core.hooksPath=/h commit -m x' 'git -c includeIf.x.path=/y commit -m x' \
+             'export GIT_CONFIG_COUNT=1; git commit -m x' 'git config core.hooksPath /h && git commit -m x' \
+             'C=pushd; $C /other && git commit -m x' '"$C" /other && git commit -m x' '$C ../other && git commit -m x'; do
+        _unres "$c"
+    done
+}
+
 @test "#1186: plain commits, mentions and a heredoc message with a paren stay as they were" {
     local c hd
     _where 'git commit -m x'

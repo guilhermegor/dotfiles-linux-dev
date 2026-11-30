@@ -94,7 +94,8 @@ main() {
     # that keeps a mere *mention* of "git commit" from tripping this — lives in the shared
     # matcher; see its header for the four shapes the old inline regex missed.
     command_has_git_commit "$command" || exit 0
-    if ((HOOK_CWD_BAD)); then
+    # an absolute directory the matcher resolved (`git -C /abs`) needs no cwd, so only an empty or relative one blocks
+    if ((HOOK_CWD_BAD)) && [[ -z "$COMMIT_COMMAND_GIT_DIR" || "$COMMIT_COMMAND_GIT_DIR" != /* ]]; then
         COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=badcwd
         block_unresolved "$command"
     fi
