@@ -2290,3 +2290,13 @@ _unres_cd() {
     _where "$c"
     [ "$output" = "dir=[] unres=1 reason=cd" ]
 }
+
+@test "#1179 round 7: an escaped neighbour does not make && or || of the next character" {
+    _unres_cd 'cd /r >log\&& git commit -m x' \
+              'cd /r >log\|| git commit -m x' \
+              'cd /r >log\|& git commit -m x'
+    _where 'cd /r && git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+    _where 'cd /r >log\\&& git commit -m x'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}

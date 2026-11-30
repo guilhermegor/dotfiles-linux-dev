@@ -74,6 +74,15 @@ _ccm_wflags() {
     _CCM_WF=$f
 }
 
+# _ccm_escaped_at INDEX
+# True when the character at INDEX of the tokenizer's `segment` is escaped: an odd run of backslashes
+# right before it. `log\&&` is the word `log&` and a lone `&`, not an `&&` (#1179).
+_ccm_escaped_at() {
+    local j=$1 n=0
+    while ((j > 0)) && [[ "${segment:j-1:1}" == "\\" ]]; do n=$((n + 1)); j=$((j - 1)); done
+    ((n % 2))
+}
+
 # _tokenize_segment SEGMENT
 # Split SEGMENT into the global array `_SEGMENT_WORDS`, keeping quoted runs as single tokens so
 # `git -C '/tmp/repo with spaces' commit` reads as four words, not six.
@@ -159,11 +168,11 @@ _tokenize_segment() {
             # `&` of `&&`, 0 any other. A pipe or a background job runs its left side in a subshell, and
             # `&&` / `||` make the right side conditional, so a `cd` next to one is not a plain move.
             if [[ "$char" == '|' ]]; then
-                if [[ "${segment:i+1:1}" == '|' ]] || { ((i > 0)) && [[ "${segment:i-1:1}" == '|' ]]; }; then _SEGMENT_QLEAD+=(256)
+                if [[ "${segment:i+1:1}" == '|' ]] || { ((i > 0)) && [[ "${segment:i-1:1}" == '|' ]] && ! _ccm_escaped_at $((i - 1)); }; then _SEGMENT_QLEAD+=(256)
                 else _SEGMENT_QLEAD+=(32); fi
             elif [[ "$char" == '&' ]]; then
-                if [[ "${segment:i+1:1}" == '&' ]] || { ((i > 0)) && [[ "${segment:i-1:1}" == '&' ]]; }; then _SEGMENT_QLEAD+=(128)
-                elif ((i > 0)) && [[ "${segment:i-1:1}" == '|' ]]; then _SEGMENT_QLEAD+=(32)   # the & of `|&`
+                if [[ "${segment:i+1:1}" == '&' ]] || { ((i > 0)) && [[ "${segment:i-1:1}" == '&' ]] && ! _ccm_escaped_at $((i - 1)); }; then _SEGMENT_QLEAD+=(128)
+                elif ((i > 0)) && [[ "${segment:i-1:1}" == '|' ]] && ! _ccm_escaped_at $((i - 1)); then _SEGMENT_QLEAD+=(32)   # the & of `|&`
                 else _SEGMENT_QLEAD+=(64); fi
             else _SEGMENT_QLEAD+=(0); fi
         elif [[ -n "$split" && "$char" == ')' ]] && ((!sd && !sbt && !pd)); then

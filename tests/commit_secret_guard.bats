@@ -287,9 +287,16 @@ run_guard_in() {
 @test "#1179 round 2: bootstrap one-liners into a directory that does not exist yet stay blocked" {
     # mkdir -p and git init both succeed on a directory that already holds staged work, so a
     # commit after them cannot be assumed to have nothing to scan
-    run run_guard "mkdir x1179 && cd x1179 && git init -q && git commit -m wip"
+    # sent WITH a payload cwd: without one a relative directory blocks as `nocwd` and never reaches `missing`
+    run run_guard_in "$TEST_TMP" "git init -q x1179 && git -C x1179 commit -m wip"
     [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: the directory this commit was read to run in"* ]]
     [[ "$output" == *"x1179"* ]]
+    # the mkdir && cd form blocks too, but as an unreadable cd: a cd after another command of its list
+    # may have been skipped, so it never gets as far as `missing`
+    run run_guard_in "$TEST_TMP" "mkdir x1179 && cd x1179 && git init -q && git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: a cd (or pushd / popd) before the commit"* ]]
 }
 
 @test "#1179 round 2: chroot and pushd have their own rows in the Cause table" {
