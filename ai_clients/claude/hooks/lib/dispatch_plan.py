@@ -836,29 +836,23 @@ def open_pr_hot_holders(slug: str, prs: list[dict], patterns: list[str]) -> dict
 	return holders
 
 
-CLAIM_TTL_DEFAULT = 7200
+CLAIMS_LIB = Path(__file__).resolve().parent / "dispatch_claims.sh"
 
 
 def live_claims(root: Path) -> list[tuple[str, str]]:
 	"""Return the live ``(issue, path)`` lines of the claims registry, read-only (#1188).
 
-	The registry is ``<git-common-dir>/dispatch-claims.tsv`` (lib/dispatch_claims.sh): one
-	``epoch<TAB>issue<TAB>path`` line per claimed path, expired after ``DISPATCH_CLAIM_TTL``
-	seconds. An unreadable registry is ``[]``: nothing is known held, the plan stays as it was.
+	Asked of ``dispatch_live_claims`` in lib/dispatch_claims.sh, which owns the registry's line
+	format, ``DISPATCH_CLAIM_TTL`` and its default, so this planner and the Stop guards cannot
+	disagree about what is live (#1191). An unreadable registry is ``[]``: nothing is known
+	held, the plan stays as it was.
 	"""
 	try:
-		common = _run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"])
-		lines = (Path(common) / "dispatch-claims.tsv").read_text().splitlines()
-		ttl = int(os.environ.get("DISPATCH_CLAIM_TTL") or CLAIM_TTL_DEFAULT)
-	except (OSError, UnicodeDecodeError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+		out = _run(["bash", "-c", 'source "$1" && dispatch_live_claims "$2"', "_", str(CLAIMS_LIB), str(root)])
+	except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
 		return []
-	now = time.time()
-	claims = []
-	for line in lines:
-		parts = line.split("\t")
-		if len(parts) == 3 and parts[0].isdigit() and int(parts[0]) + ttl > now:
-			claims.append((parts[1], parts[2]))
-	return claims
+	pairs = (line.split("\t") for line in out.splitlines())
+	return [(parts[0], parts[1]) for parts in pairs if len(parts) == 2]
 
 
 def split_held(
