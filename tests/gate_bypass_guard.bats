@@ -1123,3 +1123,98 @@ evil_script_tree() {
     run bash -c 'jq -nc --arg c "$1" --arg d "$2" "{tool_name:\"Bash\",cwd:\$d,tool_input:{command:\$c}}" | "$3"' _ 'bash dirty.sh' "$TEST_TMP/real" "$GUARD"
     [ "$status" -eq 2 ]
 }
+
+# --- #1199: cd variants, a failed `cd &&` chain, set -P and the sourcepath lookup ----------------
+
+# swapped orientation: the script in the cwd is clean, the one in the cd target (sub) is evil
+swapped_script_tree() {
+    mkdir -p sub
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > sub/x.sh
+    printf '%s\n' 'echo clean' > sub/ok.sh
+    printf '%s\n' 'echo clean' > ok.sh
+}
+
+@test "#1199: a failed cd && does not leak past the end of its chain" {
+    evil_script_tree
+    assert_refused 'cd nowhere && true; bash evil.sh'
+    assert_refused 'cd nowhere && x || ./evil.sh'
+    assert_refused "$(printf '%s\n' 'cd nowhere && true' 'bash evil.sh')"
+    assert_refused 'cd nowhere && true & bash evil.sh'
+    assert_refused 'cd nowhere && a | b; bash evil.sh'
+}
+
+@test "#1199: inside the && chain the move stands, so build and install chains stay allowed" {
+    evil_script_tree
+    assert_allowed 'cd nowhere && bash evil.sh'
+    assert_allowed 'cd nowhere && true && bash evil.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh; bash ok.sh'
+    assert_allowed 'mkdir r && cd r && ./configure && make install'
+    assert_allowed 'cd sub; bash ok.sh'
+}
+
+@test "#1199: builtin cd and command cd move the tracked directory" {
+    swapped_script_tree
+    assert_refused 'builtin cd sub; bash x.sh'
+    assert_refused 'command cd sub; bash x.sh'
+    assert_refused 'command -p cd sub; bash x.sh'
+    assert_allowed 'builtin cd sub; bash ok.sh'
+    assert_allowed 'command cd sub; bash ok.sh'
+    assert_allowed 'command -v cd; bash ok.sh'
+}
+
+@test "#1199: eval cd and a function that runs cd make the directory unknown" {
+    swapped_script_tree
+    assert_refused 'eval cd sub; bash x.sh'
+    assert_refused 'eval "cd sub"; bash x.sh'
+    assert_refused 'f() { cd sub; }; f; bash x.sh'
+    assert_refused 'function f { cd sub; }; f; bash x.sh'
+    assert_refused 'f() { echo hi; cd sub; }; f; bash x.sh'
+    assert_allowed 'eval echo hi; bash ok.sh'
+    assert_allowed 'f() { echo hi; }; f; bash ok.sh'
+    assert_allowed 'f() { cd sub; }; bash ok.sh'
+}
+
+@test "#1199: set -P and set -o physical make cd .. follow the physical parent" {
+    mkdir -p real/deep
+    ln -s real/deep lnk
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > real/x.sh
+    assert_refused 'set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -o physical; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -eP; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -e; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set +P; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -P; cd real; bash x.sh; cd ..; bash x.sh'
+}
+
+@test "#1199: a slash-less source reads the file bash finds on PATH first" {
+    mkdir -p bin
+    printf '%s\n' 'git commit --no-verify -m x' > bin/pathy.sh
+    printf '%s\n' 'echo clean' > pathy.sh
+    printf '%s\n' 'echo clean' > onlycwd.sh
+    export PATH="$TEST_TMP/bin:$PATH"
+    assert_refused 'source pathy.sh'
+    assert_refused '. pathy.sh'
+    assert_refused 'b=$(source pathy.sh)'
+    assert_allowed 'source ./pathy.sh'
+    assert_allowed 'source onlycwd.sh'
+    assert_allowed 'shopt -u sourcepath; source pathy.sh'
+}
+
+@test "#1199: a shebang that only contains the letters bash is not bash" {
+    printf '#!/bin/sh # bash\0\ngit commit --no-verify -m x\n' > nulsh
+    printf '#!/usr/bin/env bash\0\ngit commit --no-verify -m x\n' > nulbash
+    chmod +x nulsh nulbash
+    assert_refused './nulsh'
+    assert_allowed './nulbash'
+    assert_allowed '/usr/bin/true'
+}
+
+@test "#1199: a large text configure and a missing build output stay allowed" {
+    { echo '#!/bin/sh'; echo 'echo cfg'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > configure
+    chmod +x configure
+    assert_allowed './configure'
+    assert_allowed 'make && ./build/app'
+}

@@ -2675,6 +2675,63 @@ _expand_tree() {
     [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
 }
 
+# --- #1199: wrappers around cd, a failed cd && chain, set -P, the sourcepath lookup -------------
+
+@test "commit_expand_script: builtin and command are dropped, so a wrapped cd moves the directory" {
+    _expand_tree
+    for c in 'builtin cd sub; bash s.sh' 'command cd sub; bash s.sh' 'command -p cd sub; bash s.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]] || { echo "not followed: $c"; return 1; }
+    done
+    run _expand 'command -v cd; bash t.sh'
+    [[ "$output" == *MARK-TOP* ]]
+}
+
+@test "commit_expand_script: eval cd and a function body with cd leave the directory unknown" {
+    _expand_tree
+    for c in 'eval cd sub; bash t.sh' 'f() { cd sub; }; f; bash t.sh' 'function f { echo; cd sub; }; f; bash t.sh'; do
+        run _expand "$c"
+        [[ "$output" == *$'\036'* ]] || { echo "dir still known: $c"; return 1; }
+    done
+    run _expand 'f() { cd sub; }; bash t.sh'
+    [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
+}
+
+@test "commit_expand_script: a move past a failed cd && is undone where the chain ends" {
+    _expand_tree
+    for c in 'cd nowhere && true; bash t.sh' 'cd nowhere && x || bash t.sh' 'cd nowhere && a | b; bash t.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-TOP* ]] || { echo "leaked: $c"; return 1; }
+    done
+    run _expand 'cd nowhere && true && bash t.sh'
+    [ "$output" = 'cd nowhere && true && bash t.sh' ]
+}
+
+@test "commit_expand_script: after set -P cd .. follows the physical parent of a link" {
+    _expand_tree
+    mkdir -p "$BATS_TEST_TMPDIR/other/deep"
+    printf '%s\n' 'echo MARK-OTHER' > "$BATS_TEST_TMPDIR/other/t.sh"
+    ln -s "$BATS_TEST_TMPDIR/other/deep" "$BATS_TEST_TMPDIR/lnk"
+    run _expand 'set -P; cd lnk; cd ..; bash t.sh' "$BATS_TEST_TMPDIR"
+    [[ "$output" == *MARK-OTHER* && "$output" != *MARK-TOP* ]]
+    run _expand 'set -o physical; cd lnk; cd ..; bash t.sh' "$BATS_TEST_TMPDIR"
+    [[ "$output" == *MARK-OTHER* && "$output" != *MARK-TOP* ]]
+    run _expand 'set -e; cd lnk; cd ..; bash t.sh' "$BATS_TEST_TMPDIR"
+    [[ "$output" == *MARK-TOP* && "$output" != *MARK-OTHER* ]]
+}
+
+@test "commit_expand_script: a slash-less source name is read from PATH before the tracked directory" {
+    _expand_tree
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '%s\n' 'echo MARK-PATH' > "$BATS_TEST_TMPDIR/bin/t.sh"
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run _expand 'source t.sh'
+    [[ "$output" == *MARK-PATH* && "$output" != *MARK-TOP* ]]
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run _expand 'source ./t.sh'
+    [[ "$output" == *MARK-TOP* && "$output" != *MARK-PATH* ]]
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" run _expand 'shopt -u sourcepath; source t.sh'
+    [[ "$output" == *MARK-TOP* && "$output" != *MARK-PATH* ]]
+}
+
 @test "commit_expand_script: what is no readable script is returned unchanged" {
     _expand_tree
     for c in 'bash gone.sh' 'bash -n t.sh' '/usr/bin/true' 'source ~/x' '. "$f"' 'echo cd sub'; do
