@@ -318,3 +318,17 @@ git commit -m 'feat: x' -m '$LONG_BODY'"
     run bash -c 'jq -nc --arg c "$1" --arg d "$2" "{tool_name:\"Bash\",cwd:\$d,tool_input:{command:\$c}}" | "$3"' _ 'bash long.sh' "$TEST_TMP/real" "$GUARD"
     [ "$status" -eq 2 ]
 }
+
+@test "#1198: a relative -F inside a script resolves against the payload cwd, not the hook cwd" {
+    mkdir "$TEST_TMP/real" "$TEST_TMP/proc"
+    printf 'git commit -F msg.txt\n' > "$TEST_TMP/real/run.sh"
+    printf 'subject\n\n%s\n' "$LONG_BODY" > "$TEST_TMP/real/msg.txt"
+    printf 'subject\n\nshort body\n' > "$TEST_TMP/proc/msg.txt"
+    cp "$TEST_TMP/real/msg.txt" "$TEST_TMP/real.orig"
+    cd "$TEST_TMP/proc"
+    run bash -c 'jq -nc --arg c "$1" --arg d "$2" "{tool_name:\"Bash\",cwd:\$d,tool_input:{command:\$c}}" | "$3"' _ 'bash run.sh' "$TEST_TMP/real" "$GUARD"
+    [ "$status" -eq 0 ]
+    run cmp -s "$TEST_TMP/real/msg.txt" "$TEST_TMP/real.orig"
+    [ "$status" -ne 0 ]
+    [ "$(cat "$TEST_TMP/proc/msg.txt")" = "$(printf 'subject\n\nshort body')" ]
+}

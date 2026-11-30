@@ -37,7 +37,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/commit_command_matcher.sh" || { echo 
 DEFAULT_TITLE_MAX_LENGTH=72
 
 main() {
-    local payload tool command title max_len set idx hmsg cmd_unres
+    local payload tool command title max_len set idx hmsg cmd_unres cwd
     local -a titles dirs bodies bdirs
 
     payload="$(cat)"
@@ -49,7 +49,11 @@ main() {
 
     # A `bash|sh <file>.sh` command runs its commits out of sight of the payload (#961): append the
     # script's text so the matcher and the title extraction below see the commits inside it.
-    command="$(commit_expand_script "$command" "$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)")"
+    # The command runs in the payload cwd: stand there so a relative -F path and the .gitlint
+    # policy lookup resolve where the command does, not where the hook process happens to be (#1198).
+    cwd="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
+    [[ -z "$cwd" || ! -d "$cwd" ]] || cd "$cwd" || exit 0
+    command="$(commit_expand_script "$command" "$cwd")"
     commit_block_unresolved_script "$command"
 
     # Only act on an actual `git commit`. Every accepted spelling — and the per-segment anchor
