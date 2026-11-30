@@ -388,6 +388,7 @@ block_stdin() {
 #   bodies  every heredoc body in opener order, each ended by a \036 byte
 #   ords    per opener, the ordinal of the simple command it belongs to, counted with the
 #           tokenizer's own rule (every unquoted ; & | and newline starts a new command)
+#   litskel like skel, but only the bodies of quoted-delimiter (literal) heredocs are removed
 #   chunks  how many simple commands the tokenizer must find (same rule, trailing blanks ignored)
 #   flags   which of pipe herestr procsub redirect occur outside quotes, plus openquote when a
 #           quote is still open at end of input
@@ -438,7 +439,7 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
                 rest = substr(line, j); tag = ""
                 if (match(rest, /^[^ \t'"<>|&;()]+/)) { tag = substr(rest, 1, RLENGTH); i = j + RLENGTH - 1 } else i = j - 1
             }
-            n++; total++; tags[n] = tag
+            n++; total++; tags[n] = tag; tq[n] = (c2 == sq || c2 == dq)
             if (mode == "ords") print cmd
             continue
         }
@@ -448,11 +449,11 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
 {
     if (n > 0) {
         t = $0; sub(/^\t+/, "", t)
-        if (t == tags[1]) { if (mode == "bodies") printf "\036"; for (i = 1; i < n; i++) tags[i] = tags[i + 1]; n-- }
-        else if (mode == "bodies") print
+        if (t == tags[1]) { if (mode == "bodies") printf "\036"; for (i = 1; i < n; i++) { tags[i] = tags[i + 1]; tq[i] = tq[i + 1] } n-- }
+        else if (mode == "bodies" || (mode == "litskel" && !tq[1])) print
         next
     }
-    if (mode == "skel") print
+    if (mode == "skel" || mode == "litskel") print
     # A newline is a command boundary only outside quotes and not after a `\` line continuation
     # (the tokenizer removes it, #1177): a multi-line "..." or `cmd \` + newline is ONE command.
     if (pend && q == "" && !cont) { cmd++; pd = 0 }
@@ -538,6 +539,7 @@ _mentions_git() {
 
 # _scan_text TEXT: the full scan of one command line (the outer command, or an inner shell text).
 _scan_text() {
+    local dir0="$_GB_DIR" dir_ok0="$_GB_DIR_OK"   # where this text starts, for its substitutions
     _GB_RAW="$1"
     _GB_CMD_SEQ=0
     _GB_HD_BOUND=0
@@ -560,7 +562,7 @@ _scan_text() {
         && _mentions_git "$_GB_RAW"; then # same raw+tokenized view as the expansion refusal
         block_desync
     fi
-    _scan_substitutions
+    _scan_substitutions "$dir0" "$dir_ok0"
 }
 
 # Command substitutions (#1187). The tokenizer keeps `$(git commit --no-verify)` inside ONE word of
@@ -620,17 +622,22 @@ function close_top(i) {
 }
 AWK
 
-# _scan_substitutions: scan the bodies of the `$(..)` / backtick substitutions of _GB_RAW.
+# _scan_substitutions DIR DIR_OK: scan the bodies of the `$(..)` / backtick substitutions of
+# _GB_RAW, in the directory state the text STARTED in (DIR, DIR_OK). A body runs where its
+# substitution runs, and after a `cd` in the text that point is not known statically, so DIR_OK
+# drops to 0 and a relative `-F` path in a body fails closed. Bodies of literal heredocs are text.
 _scan_substitutions() {
     local -a bodies
-    local body raw="$_GB_RAW"   # _scan_text below overwrites _GB_RAW: keep our own copy
+    local body raw="$_GB_RAW" lit   # _scan_text below overwrites _GB_RAW: keep our own copy
     [[ "$raw" == *'$('* || "$raw" == *'`'* ]] || return 0
     _mentions_git "$raw" || return 0
-    mapfile -d $'\036' -t bodies < <(printf '%s' "$raw" | awk -v mode=bodies "$_SUBST_AWK")
+    lit="$(printf '%s\n' "$raw" | awk -v mode=litskel "$_HD_AWK")"
+    mapfile -d $'\036' -t bodies < <(printf '%s' "$lit" | awk -v mode=bodies "$_SUBST_AWK")
     # A substitution is a subshell: its `cd` must not move the directory the next body, or the
     # caller, is judged in. _scan_text resets every other global it uses at its own start, and
     # nothing reads them after it returns (the callers' own scans are already done).
-    local dir="$_GB_DIR" dir_ok="$_GB_DIR_OK" flat
+    local dir="$1" dir_ok="$2" flat enter_dir="$_GB_DIR" enter_ok="$_GB_DIR_OK"
+    [[ "$raw" =~ (^|[^[:alnum:]_])(cd|pushd|popd)([^[:alnum:]_]|$) ]] && dir_ok=0
     # The outer text again with every outermost body replaced by `x`: the tokenizer closes a
     # double quote at a quote NESTED in `"$(echo ")")"`, so it misreads what follows a substitution
     # (`git commit -m "$(echo ")")" --no-verify`). Only when the stack came out balanced.
@@ -640,7 +647,11 @@ _scan_substitutions() {
         _scan_text "$body"
     done
     _GB_DIR="$dir" _GB_DIR_OK="$dir_ok"
-    [[ -z "$flat" || "$flat" == "$raw" ]] || _scan_text "$flat"
+    if [[ -n "$flat" && "$flat" != "$raw" ]]; then
+        _GB_DIR="$1" _GB_DIR_OK="$2"
+        _scan_text "$flat"
+    fi
+    _GB_DIR="$enter_dir" _GB_DIR_OK="$enter_ok"
 }
 
 block_inner() {

@@ -767,6 +767,30 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
     assert_allowed "$(printf '%s\n' 'git add -A && git commit -m "$(cat <<'"'EOF'" 'feat: x (and y)' 'EOF' ')" && git status')"
 }
 
+@test "reads a quoted ) in an env assignment inside an assignment substitution" {
+    assert_refused 'b=$(env X=")" git commit --no-verify -m x) 2>&1'
+}
+
+@test "a literal (quoted-delimiter) heredoc body is text, an unquoted one expands" {
+    assert_allowed "$(printf '%s\n' 'cat <<'"'EOF'" '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+    assert_allowed "$(printf '%s\n' "git commit -F- <<'EOF'" 'fix: x' '$(git commit --no-verify -m x)' 'EOF')"
+    assert_refused "$(printf '%s\n' 'cat <<EOF' '$(git commit --no-verify -m x)' 'EOF')"
+}
+
+@test "a substitution reads a relative -F in the directory it starts in" {
+    printf '%s\n' 'feat: x' '' 'gate-change-ok: because' > msg.txt
+    printf '%s\n' 'feat: x' > clean.txt
+    assert_refused 'echo $(git commit -F msg.txt)'
+    assert_allowed 'echo $(git commit -F clean.txt)'
+}
+
+@test "a relative -F inside a substitution fails closed once the text has a cd" {
+    printf '%s\n' 'feat: x' > clean.txt
+    assert_desync_refused 'cd /tmp; b=$(git commit -F clean.txt) 2>&1; cd /safe'
+    assert_desync_refused 'echo $(cd /safe; true) $(git commit -F clean.txt)'
+    assert_allowed 'echo $(cd /safe; true) $(git commit -F /dev/null -m x)'
+}
+
 @test "refuses a gate-change-ok line in a heredoc message inside \$(..)" {
     assert_refused "$(printf '%s\n' "git commit -m \"\$(cat <<'EOF'" 'feat: x' '' 'gate-change-ok: because' 'EOF' ')"')"
 }
