@@ -393,7 +393,7 @@ block_stdin() {
 #           quote is still open at end of input
 # `$'...'` (ANSI-C: backslash escapes, only an unescaped ' ends it) and `$"..."` are understood.
 read -r -d '' _HD_AWK <<'AWK'
-BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0 }
+BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0; pd = 0 }
 function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
     len = length(line)
     for (i = 1; i <= len; i++) {
@@ -408,15 +408,21 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
             nx = substr(line, i + 1, 1)
             if (nx == sq) { q = "A"; i++; continue }
             if (nx == dq) { q = dq; i++; continue }
+            if (nx == "(") { pd++; i++; continue }
         }
         if (c == "\\") { i++; continue }
+        # Mirror of the tokenizer's `)` rule (#1177, #1187): an unquoted `)` is a boundary unless it
+        # closes a `$(` opened since the last boundary. A boundary inside `$(..)` resets the depth, so
+        # in `b=$(a | c)` the `|` counts AND the closing `)` counts, exactly as the tokenizer cuts it.
+        if (c == "(" && pd > 0) { pd++; continue }
+        if (c == ")") { if (pd > 0) pd-- ; else cmd++; continue }
         if (c == sq || c == dq) { q = c; continue }
         if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[ \t;&|(]/)) {
             # A comment holds no openers and, like the shared tokenizer, no command boundaries.
             return
         }
-        if (c == ";" || c == "&") { cmd++; continue }
-        if (c == "|") { if (substr(line, i + 1, 1) == "|") { i++; cmd += 2 } else { pipe = 1; cmd++ } continue }
+        if (c == ";" || c == "&") { cmd++; pd = 0; continue }
+        if (c == "|") { pd = 0; if (substr(line, i + 1, 1) == "|") { i++; cmd += 2 } else { pipe = 1; cmd++ } continue }
         if (c != "<") continue
         if (substr(line, i, 3) == "<<<") { herestr = 1; i += 2; continue }
         if (substr(line, i, 2) == "<<") {
@@ -447,6 +453,7 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
     if (mode == "skel") print
     if (pend) cmd++
     pend = 1
+    pd = 0
     scan($0)
     if ($0 != "") endcmd = cmd
 }
@@ -549,6 +556,72 @@ _scan_text() {
         && _mentions_git "$_GB_RAW"; then # same raw+tokenized view as the expansion refusal
         block_desync
     fi
+    _scan_substitutions
+}
+
+# Command substitutions (#1187). The tokenizer keeps `$(git commit --no-verify)` inside ONE word of
+# the command that holds it, so its commit was never read; the chunk-count backstop blocked it only
+# by accident (the substitution's closing `)` made the two views disagree). With that miscount fixed,
+# the root fix is to scan each `$(..)` / backtick body as a command line of its own, expansions and
+# all (it runs in the same shell, so `"$p"` is no more opaque than in the outer text). Bodies come
+# from one quote-aware awk pass (single quotes hide them, double quotes do not, comments are
+# skipped) and each is strictly shorter than its text, so the recursion ends. Over-reads only.
+read -r -d '' _SUBST_AWK <<'AWK'
+BEGIN { RS = "\001"; sq = "'"; dq = "\"" }
+{
+    s = $0; len = length(s); insq = 0; indq = 0
+    for (i = 1; i <= len; i++) {
+        c = substr(s, i, 1)
+        if (insq) { if (c == sq) insq = 0; continue }
+        if (c == "\\") { i++; continue }
+        if (c == sq && !indq) { insq = 1; continue }
+        if (c == dq) { indq = !indq; continue }
+        if (c == "#" && !indq && (i == 1 || substr(s, i - 1, 1) ~ /[ \t\n;&|(]/)) {
+            while (i < len && substr(s, i + 1, 1) != "\n") i++
+            continue
+        }
+        if (c == "`") {
+            body = ""
+            for (i++; i <= len; i++) {
+                c = substr(s, i, 1)
+                if (c == "\\") { body = body c substr(s, i + 1, 1); i++; continue }
+                if (c == "`") break
+                body = body c
+            }
+            printf "%s\036", body
+            continue
+        }
+        if (c == "$" && substr(s, i + 1, 1) == "(") {
+            depth = 1; body = ""
+            for (i += 2; i <= len; i++) {
+                c = substr(s, i, 1)
+                if (c == "\\") { body = body c substr(s, i + 1, 1); i++; continue }
+                if (c == sq) {
+                    k = index(substr(s, i + 1), sq)
+                    if (k == 0) k = len - i
+                    body = body substr(s, i, k + 1); i += k; continue
+                }
+                if (c == "(") depth++
+                else if (c == ")" && --depth == 0) break
+                body = body c
+            }
+            printf "%s\036", body
+            continue
+        }
+    }
+}
+AWK
+
+# _scan_substitutions: scan the bodies of the `$(..)` / backtick substitutions of _GB_RAW.
+_scan_substitutions() {
+    local -a bodies
+    local body
+    [[ "$_GB_RAW" == *'$('* || "$_GB_RAW" == *'`'* ]] || return 0
+    _mentions_git "$_GB_RAW" || return 0
+    mapfile -d $'\036' -t bodies < <(printf '%s' "$_GB_RAW" | awk "$_SUBST_AWK")
+    for body in ${bodies[@]+"${bodies[@]}"}; do
+        _scan_text "$body"
+    done
 }
 
 block_inner() {

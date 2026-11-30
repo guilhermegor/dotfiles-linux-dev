@@ -678,3 +678,59 @@ assert_desync_refused() {
     [ "$status" -eq 0 ]
     assert_allowed ''
 }
+
+# --- #1187: a `$(..)` with a boundary inside it must not desync the scanner ---------------------
+
+RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{print $2}'"'"' | while read -r p; do b=$(/usr/bin/git -C "$p" rev-parse --abbrev-ref HEAD 2>/dev/null); d=$(/usr/bin/git -C "$p" status --porcelain 2>/dev/null | wc -l); echo "$p $b $d"; done'
+
+@test "allows the dev-loop rescue loop (pipes inside \$(..) assignments)" {
+    assert_allowed "$RESCUE_LOOP"
+}
+
+@test "allows bash <file> when the file holds the rescue loop" {
+    printf '%s\n' "$RESCUE_LOOP" > loop.sh
+    assert_allowed 'bash loop.sh'
+}
+
+@test "allows a script with a pipe inside \$(..) run through a pipeline or a here-string" {
+    printf '%s\n' 'out=$(git status --porcelain | wc -l)' 'echo "$out" | jq -r .x' > sweep.sh
+    assert_allowed 'echo "{}" | bash sweep.sh | jq -r .x'
+    assert_allowed 'bash sweep.sh <<<'"'"'{}'"'"
+}
+
+@test "allows echo \$(a | b) followed by more words and a nested \$((..))" {
+    assert_allowed 'echo $(git log | head -1) $((1 + 2)) done; git status'
+}
+
+@test "still refuses a bypass commit hidden inside the \$(..) of a loop" {
+    assert_refused 'while read -r p; do b=$(git commit --no-verify -m x | wc -l); done'
+}
+
+@test "still refuses a bypass commit after a \$(..) with a pipe inside" {
+    assert_refused 'b=$(git x | wc -l); git commit --no-verify -m x'
+}
+
+@test "still refuses a script whose loop commits with a bypass token" {
+    printf '%s\n' "$RESCUE_LOOP" 'git commit --no-verify -m x' > bad.sh
+    assert_refused 'bash bad.sh'
+}
+
+@test "refuses a bypass commit inside a bare \$(..), an assignment, backticks and double quotes" {
+    assert_refused 'b=$(git commit --no-verify -m x)'
+    assert_refused 'echo $(git commit --no-verify -m x)'
+    assert_refused 'echo "$(git commit --no-verify -m x)"'
+    assert_refused 'echo `git commit --no-verify -m x`'
+    assert_refused 'echo $(echo $(git commit --no-verify -m x))'
+}
+
+@test "a \$(..) inside single quotes is text, not a substitution" {
+    assert_allowed "echo '\$(git commit --no-verify -m x)'"
+}
+
+@test "allows a clean commit inside a substitution" {
+    assert_allowed 'b=$(git commit -m "feat: x" | wc -l)'
+}
+
+@test "still refuses an unterminated quote around a commit in a loop with \$(..)" {
+    assert_desync_refused 'b=$(git x | wc -l); echo "oops; git commit --no-verify'
+}
