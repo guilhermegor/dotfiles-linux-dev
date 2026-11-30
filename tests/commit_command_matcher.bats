@@ -2150,3 +2150,27 @@ _unres_cd() {
 @test "#1179 round 2: cdable_vars makes a relative cd unresolved like CDPATH" {
     _unres_cd 'shopt -s cdable_vars; cd app && git commit -m x'
 }
+
+# --- #1179 review round 3: `|| exit` in a background list, parenless function body, stray commit word --
+
+@test "#1179 round 3: cd X || exit in a background job or a pipeline is no guard" {
+    _unres_cd 'cd /clean || exit & git commit -m x' \
+              'cd /clean || exit | cat; git commit -m x' \
+              'cd /clean || exit |& cat; git commit -m x'
+}
+
+@test "#1179 round 3: a parenless function body is a function frame" {
+    _unres_cd 'function f { git commit -m b; }; f; cd /clean && git commit -m a'
+}
+
+@test "#1179 round 3: a commit word the walk could not place makes the answer unresolved" {
+    _where 'echo commit; cd /clean && git commit -m a'
+    [ "$output" = "dir=[] unres=1 reason=multiple" ]
+    _where 'git -C /a commit -m a && echo commit'
+    [ "$output" = "dir=[] unres=1 reason=multiple" ]
+}
+
+@test "#1179 round 3: a commit word inside a message is not a stray commit" {
+    _where 'cd /r && git commit -m "commit the thing"'
+    [ "$output" = "dir=[/r] unres=0 reason=" ]
+}

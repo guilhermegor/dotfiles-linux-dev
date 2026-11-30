@@ -1018,12 +1018,24 @@ _ccw_note() {
         first="${_CMD_WORDS[0]:-}"
     done
     [[ -n "$first" ]] && _ccw_keyword "$first"
+    if [[ "$first" == function ]]; then
+        # `function f { body; }`: the `{` is no first word, so open the body's frame here
+        for ((k = 0; k < ${#_CMD_WORDS[@]}; k++)); do [[ "${_CMD_WORDS[k]}" == '{' ]] && break; done
+        if ((k < ${#_CMD_WORDS[@]})); then
+            _ccw_push g 0 1
+            _CCW_FPEND=0
+            _CMD_WORDS=("${_CMD_WORDS[@]:k+1}")
+            _CMD_QLEAD=("${_CMD_QLEAD[@]:k+1}")
+            first="${_CMD_WORDS[0]:-}"
+        fi
+    fi
     if ((${#_CMD_WORDS[@]})); then
         if ((_CCW_ORGUARD)); then
             _CCW_ORGUARD=0
             # only a bare `exit` ends the shell: `return` errors at the top level of `bash -c` and goes
             # on, and `(exit 1)` leaves only its own subshell
-            if [[ "$first" == exit ]] && ((!opens)); then _CCW_TENT=0; else _CCW_BAD=1; fi
+            # and `cd X || exit &` / `| cat` run the whole list in a background job or a pipeline
+            if [[ "$first" == exit ]] && ((!opens && !(_CMD_END & 96))); then _CCW_TENT=0; else _CCW_BAD=1; fi
         fi
         # `builtin cd`, `command cd`, `time cd` are a cd all the same: read past them for the dispatch
         sw=("${_CMD_WORDS[@]}") sq=("${_CMD_QLEAD[@]}")
@@ -1056,7 +1068,13 @@ _ccw_note() {
         esac
         [[ "$first" == cd ]] || _CCW_LISTPURE=0
         _CMD_WORDS=("${sw[@]}") _CMD_QLEAD=("${sq[@]}")
-        if _words_invoke_commit; then _ccw_commit; fi
+        if _words_invoke_commit; then
+            _ccw_commit
+        else
+            # a `commit` word in a command the matcher does not read as a commit: a commit the walk
+            # cannot place, so its answer cannot be trusted over the matcher's
+            for w in "${_CMD_WORDS[@]}"; do [[ "$w" == commit ]] && _CCW_STRAY=1; done
+        fi
     fi
     if ((_CMD_END == 16)); then _ccw_pop p 0; fi
 }
@@ -1074,7 +1092,7 @@ _ccm_walk_commits() {
         || ((${#text} - ${#none} > 6)) || return 0
     stripped="$(printf '%s' "$text" | _strip_heredoc_bodies)"
     _CCW_FK=() _CCW_FC=() _CCW_FB=() _CCW_FT=() _CCW_FS=() _CCW_FF=()
-    _CCW_LOOP=0 _CCW_FPEND=0 _CCW_NEG=0 _CCW_HASCD=0
+    _CCW_LOOP=0 _CCW_FPEND=0 _CCW_NEG=0 _CCW_HASCD=0 _CCW_STRAY=0
     _CCW_CWD='' _CCW_BAD=0 _CCW_TENT=0 _CCW_LISTPURE=1 _CCW_ORGUARD=0 _CCW_CDEPTH=0 _CCW_CASE=0 _CCW_FUNC=0
     _CCW_DESYNC=0 _CCW_SEEN=0 _CCW_ENV=0 _CCW_CDPATH=0 _CCW_PHYSICAL=0 _CCW_N=0 _CCW_DIR='' _CCW_UNRES=0 _CCW_REASON=''
     [[ "$stripped" == *CDPATH* || "$stripped" == *cdable_vars* ]] && _CCW_CDPATH=1
@@ -1091,6 +1109,9 @@ _ccm_walk_commits() {
             COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=multiple
         else
             COMMIT_COMMAND_GIT_DIR="$_CCW_DIR" COMMIT_COMMAND_GIT_DIR_UNRESOLVED=$_CCW_UNRES COMMIT_COMMAND_GIT_DIR_REASON="$_CCW_REASON"
+        fi
+        if ((_CCW_STRAY && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
+            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON="multiple"
         fi
     elif ((_CCW_SEEN || _CCW_ENV)); then
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1
