@@ -2481,3 +2481,71 @@ _unres() {
         [ "$status" -ne 0 ] || { echo "false hit: $c"; return 1; }
     done
 }
+
+# --- #1196: commit_expand_script resolves a script through the tracked directory ---------------
+
+# _expand COMMAND [DIR [DIR_OK]]: run commit_expand_script in $BATS_TEST_TMPDIR and print its text.
+# A script path that cannot be resolved ends the text in a \036 byte, which gate_bypass_guard refuses.
+_expand() {
+    (cd "$BATS_TEST_TMPDIR" && bash -c 'source "$1"; commit_expand_script "${@:2}"' _ "$MATCHER" "$@")
+}
+
+_expand_tree() {
+    mkdir -p "$BATS_TEST_TMPDIR/sub"
+    printf '%s\n' 'echo MARK-SUB' > "$BATS_TEST_TMPDIR/sub/s.sh"
+    printf '%s\n' 'echo MARK-TOP' > "$BATS_TEST_TMPDIR/t.sh"
+    chmod +x "$BATS_TEST_TMPDIR/t.sh"
+}
+
+@test "commit_expand_script: a script after a cd is read from the tracked directory" {
+    _expand_tree
+    run _expand 'cd sub; bash s.sh'
+    [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
+    run _expand "cd $BATS_TEST_TMPDIR/sub && sh s.sh"
+    [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
+    run _expand 'cd sub; cd ..; bash t.sh'
+    [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
+    run _expand 'bash s.sh' sub
+    [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
+}
+
+@test "commit_expand_script: a substitution after a cd runs in the directory the cd left" {
+    _expand_tree
+    for c in 'cd sub; b=$(bash s.sh)' 'cd sub; echo `bash s.sh`'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]] || { echo "not expanded: $c"; return 1; }
+    done
+    run _expand 'cd sub; b=$(bash t.sh)'
+    [[ "$output" == *$'\036'* ]]
+}
+
+@test "commit_expand_script: dot, source and a direct path are expanded" {
+    _expand_tree
+    for c in '. ./t.sh' 'source t.sh' './t.sh' 'cd sub; ../t.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]] || { echo "not expanded: $c"; return 1; }
+    done
+}
+
+@test "commit_expand_script: an unknown directory or an unreadable file ends in a separator byte" {
+    _expand_tree
+    for c in 'cd "$X"; bash s.sh' 'cd; bash t.sh' 'cd -; bash t.sh' 'cd nowhere; bash s.sh' \
+             'cd sub; bash gone.sh' '. ./gone.sh' './gone.sh' 'source gone.sh'; do
+        run _expand "$c"
+        [[ "$output" == *$'\036' ]] || { echo "not refused: $c"; return 1; }
+    done
+    run _expand 'bash s.sh' sub 0
+    [[ "$output" == *$'\036' ]]
+    run _expand 'bash t.sh' '' 0
+    [[ "$output" == *$'\036' ]]
+    run _expand "bash $BATS_TEST_TMPDIR/t.sh" '' 0
+    [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
+}
+
+@test "commit_expand_script: what is no readable script is returned unchanged" {
+    _expand_tree
+    for c in 'bash gone.sh' 'bash -n t.sh' '/usr/bin/true' 'source ~/x' '. "$f"' 'echo cd sub'; do
+        run _expand "$c"
+        [ "$output" = "$c" ] || { echo "changed: $c"; return 1; }
+    done
+}
