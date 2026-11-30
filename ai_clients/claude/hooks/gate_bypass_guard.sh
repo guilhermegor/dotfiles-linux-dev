@@ -82,12 +82,37 @@ _words_change_dir_unknowably() {
     return 1
 }
 
+# _note_cd_word: sets _GB_CD_SEEN when a dequoted word of this command (before a commit's own
+# arguments) is, once any `( ) { } $ backtick` glued to it is dropped, a word that can change the
+# directory: `cd`, pushd, popd, or a wrapper/shell that may run one. `c''d`, `\cd`, `(cd` all match;
+# only the command word counts, after assignments and reserved words.
+_note_cd_word() {
+    local n="${#_CMD_WORDS[@]}" i w glue='[(){}$`]'   # in a variable: a `}` in the pattern would end the ${..}
+    ((_GB_SUB_AT >= 0)) && n=$_GB_SUB_AT
+    # `$(cd` / `(cd` / `` `cd ``: a word that opens a substitution counts wherever it stands
+    for ((i = 0; i < n; i++)); do
+        [[ "${_CMD_WORDS[i]}" == *['(`']* ]] || continue
+        w="${_CMD_WORDS[i]//$glue/}"
+        case "$w" in cd | pushd | popd) _GB_CD_SEEN=1; return 0 ;; esac
+    done
+    for ((i = 0; i < n; i++)); do
+        w="${_CMD_WORDS[i]//$glue/}"
+        [[ -z "$w" || "$_CCM_RESERVED" == *" $w "* || "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] && continue   # `X=1 cd`, `if cd`
+        case "$w" in
+            cd | pushd | popd | builtin | command | eval | exec | env | source | sh | bash | zsh | dash | ksh) _GB_CD_SEEN=1 ;;
+        esac
+        return 0   # only the command word: `echo cd` and `git log --grep cd` change nothing
+    done
+}
+
 # _note_cd: for a `cd` simple command (global _CMD_WORDS), move the tracked directory the way the
 # shell will: a literal absolute path replaces it, a literal relative path is appended to it.
 # `cd` with no argument, `cd -`, pushd/popd or an expanded path make it unknown until the next
 # literal absolute `cd`.
 _note_cd() {
     local first="${_CMD_WORDS[0]:-}" target
+    # The tokenizer's own (dequoted) command word: `c''d`, `\cd`, `pu''shd` count like the plain word.
+    _note_cd_word
     if _words_change_dir_unknowably; then
         _GB_DIR_OK=0
         return 0
@@ -388,13 +413,14 @@ block_stdin() {
 #   bodies  every heredoc body in opener order, each ended by a \036 byte
 #   ords    per opener, the ordinal of the simple command it belongs to, counted with the
 #           tokenizer's own rule (every unquoted ; & | and newline starts a new command)
+#   litskel like skel, but only the bodies of quoted-delimiter (literal) heredocs are removed
 #   chunks  how many simple commands the tokenizer must find (same rule, trailing blanks ignored)
 #   flags   which of pipe herestr procsub redirect occur outside quotes, plus openquote when a
 #           quote is still open at end of input
 # `$'...'` (ANSI-C: backslash escapes, only an unescaped ' ends it) and `$"..."` are understood.
 read -r -d '' _HD_AWK <<'AWK'
-BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0 }
-function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
+BEGIN { sq = "'"; dq = "\""; q = ""; n = 0; total = 0; cmd = 0; pend = 0; endcmd = 0; pd = 0; cont = 0 }
+function scan(line,    i, c, nx, j, c2, k, e, quoted, tag, len) {
     len = length(line)
     for (i = 1; i <= len; i++) {
         c = substr(line, i, 1)
@@ -408,29 +434,54 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
             nx = substr(line, i + 1, 1)
             if (nx == sq) { q = "A"; i++; continue }
             if (nx == dq) { q = dq; i++; continue }
+            if (nx == "(") { pd++; i++; continue }
         }
-        if (c == "\\") { i++; continue }
+        if (c == "\\") { if (i == len) cont = 1; i++; continue }
+        # Mirror of the tokenizer's `)` rule (#1177, #1187): an unquoted `)` is a boundary unless it
+        # closes a `$(` opened since the last boundary. A boundary inside `$(..)` resets the depth, so
+        # in `b=$(a | c)` the `|` counts AND the closing `)` counts, exactly as the tokenizer cuts it.
+        if (c == "(" && pd > 0) { pd++; continue }
+        if (c == ")") { if (pd > 0) pd-- ; else cmd++; continue }
         if (c == sq || c == dq) { q = c; continue }
         if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[ \t;&|(]/)) {
             # A comment holds no openers and, like the shared tokenizer, no command boundaries.
             return
         }
-        if (c == ";" || c == "&") { cmd++; continue }
-        if (c == "|") { if (substr(line, i + 1, 1) == "|") { i++; cmd += 2 } else { pipe = 1; cmd++ } continue }
+        # `>&2`, `<&3`, `&>f` are redirections, not a background `&` (tokenizer rule, #1166, #1187)
+        if (c == "&" && (substr(line, i - 1, 1) ~ /[<>]/ || substr(line, i + 1, 1) == ">")) continue
+        if (c == ";" || c == "&") { cmd++; pd = 0; continue }
+        if (c == "|") { pd = 0; if (substr(line, i + 1, 1) == "|") { i++; cmd += 2 } else { pipe = 1; cmd++ } continue }
         if (c != "<") continue
         if (substr(line, i, 3) == "<<<") { herestr = 1; i += 2; continue }
         if (substr(line, i, 2) == "<<") {
             j = i + 2
             if (substr(line, j, 1) == "-") j++
             while (substr(line, j, 1) ~ /[ \t]/) j++
-            c2 = substr(line, j, 1)
-            if (c2 == sq || c2 == dq) {
-                k = index(substr(line, j + 1), c2); tag = substr(line, j + 1, k - 1); i = j + k
-            } else {
-                rest = substr(line, j); tag = ""
-                if (match(rest, /^[^ \t'"<>|&;()]+/)) { tag = substr(rest, 1, RLENGTH); i = j + RLENGTH - 1 } else i = j - 1
+            # The delimiter word as bash reads it: quotes and backslashes are removed, and any of
+            # them makes the heredoc LITERAL (`<<\EOF`, `<<E"OF"`, `<<'E'OF`, not just `<<'EOF'`).
+            k = j; tag = ""; quoted = 0
+            while (k <= length(line)) {
+                c2 = substr(line, k, 1)
+                if (c2 == dq) {
+                    # inside "..." bash decodes \" \\ \` \$ before the delimiter is compared
+                    for (k++; k <= length(line); k++) {
+                        c2 = substr(line, k, 1)
+                        if (c2 == "\\" && substr(line, k + 1, 1) ~ /["\\`$]/) { tag = tag substr(line, k + 1, 1); k++ }
+                        else if (c2 == dq) break
+                        else tag = tag c2
+                    }
+                    k++; quoted = 1
+                } else if (c2 == sq) {
+                    e = index(substr(line, k + 1), c2)
+                    if (e == 0) { tag = tag substr(line, k + 1); k = length(line) + 1 }
+                    else { tag = tag substr(line, k + 1, e - 1); k += e + 1 }
+                    quoted = 1
+                } else if (c2 == "\\") { tag = tag substr(line, k + 1, 1); k += 2; quoted = 1 }
+                else if (c2 ~ /[ \t<>|&;()]/) break
+                else { tag = tag c2; k++ }
             }
-            n++; total++; tags[n] = tag
+            i = k - 1
+            n++; total++; tags[n] = tag; tq[n] = quoted
             if (mode == "ords") print cmd
             continue
         }
@@ -440,12 +491,16 @@ function scan(line,    i, c, nx, j, c2, k, tag, rest, len) {
 {
     if (n > 0) {
         t = $0; sub(/^\t+/, "", t)
-        if (t == tags[1]) { if (mode == "bodies") printf "\036"; for (i = 1; i < n; i++) tags[i] = tags[i + 1]; n-- }
-        else if (mode == "bodies") print
+        # litskel keeps a literal heredoc's terminator, so its opener still closes (an emptied heredoc)
+        if (t == tags[1]) { if (mode == "bodies") printf "\036"; if (mode == "litskel" && tq[1]) print; for (i = 1; i < n; i++) { tags[i] = tags[i + 1]; tq[i] = tq[i + 1] } n-- }
+        else if (mode == "bodies" || (mode == "litskel" && !tq[1])) print
         next
     }
-    if (mode == "skel") print
-    if (pend) cmd++
+    if (mode == "skel" || mode == "litskel") print
+    # A newline is a command boundary only outside quotes and not after a `\` line continuation
+    # (the tokenizer removes it, #1177): a multi-line "..." or `cmd \` + newline is ONE command.
+    if (pend && q == "" && !cont) { cmd++; pd = 0 }
+    cont = 0
     pend = 1
     scan($0)
     if ($0 != "") endcmd = cmd
@@ -527,6 +582,8 @@ _mentions_git() {
 
 # _scan_text TEXT: the full scan of one command line (the outer command, or an inner shell text).
 _scan_text() {
+    local dir0="$_GB_DIR" dir_ok0="$_GB_DIR_OK"   # where this text starts, for its substitutions
+    _GB_CD_SEEN=0
     _GB_RAW="$1"
     _GB_CMD_SEQ=0
     _GB_HD_BOUND=0
@@ -549,6 +606,108 @@ _scan_text() {
         && _mentions_git "$_GB_RAW"; then # same raw+tokenized view as the expansion refusal
         block_desync
     fi
+    _scan_substitutions "$dir0" "$dir_ok0" "$_GB_CD_SEEN"
+}
+
+# Command substitutions (#1187). The tokenizer keeps `$(git commit --no-verify)` inside ONE word of
+# the command that holds it, so its commit was never read; the chunk-count backstop blocked it only
+# by accident (the substitution's closing `)` made the two views disagree). With that miscount fixed,
+# the root fix is to scan each `$(..)` / backtick body as a command line of its own, expansions and
+# all (it runs in the same shell, so `"$p"` is no more opaque than in the outer text). Bodies come
+# from one quote-aware awk pass (single quotes hide them, double quotes do not, comments are
+# skipped) and each is strictly shorter than its text, so the recursion ends. Over-reads only.
+read -r -d '' _SUBST_AWK <<'AWK'
+BEGIN { RS = "\001"; sq = "'"; dq = "\""; bt = "`" }
+# One quote-aware pass with a stack of open contexts: T top level, P `$(` or `(`, B backtick,
+# D double quotes, S single quotes, A ANSI-C `$'..'`. Only OUTERMOST substitutions are emitted;
+# a nested one is found when its parent's body is scanned in turn.
+function unesc(b,    o, k, ch, nx) {
+    # one level of backtick escaping: \` \\ \$ lose their backslash
+    o = ""
+    for (k = 1; k <= length(b); k++) {
+        ch = substr(b, k, 1); nx = substr(b, k + 1, 1)
+        if (ch == "\\" && (nx == "`" || nx == "\\" || nx == "$")) { o = o nx; k++ }
+        else o = o ch
+    }
+    return o
+}
+function open(t, at) {
+    st[++sp] = t
+    if ((t == "P" || t == "B") && capsp == 0 && at) {
+        capty = t; capsp = sp; start = at
+        out = out substr(s, outpos, at - outpos); outpos = at
+    }
+}
+function close_top(i) {
+    if (sp == capsp) {
+        if (mode == "bodies") printf "%s\036", capty == "B" ? unesc(substr(s, start, i - start)) : substr(s, start, i - start)
+        else { out = out "x"; outpos = i }
+        capsp = 0
+    }
+    sp--
+}
+{
+    s = $0; len = length(s); sp = 1; st[1] = "T"; capsp = 0; out = ""; outpos = 1
+    for (i = 1; i <= len; i++) {
+        c = substr(s, i, 1); top = st[sp]
+        if (top == "S") { if (c == sq) sp--; continue }
+        if (top == "A") { if (c == "\\") i++; else if (c == sq) sp--; continue }
+        if (c == "\\") { i++; continue }
+        if (top == "D") {
+            if (c == dq) sp--
+            else if (c == "$" && substr(s, i + 1, 1) == "(") { i++; open("P", i + 1) }
+            else if (c == bt) open("B", i + 1)
+            continue
+        }
+        if (c == sq) { open("S", 0); continue }
+        if (c == dq) { open("D", 0); continue }
+        if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t\n;&|(]/)) {
+            while (i < len && substr(s, i + 1, 1) != "\n") i++
+            continue
+        }
+        if (c == "$" && substr(s, i + 1, 1) == sq) { i++; open("A", 0); continue }
+        if (c == "$" && substr(s, i + 1, 1) == "(") { i++; open("P", i + 1); continue }
+        if (c == bt) { if (top == "B") close_top(i); else open("B", i + 1); continue }
+        if ((c == "<" || c == ">") && substr(s, i + 1, 1) == "(") { i++; open("P", i + 1); continue }   # <(..) >(..)
+        if (c == "(" && top != "T") { open("P", 0); continue }
+        if (c == ")" && top == "P") close_top(i)
+    }
+    if (mode == "bodies") { if (capsp > 0) printf "%s\036", capty == "B" ? unesc(substr(s, start)) : substr(s, start) }
+    else if (capsp == 0 && sp == 1) printf "%s", out substr(s, outpos)
+}
+AWK
+
+# _scan_substitutions DIR DIR_OK: scan the bodies of the `$(..)` / backtick substitutions of
+# _GB_RAW, in the directory state the text STARTED in (DIR, DIR_OK). A body runs where its
+# substitution runs, and after a `cd` in the text that point is not known statically, so DIR_OK
+# drops to 0 and a relative `-F` path in a body fails closed. Bodies of literal heredocs are text.
+_scan_substitutions() {
+    local -a bodies
+    local body raw="$_GB_RAW" lit   # _scan_text below overwrites _GB_RAW: keep our own copy
+    [[ "$raw" == *'$('* || "$raw" == *'`'* || "$raw" == *'<('* || "$raw" == *'>('* ]] || return 0
+    _mentions_git "$raw" || return 0
+    lit="$(printf '%s\n' "$raw" | awk -v mode=litskel "$_HD_AWK")"
+    mapfile -d $'\036' -t bodies < <(printf '%s' "$lit" | awk -v mode=bodies "$_SUBST_AWK")
+    # A substitution is a subshell: its `cd` must not move the directory the next body, or the
+    # caller, is judged in. _scan_text resets every other global it uses at its own start, and
+    # nothing reads them after it returns (the callers' own scans are already done).
+    local dir="$1" dir_ok="$2" flat enter_dir="$_GB_DIR" enter_ok="$_GB_DIR_OK"
+    ((${3:-1})) && dir_ok=0   # the walk of this text saw a directory change (dequoted words)
+    # The outer text again with every outermost body replaced by `x`: the tokenizer closes a
+    # double quote at a quote NESTED in `"$(echo ")")"`, so it misreads what follows a substitution
+    # (`git commit -m "$(echo ")")" --no-verify`). Only when the stack came out balanced.
+    # From `lit` like the bodies: an apostrophe in a literal heredoc body must not unbalance it.
+    flat="$(printf '%s' "$lit" | awk -v mode=flat "$_SUBST_AWK")"
+    for body in ${bodies[@]+"${bodies[@]}"}; do
+        _GB_DIR="$dir" _GB_DIR_OK="$dir_ok"
+        _scan_text "$body"
+    done
+    _GB_DIR="$dir" _GB_DIR_OK="$dir_ok"
+    if [[ -n "$flat" && "$flat" != "$lit" ]]; then
+        _GB_DIR="$1" _GB_DIR_OK="$2"
+        _scan_text "$flat"
+    fi
+    _GB_DIR="$enter_dir" _GB_DIR_OK="$enter_ok"
 }
 
 block_inner() {
@@ -599,9 +758,14 @@ main() {
     command="$(printf '%s' "$payload" | jq -r '.tool_input.command // empty' 2>/dev/null)"
     [[ -n "$command" ]] || exit 0
     _GB_CWD="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
+    # \001 and \036 are the record and body separators of the awk passes: a command carrying one
+    # could split a body and hide an option from its commit. No real command line holds either.
+    [[ "$command" != *$'\001'* && "$command" != *$'\036'* ]] || block_desync
 
     # A `bash|sh <file>.sh` command runs its commits out of sight: append the script's text.
     command="$(commit_expand_script "$command")"
+    # The script text came in after the first check: refuse a separator byte inside it too.
+    [[ "$command" != *$'\001'* && "$command" != *$'\036'* ]] || block_desync
     _GB_DIR="$_GB_CWD"
     _GB_DIR_OK=1
     _scan_text "$command"

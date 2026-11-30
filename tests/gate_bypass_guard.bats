@@ -678,3 +678,211 @@ assert_desync_refused() {
     [ "$status" -eq 0 ]
     assert_allowed ''
 }
+
+# --- #1187: a `$(..)` with a boundary inside it must not desync the scanner ---------------------
+
+RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{print $2}'"'"' | while read -r p; do b=$(/usr/bin/git -C "$p" rev-parse --abbrev-ref HEAD 2>/dev/null); d=$(/usr/bin/git -C "$p" status --porcelain 2>/dev/null | wc -l); echo "$p $b $d"; done'
+
+@test "allows the dev-loop rescue loop (pipes inside \$(..) assignments)" {
+    assert_allowed "$RESCUE_LOOP"
+}
+
+@test "allows bash <file> when the file holds the rescue loop" {
+    printf '%s\n' "$RESCUE_LOOP" > loop.sh
+    assert_allowed 'bash loop.sh'
+}
+
+@test "allows a script with a pipe inside \$(..) run through a pipeline or a here-string" {
+    printf '%s\n' 'out=$(git status --porcelain | wc -l)' 'echo "$out" | jq -r .x' > sweep.sh
+    assert_allowed 'echo "{}" | bash sweep.sh | jq -r .x'
+    assert_allowed 'bash sweep.sh <<<'"'"'{}'"'"
+}
+
+@test "allows fd redirections (2>&1, >&2, &>f) next to a git mention" {
+    assert_allowed 'command -v gh >/dev/null 2>&1 || exit 0; git status'
+    assert_allowed 'git log >&2 && git status &> out.txt'
+    assert_allowed 'git status 2>&1 | head -1'
+}
+
+@test "still refuses a bypass commit chained after an fd redirection or a lone &" {
+    assert_refused 'git status 2>&1 && git commit --no-verify -m x'
+    assert_refused 'sleep 1 & git commit --no-verify -m x'
+}
+
+@test "allows a newline inside quotes and a backslash line continuation" {
+    assert_allowed "$(printf '%s\n' 'x="$(gh api r \' '  --jq q 2>/dev/null)"; git status')"
+    assert_allowed "$(printf '%s\n' 'echo "first git line' 'second line"' 'git status')"
+    assert_allowed "$(printf '%s\n' 'git log \' '  --oneline')"
+}
+
+@test "still refuses a bypass commit after a multi-line quote or a continuation" {
+    assert_refused "$(printf '%s\n' 'echo "first git line' 'second line" && git commit --no-verify -m x')"
+    assert_refused "$(printf '%s\n' 'git status \' '  && git commit --no-verify -m x')"
+}
+
+@test "allows the real subagent_stop_sweep.sh run by path, piped or fed a here-string" {
+    sweep="$BATS_TEST_DIRNAME/../ai_clients/claude/hooks/subagent_stop_sweep.sh"
+    cp "$sweep" ./sweep_real.sh
+    assert_allowed 'bash sweep_real.sh <<<'"'"'{}'"'"
+    assert_allowed 'echo "{}" | bash sweep_real.sh | jq -r .hookSpecificOutput.additionalContext'
+}
+
+@test "allows echo \$(a | b) followed by more words and a nested \$((..))" {
+    assert_allowed 'echo $(git log | head -1) $((1 + 2)) done; git status'
+}
+
+@test "still refuses a bypass commit hidden inside the \$(..) of a loop" {
+    assert_refused 'while read -r p; do b=$(git commit --no-verify -m x | wc -l); done'
+}
+
+@test "still refuses a bypass commit after a \$(..) with a pipe inside" {
+    assert_refused 'b=$(git x | wc -l); git commit --no-verify -m x'
+}
+
+@test "still refuses a script whose loop commits with a bypass token" {
+    printf '%s\n' "$RESCUE_LOOP" 'git commit --no-verify -m x' > bad.sh
+    assert_refused 'bash bad.sh'
+}
+
+@test "refuses a bypass commit inside a bare \$(..), an assignment, backticks and double quotes" {
+    assert_refused 'b=$(git commit --no-verify -m x)'
+    assert_refused 'echo $(git commit --no-verify -m x)'
+    assert_refused 'echo "$(git commit --no-verify -m x)"'
+    assert_refused 'echo `git commit --no-verify -m x`'
+    assert_refused 'echo $(echo $(git commit --no-verify -m x))'
+}
+
+@test "reads a substitution whose body holds quoted or commented parens" {
+    assert_refused 'echo $(git commit -m ")" --no-verify)'
+    assert_refused "echo \$(git commit -m ')' --no-verify)"
+    assert_refused 'echo $(echo # )'$'\n''git commit --no-verify -m x)'
+    assert_refused "echo \$(git commit -m \$')' --no-verify)"
+    assert_refused 'echo "$(git commit -m "$(echo ")")" --no-verify)"'
+    assert_refused 'git commit -m "$(echo ")")" --no-verify'
+    assert_refused 'git commit -m "$(echo ")")" -m "$(date)" --no-verify'
+}
+
+@test "allows the standard commit with a heredoc message inside \$(..), apostrophes and parens" {
+    assert_allowed "$(printf '%s\n' "git commit -m \"\$(cat <<'EOF'" "fix: don't break git hooks (really)" '' "It's about git." 'EOF' ')"')"
+    assert_allowed "$(printf '%s\n' 'git add -A && git commit -m "$(cat <<'"'EOF'" 'feat: x (and y)' 'EOF' ')" && git status')"
+}
+
+@test "reads a quoted ) in an env assignment inside an assignment substitution" {
+    assert_refused 'b=$(env X=")" git commit --no-verify -m x) 2>&1'
+}
+
+@test "a literal (quoted-delimiter) heredoc body is text, an unquoted one expands" {
+    assert_allowed "$(printf '%s\n' 'cat <<'"'EOF'" '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+    assert_allowed "$(printf '%s\n' "git commit -F- <<'EOF'" 'fix: x' '$(git commit --no-verify -m x)' 'EOF')"
+    assert_refused "$(printf '%s\n' 'cat <<EOF' '$(git commit --no-verify -m x)' 'EOF')"
+}
+
+@test "a substitution reads a relative -F in the directory it starts in" {
+    printf '%s\n' 'feat: x' '' 'gate-change-ok: because' > msg.txt
+    printf '%s\n' 'feat: x' > clean.txt
+    assert_refused 'echo $(git commit -F msg.txt)'
+    assert_allowed 'echo $(git commit -F clean.txt)'
+}
+
+@test "a relative -F inside a substitution fails closed once the text has a cd" {
+    printf '%s\n' 'feat: x' > clean.txt
+    assert_desync_refused 'cd /tmp; b=$(git commit -F clean.txt) 2>&1; cd /safe'
+    assert_desync_refused 'echo $(cd /safe; true) $(git commit -F clean.txt)'
+    assert_allowed 'echo $(cd /safe; true) $(git commit -F /dev/null -m x)'
+}
+
+@test "a quoted or escaped cd still makes a relative -F in a substitution fail closed" {
+    printf '%s\n' 'feat: x' > msg.txt
+    assert_desync_refused "c''d /repo; b=\$(git commit -F msg.txt)"
+    assert_desync_refused '"c"d /repo; b=$(git commit -F msg.txt)'
+    assert_desync_refused '\cd /repo; b=$(git commit -F msg.txt)'
+    assert_desync_refused "pu''shd /repo; b=\$(git commit -F msg.txt)"
+    assert_desync_refused 'builtin cd /repo; b=$(git commit -F msg.txt)'
+    assert_allowed 'b=$(git commit -F msg.txt)'
+}
+
+@test "every quoted spelling of a heredoc delimiter makes its body literal" {
+    assert_allowed "$(printf '%s\n' 'cat <<\EOF' '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+    assert_allowed "$(printf '%s\n' 'cat <<E"OF"' '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+    assert_allowed "$(printf '%s\n' "cat <<'E'OF" '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+    assert_refused "$(printf '%s\n' 'cat <<EOF' '$(git commit --no-verify -m x)' 'EOF' 'git status')"
+}
+
+@test "reads a substitution nested in escaped backticks" {
+    assert_refused 'echo `echo \`git commit --no-verify -m x\``'
+    assert_allowed 'echo `echo \`git status\``'
+}
+
+@test "reads process substitution bodies, at top level and nested" {
+    assert_refused 'cat <(git commit --no-verify -m x)'
+    assert_refused 'tee >(git commit --no-verify -m x)'
+    assert_refused 'echo $(cat <(git commit --no-verify -m x))'
+    assert_allowed 'cat <(git status) <(git log)'
+}
+
+@test "a case pattern paren inside a substitution does not hide a commit" {
+    assert_refused 'echo $(case x in a) git commit --no-verify -m x;; esac)'
+}
+
+@test "refuses a command carrying a record or body separator byte" {
+    assert_desync_refused "echo \$(git commit $(printf '\001') --no-verify -m x)"
+    assert_desync_refused "echo \$(git commit $(printf '\036') --no-verify -m x)"
+}
+
+@test "a literal heredoc body with an apostrophe does not skip the flat rescan" {
+    assert_refused "$(printf '%s\n' "cat <<'EOF'" "don't" 'EOF' 'git commit -m "$(echo ")")" --no-verify')"
+    assert_allowed "$(printf '%s\n' "cat <<'EOF'" "don't" 'EOF' 'git commit -m "$(echo ")")" -m "feat: x"')"
+    assert_refused 'git commit -m "$(echo ")")" --no-verify'
+}
+
+@test "refuses a separator byte inside a script the command runs" {
+    printf 'echo $(git commit %s --no-verify -m x)\n' "$(printf '\036')" > sep.sh
+    assert_desync_refused 'bash sep.sh'
+    printf 'echo $(git commit %s --no-verify -m x)\n' "$(printf '\001')" > sep1.sh
+    assert_desync_refused 'bash sep1.sh'
+}
+
+@test "a double-quoted heredoc delimiter is decoded before the terminator is matched" {
+    assert_refused "$(printf '%s\n' 'cat <<"A\"B"' 'body' 'A"B' 'git commit --no-verify -m x')"
+    assert_allowed "$(printf '%s\n' 'cat <<"A\"B"' 'body' 'A"B' 'git commit -m "feat: x"')"
+    assert_allowed "$(printf '%s\n' 'cat <<"A\"B"' '$(git commit --no-verify -m x)' 'A"B' 'git status')"
+    assert_allowed "$(printf '%s\n' 'cat <<E"OF"' 'x' 'EOF' 'git status')"
+}
+
+@test "only the command word makes the directory unknown, not a quoted cd argument" {
+    printf '%s\n' 'feat: x' > msg.txt
+    assert_allowed 'echo "cd"; b=$(git commit -F msg.txt)'
+    assert_allowed 'git log --grep cd; b=$(git commit -F msg.txt)'
+    assert_desync_refused 'X=1 cd /repo; b=$(git commit -F msg.txt)'
+    assert_allowed 'echo $((1<<2)); git status'
+}
+
+@test "refuses a gate-change-ok line in a heredoc message inside \$(..)" {
+    assert_refused "$(printf '%s\n' "git commit -m \"\$(cat <<'EOF'" 'feat: x' '' 'gate-change-ok: because' 'EOF' ')"')"
+}
+
+@test "an ANSI-C \$'\\'' does not hide a later substitution" {
+    assert_refused "echo \$'\\'' \$(git commit --no-verify -m x)"
+    assert_refused "echo \$'\\'' \`git commit --no-verify -m x\`"
+}
+
+@test "a substitution that cds does not move the directory of the next one" {
+    assert_refused 'echo $(cd /tmp; true) $(git commit --no-verify -m x)'
+}
+
+@test "allows |& and a quoted ) in a substitution next to git" {
+    assert_allowed 'git status |& head -1'
+    assert_allowed 'echo $(printf ")") && git status'
+}
+
+@test "a \$(..) inside single quotes is text, not a substitution" {
+    assert_allowed "echo '\$(git commit --no-verify -m x)'"
+}
+
+@test "allows a clean commit inside a substitution" {
+    assert_allowed 'b=$(git commit -m "feat: x" | wc -l)'
+}
+
+@test "still refuses an unterminated quote around a commit in a loop with \$(..)" {
+    assert_desync_refused 'b=$(git x | wc -l); echo "oops; git commit --no-verify'
+}
