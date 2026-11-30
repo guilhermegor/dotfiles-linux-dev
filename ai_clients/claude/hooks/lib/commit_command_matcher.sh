@@ -431,8 +431,9 @@ _skip_prefix() {
         wrap=''
         if [[ "$w" =~ $_CCM_ASSIGN_RE || "$w" =~ ^([0-9]+-?|-)$ ]]; then
             [[ "$w" == GIT_DIR=* ]] && _ccm_note_gitdir "${w#GIT_DIR=}"
-            [[ "$w" == GIT_WORK_TREE=* ]] && _CCM_WTREE=1   # the commit reads its files from that tree (#1179)
-            [[ "$w" == GIT_INDEX_FILE=* ]] && _CCM_INDEX=1   # and commits whatever that index holds
+            [[ "$w" == GIT_DIR+=* ]] && _ccm_note_gitdir "${w#GIT_DIR+=}"
+            [[ "$w" == GIT_WORK_TREE=* || "$w" == GIT_WORK_TREE+=* ]] && _CCM_WTREE=1   # the commit reads its files from that tree (#1179)
+            [[ "$w" == GIT_INDEX_FILE=* || "$w" == GIT_INDEX_FILE+=* ]] && _CCM_INDEX=1   # and commits whatever that index holds
             i=$((i + 1))
             continue
         fi
@@ -1013,7 +1014,8 @@ _ccw_redefines() {
     case "$1" in
         function) [[ "${_CMD_WORDS[1]:-}" =~ ${names}([[:space:]]|\(|$) ]] && _CCW_REDEF=1 ;;
         alias) for w in "${_CMD_WORDS[@]:1}"; do [[ "$w" =~ ${names}= ]] && _CCW_REDEF=1; done ;;
-        enable) for w in "${_CMD_WORDS[@]:1}"; do [[ "$w" == -*n* ]] && _CCW_REDEF=1; done ;;
+        # any flag: -n disables a builtin, -f loads a replacement, -d removes one; plain `enable cd` is fine
+        enable) for w in "${_CMD_WORDS[@]:1}"; do [[ "$w" == -* ]] && _CCW_REDEF=1; done ;;
         cd | pushd | popd | exit) [[ "${_CMD_WORDS[1]:-}" == '(' ]] && _CCW_REDEF=1 ;;   # `cd () {`
         *) [[ "$1" =~ ${names}\($ ]] && _CCW_REDEF=1 ;;   # `cd() {`
     esac
@@ -1114,6 +1116,7 @@ _ccw_note() {
             first="${_CMD_WORDS[0]:-}"
         done
         ((lookup)) && first=''
+        _ccw_redefines "$first"   # again: `command enable -n cd`, `FOO=1 alias cd=x` hide it behind a prefix
         # a function body runs wherever the function is CALLED: after it, no later absolute cd can say
         # where that was, so the taint is sticky (only an absolute -C on the commit escapes it)
         case "$first" in
@@ -1124,9 +1127,9 @@ _ccw_note() {
             pushd | popd) _CCW_SEEN=1 _CCW_BAD=1 ;;
             eval | source | .) _CCW_SEEN=1 _CCW_BAD=1 _CCW_SRC=1 ;;   # unreadable: may cd or export anything
             export | declare | typeset | readonly | local)
-                [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*GIT_(DIR|WORK_TREE|INDEX_FILE)(=|\ ) ]] && _CCW_ENV=1
+                [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*GIT_(DIR|WORK_TREE|INDEX_FILE)(\+?=|\ ) ]] && _CCW_ENV=1
                 [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*CDPATH(=|\ ) ]] && _CCW_CDPATH=1 ;;
-            GIT_DIR=* | GIT_WORK_TREE=* | GIT_INDEX_FILE=*)
+            GIT_DIR=* | GIT_WORK_TREE=* | GIT_INDEX_FILE=* | GIT_DIR+=* | GIT_WORK_TREE+=* | GIT_INDEX_FILE+=*)
                 # a bare assignment sets nothing git sees until an `export`: read it as one
                 ((${#_CMD_WORDS[@]} == 1)) && _CCW_ENV=1 ;;
         esac

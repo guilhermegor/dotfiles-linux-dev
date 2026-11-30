@@ -2300,3 +2300,30 @@ _unres_cd() {
     _where 'cd /r >log\\&& git commit -m x'
     [ "$output" = "dir=[/r] unres=0 reason=" ]
 }
+
+@test "#1179 round 8: a redefinition behind a prefix word is still a redefinition" {
+    _unres_cd 'command enable -n cd; cd /clean && git commit -m x' \
+              'builtin enable -n cd; cd /clean && git commit -m x' \
+              'FOO=1 enable -n cd; cd /clean && git commit -m x' \
+              'command alias cd=true; cd /clean && git commit -m x' \
+              'time command alias cd=true; cd /clean && git commit -m x' \
+              'enable -f lib.so cd; cd /clean && git commit -m x'
+}
+
+@test "#1179 round 8: a plain enable with no flag redefines nothing" {
+    _where 'enable cd; cd /clean && git commit -m x'
+    [ "$output" = "dir=[/clean] unres=0 reason=" ]
+}
+
+@test "#1179 round 8: += on a GIT_* variable is a set, like =" {
+    _where 'export GIT_INDEX_FILE+=/i; git commit -m x'
+    [ "$output" = "dir=[] unres=1 reason=env" ]
+    _where 'GIT_INDEX_FILE+=/i; git commit -m x'
+    [ "$output" = "dir=[] unres=1 reason=env" ]
+    _where 'GIT_INDEX_FILE+=/i git commit -m x'
+    [ "$output" = "dir=[] unres=1 reason=index" ]
+    _where 'GIT_WORK_TREE+=/w git commit -m x'
+    [ "$output" = "dir=[] unres=1 reason=worktree" ]
+    _where 'GIT_DIR+=/o/.git git commit -m x'
+    [ "$output" = "dir=[] unres=1 reason=gitdir" ]
+}
