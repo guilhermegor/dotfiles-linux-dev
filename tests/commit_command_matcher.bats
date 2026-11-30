@@ -2566,6 +2566,16 @@ _expand_tree() {
     done
 }
 
+@test "commit_expand_script: a script in a directory that does not exist yet is no refusal" {
+    _expand_tree
+    for c in 'cd nowhere; bash s.sh' 'fetch u r && cd r && bash install.sh' 'mkdir r && cd r && bash install.sh'; do
+        run _expand "$c"
+        [ "$output" = "$c" ] || { echo "refused: $c"; return 1; }
+    done
+    run _expand 'cd sub; bash gone.sh'
+    [[ "$output" == *$'\036' ]]
+}
+
 @test "commit_expand_script: lastpipe and CDPATH make the directory unknown" {
     _expand_tree
     for c in 'shopt -s lastpipe; echo | cd sub; bash s.sh' 'CDPATH=/x; cd sub; bash s.sh' \
@@ -2638,7 +2648,7 @@ _expand_tree() {
 
 @test "commit_expand_script: an unknown directory or an unreadable file ends in a separator byte" {
     _expand_tree
-    for c in 'cd "$X"; bash s.sh' 'cd; bash t.sh' 'cd -; bash t.sh' 'cd nowhere; bash s.sh' \
+    for c in 'cd "$X"; bash s.sh' 'cd; bash t.sh' 'cd -; bash t.sh' \
              'cd sub; bash gone.sh' '. ./gone.sh' './gone.sh' 'source gone.sh'; do
         run _expand "$c"
         [[ "$output" == *$'\036' ]] || { echo "not refused: $c"; return 1; }

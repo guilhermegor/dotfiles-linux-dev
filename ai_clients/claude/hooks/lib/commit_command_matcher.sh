@@ -1916,6 +1916,9 @@ commit_expand_script() {
             # or for a `.sh`. A plain `bash x.sh` and a build output (`make && ./build/app`) stay allowed.
             strict=1
             [[ "$shape" == shell ]] && strict=$_XDIR_CD
+            # After a cd into a directory that does not exist yet (`mkdir r && cd r && bash i.sh`)
+            # nothing can be read: the same generate-then-run limit as without a cd, not a decoy.
+            [[ "$path" == */* && ! -d "${path%/*}" ]] && strict=0
             [[ "$shape" == direct && "$file" != *.sh ]] && strict=0
             ((strict)) && _expand_unresolved
             return 0

@@ -1011,7 +1011,6 @@ evil_script_tree() {
 @test "refuses a script after a cd whose file cannot be resolved" {
     evil_script_tree
     assert_refused 'cd sub; bash missing.sh'
-    assert_refused 'cd nowhere; bash only.sh'
     assert_refused 'cd "$X"; bash only.sh'
     assert_refused 'cd; bash only.sh'
     assert_refused 'cd -; bash ok.sh'
@@ -1050,6 +1049,25 @@ evil_script_tree() {
     assert_allowed '. "$f"'
     assert_allowed 'bash missing.sh'
     assert_allowed 'bash script.sh -c git'
+}
+
+@test "the tracked directory decides which file is read: clean in one, evil in the other" {
+    mkdir -p sub
+    printf '%s\n' 'git commit --no-verify -m x' > x.sh
+    printf '%s\n' 'echo clean' > sub/x.sh
+    assert_allowed 'cd sub; bash x.sh'
+    assert_refused 'cd sub; cd ..; bash x.sh'
+    assert_refused 'bash x.sh'
+    assert_refused '(cd sub); bash x.sh'
+    assert_refused 'builtin cd sub; bash x.sh'
+    assert_refused 'cd sub | cat; bash x.sh'
+    assert_refused 'shopt -s lastpipe; echo | cd sub; bash x.sh'
+}
+
+@test "allows a script in a directory that does not exist yet" {
+    assert_allowed 'cd nowhere; bash only.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh'
+    assert_allowed 'fetch u r && cd r && bash install.sh'
 }
 
 @test "allows a build-then-run of a path that does not exist yet" {
