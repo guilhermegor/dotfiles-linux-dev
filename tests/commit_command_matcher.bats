@@ -2503,7 +2503,7 @@ _expand_tree() {
     [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
     run _expand "cd $BATS_TEST_TMPDIR/sub && sh s.sh"
     [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
-    run _expand 'cd sub; cd ..; bash t.sh'
+    run _expand 'cd sub; cd ..; bash t.sh' "$BATS_TEST_TMPDIR"
     [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
     run _expand 'bash s.sh' sub
     [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
@@ -2517,6 +2517,41 @@ _expand_tree() {
     done
     run _expand 'cd sub; b=$(bash t.sh)'
     [[ "$output" == *$'\036'* ]]
+}
+
+@test "commit_expand_script: every substitution of one command after a cd is expanded" {
+    _expand_tree
+    printf '%s\n' 'echo MARK-U' > "$BATS_TEST_TMPDIR/sub/u.sh"
+    for c in 'cd sub; echo $(bash s.sh) `bash u.sh`' 'cd sub; echo `bash s.sh` $(bash u.sh)' \
+             'cd sub; echo $(bash s.sh) $(bash u.sh)' 'cd sub; echo $(echo $(bash s.sh)) `bash u.sh`'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-SUB* && "$output" == *MARK-U* ]] || { echo "dropped a body: $c"; return 1; }
+    done
+}
+
+@test "commit_expand_script: a cd folds .. lexically and a relative base with .. is unresolved" {
+    _expand_tree
+    mkdir -p "$BATS_TEST_TMPDIR/other/deep"
+    printf '%s\n' 'echo MARK-OTHER' > "$BATS_TEST_TMPDIR/other/t.sh"
+    ln -s "$BATS_TEST_TMPDIR/other/deep" "$BATS_TEST_TMPDIR/lnk"
+    run _expand 'cd lnk; cd ..; bash t.sh' "$BATS_TEST_TMPDIR"
+    [[ "$output" == *MARK-TOP* && "$output" != *MARK-OTHER* && "$output" != *$'\036'* ]]
+    run _expand 'cd lnk; cd ..; bash t.sh'
+    [[ "$output" == *$'\036'* ]]
+    run _expand 'cd sub; cd .; bash s.sh'
+    [[ "$output" == *$'\036'* ]]
+}
+
+@test "commit_expand_script: a cd in a pipeline or in the background does not move the shell" {
+    _expand_tree
+    for c in 'cd sub | cat; bash t.sh' 'cd sub & bash t.sh' 'echo x | cd sub; bash t.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]] || { echo "cd moved the shell: $c"; return 1; }
+    done
+    run _expand 'cd sub && bash s.sh'
+    [[ "$output" == *MARK-SUB* ]]
+    run _expand 'cd sub || exit; bash s.sh'
+    [[ "$output" == *MARK-SUB* ]]
 }
 
 @test "commit_expand_script: dot, source and a direct path are expanded" {

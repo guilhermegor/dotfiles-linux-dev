@@ -1017,8 +1017,12 @@ evil_script_tree() {
     assert_refused 'cd -; bash ok.sh'
     assert_refused '. ./missing.sh'
     assert_refused './missing.sh'
+}
+
+@test "refuses a script that exists but cannot be read" {
+    evil_script_tree
     chmod 000 sub/ok.sh
-    [ -r sub/ok.sh ] && skip "readable despite chmod 000 (running as root)"
+    [ -r sub/ok.sh ] && skip "chmod 000 leaves the file readable: this run is root, so an unreadable file cannot be made here"
     assert_refused 'cd sub; bash ok.sh'
     assert_refused 'bash sub/ok.sh'
 }
@@ -1028,7 +1032,6 @@ evil_script_tree() {
     assert_allowed 'cd sub; bash ok.sh'
     assert_allowed "cd $PWD/sub; bash ok.sh"
     assert_allowed 'b=$(cd sub; bash ok.sh)'
-    assert_allowed 'cd sub; cd ..; bash ok.sh'
     assert_allowed 'cd sub; echo hi'
     assert_allowed 'b=$(. ok.sh)'
     assert_allowed 'source ./ok.sh'

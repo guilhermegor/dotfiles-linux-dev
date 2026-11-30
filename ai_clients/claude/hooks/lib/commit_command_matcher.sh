@@ -1809,7 +1809,13 @@ _expand_cd() {
     elif [[ "$target" == /* ]]; then
         _XDIR="$target" _XDIR_OK=1
     elif ((_XDIR_OK)); then
-        _XDIR="${_XDIR:+$_XDIR/}$target"
+        if [[ "$_XDIR" == /* ]]; then
+            _ccw_fold "$_XDIR/$target"   # bash's default cd -L folds `..` lexically, never through a link
+            _XDIR="$_CCW_FOLDED"
+        else
+            _XDIR="${_XDIR:+$_XDIR/}$target"
+            [[ "/$target/" == *'/./'* || "/$target/" == *'/../'* ]] && _XDIR_OK=0
+        fi
     fi
 }
 
@@ -1818,18 +1824,29 @@ _expand_cd() {
 # cd left, which the caller scanning that body on its own cannot know: expand it here, with the
 # tracked directory, and keep only what it appended.
 _expand_substitution() {
-    local text="${_CMD_WORDS[*]}" body inner
-    if [[ "$text" == *'$('* ]]; then
-        body="${text#*'$('}"
-        body="${body%')'*}"
-    elif [[ "$text" == *'`'* ]]; then
-        body="${text#*'`'}"
-        body="${body%'`'*}"
-    else
-        return 0
-    fi
-    inner="$(commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1)"
-    _EXPANDED+="${inner#"$body"}"
+    local text="${_CMD_WORDS[*]}" body inner c start=0 depth=0 bt=0 i
+    local -a bodies=()
+    for ((i = 0; i < ${#text}; i++)); do
+        c="${text:i:1}"
+        if ((depth)); then
+            [[ "$c" == '(' ]] && depth=$((depth + 1))
+            if [[ "$c" == ')' ]]; then
+                depth=$((depth - 1))
+                ((depth)) || bodies+=("${text:start:i-start}")
+            fi
+        elif ((bt)); then
+            if [[ "$c" == '`' ]]; then bodies+=("${text:start:i-start}"); bt=0; fi
+        elif [[ "$c" == '`' ]]; then
+            bt=1 start=$((i + 1))
+        elif [[ "$c" == '$' && "${text:i+1:1}" == '(' ]]; then
+            depth=1 start=$((i + 2)) i=$((i + 1))
+        fi
+    done
+    ((depth || bt)) && bodies+=("${text:start}")   # never closed: read the rest, not less
+    for body in ${bodies[@]+"${bodies[@]}"}; do
+        inner="$(commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1)"
+        _EXPANDED+="${inner#"$body"}"
+    done
 }
 
 # commit_expand_script COMMAND [DIR [DIR_OK [CD_SEEN]]]
@@ -1854,7 +1871,8 @@ commit_expand_script() {
     _expand_one() {
         local file='' path w syntax_only=0 first="${_CMD_WORDS[0]:-}" shape=''
         case "$first" in
-            cd | pushd | popd) _expand_cd; return 0 ;;
+            # A cd that ends at a pipe or `&`, or follows a pipe, runs in a child shell: it moves nothing.
+            cd | pushd | popd) ((_CMD_END & 96 || _CMD_PREV & 32)) || _expand_cd; return 0 ;;
         esac
         ((_XDIR_CD)) && _expand_substitution
         if [[ "${first##*/}" == "bash" || "${first##*/}" == "sh" ]]; then
