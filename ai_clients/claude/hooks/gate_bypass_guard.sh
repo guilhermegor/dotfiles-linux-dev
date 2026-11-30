@@ -571,61 +571,76 @@ _scan_text() {
 # from one quote-aware awk pass (single quotes hide them, double quotes do not, comments are
 # skipped) and each is strictly shorter than its text, so the recursion ends. Over-reads only.
 read -r -d '' _SUBST_AWK <<'AWK'
-BEGIN { RS = "\001"; sq = "'"; dq = "\"" }
+BEGIN { RS = "\001"; sq = "'"; dq = "\""; bt = "`" }
+# One quote-aware pass with a stack of open contexts: T top level, P `$(` or `(`, B backtick,
+# D double quotes, S single quotes, A ANSI-C `$'..'`. Only OUTERMOST substitutions are emitted;
+# a nested one is found when its parent's body is scanned in turn.
+function open(t, at) {
+    st[++sp] = t
+    if ((t == "P" || t == "B") && capsp == 0 && at) {
+        capsp = sp; start = at
+        out = out substr(s, outpos, at - outpos); outpos = at
+    }
+}
+function close_top(i) {
+    if (sp == capsp) {
+        if (mode == "bodies") printf "%s\036", substr(s, start, i - start)
+        else { out = out "x"; outpos = i }
+        capsp = 0
+    }
+    sp--
+}
 {
-    s = $0; len = length(s); insq = 0; indq = 0
+    s = $0; len = length(s); sp = 1; st[1] = "T"; capsp = 0; out = ""; outpos = 1
     for (i = 1; i <= len; i++) {
-        c = substr(s, i, 1)
-        if (insq) { if (c == sq) insq = 0; continue }
+        c = substr(s, i, 1); top = st[sp]
+        if (top == "S") { if (c == sq) sp--; continue }
+        if (top == "A") { if (c == "\\") i++; else if (c == sq) sp--; continue }
         if (c == "\\") { i++; continue }
-        if (c == sq && !indq) { insq = 1; continue }
-        if (c == dq) { indq = !indq; continue }
-        if (c == "#" && !indq && (i == 1 || substr(s, i - 1, 1) ~ /[ \t\n;&|(]/)) {
+        if (top == "D") {
+            if (c == dq) sp--
+            else if (c == "$" && substr(s, i + 1, 1) == "(") { i++; open("P", i + 1) }
+            else if (c == bt) open("B", i + 1)
+            continue
+        }
+        if (c == sq) { open("S", 0); continue }
+        if (c == dq) { open("D", 0); continue }
+        if (c == "#" && (i == 1 || substr(s, i - 1, 1) ~ /[ \t\n;&|(]/)) {
             while (i < len && substr(s, i + 1, 1) != "\n") i++
             continue
         }
-        if (c == "`") {
-            body = ""
-            for (i++; i <= len; i++) {
-                c = substr(s, i, 1)
-                if (c == "\\") { body = body c substr(s, i + 1, 1); i++; continue }
-                if (c == "`") break
-                body = body c
-            }
-            printf "%s\036", body
-            continue
-        }
-        if (c == "$" && substr(s, i + 1, 1) == "(") {
-            depth = 1; body = ""
-            for (i += 2; i <= len; i++) {
-                c = substr(s, i, 1)
-                if (c == "\\") { body = body c substr(s, i + 1, 1); i++; continue }
-                if (c == sq) {
-                    k = index(substr(s, i + 1), sq)
-                    if (k == 0) k = len - i
-                    body = body substr(s, i, k + 1); i += k; continue
-                }
-                if (c == "(") depth++
-                else if (c == ")" && --depth == 0) break
-                body = body c
-            }
-            printf "%s\036", body
-            continue
-        }
+        if (c == "$" && substr(s, i + 1, 1) == sq) { i++; open("A", 0); continue }
+        if (c == "$" && substr(s, i + 1, 1) == "(") { i++; open("P", i + 1); continue }
+        if (c == bt) { if (top == "B") close_top(i); else open("B", i + 1); continue }
+        if (c == "(" && top != "T") { open("P", 0); continue }
+        if (c == ")" && top == "P") close_top(i)
     }
+    if (mode == "bodies") { if (capsp > 0) printf "%s\036", substr(s, start) }
+    else if (capsp == 0 && sp == 1) printf "%s", out substr(s, outpos)
 }
 AWK
 
 # _scan_substitutions: scan the bodies of the `$(..)` / backtick substitutions of _GB_RAW.
 _scan_substitutions() {
     local -a bodies
-    local body
-    [[ "$_GB_RAW" == *'$('* || "$_GB_RAW" == *'`'* ]] || return 0
-    _mentions_git "$_GB_RAW" || return 0
-    mapfile -d $'\036' -t bodies < <(printf '%s' "$_GB_RAW" | awk "$_SUBST_AWK")
+    local body raw="$_GB_RAW"   # _scan_text below overwrites _GB_RAW: keep our own copy
+    [[ "$raw" == *'$('* || "$raw" == *'`'* ]] || return 0
+    _mentions_git "$raw" || return 0
+    mapfile -d $'\036' -t bodies < <(printf '%s' "$raw" | awk -v mode=bodies "$_SUBST_AWK")
+    # A substitution is a subshell: its `cd` must not move the directory the next body, or the
+    # caller, is judged in. _scan_text resets every other global it uses at its own start, and
+    # nothing reads them after it returns (the callers' own scans are already done).
+    local dir="$_GB_DIR" dir_ok="$_GB_DIR_OK" flat
+    # The outer text again with every outermost body replaced by `x`: the tokenizer closes a
+    # double quote at a quote NESTED in `"$(echo ")")"`, so it misreads what follows a substitution
+    # (`git commit -m "$(echo ")")" --no-verify`). Only when the stack came out balanced.
+    flat="$(printf '%s' "$raw" | awk -v mode=flat "$_SUBST_AWK")"
     for body in ${bodies[@]+"${bodies[@]}"}; do
+        _GB_DIR="$dir" _GB_DIR_OK="$dir_ok"
         _scan_text "$body"
     done
+    _GB_DIR="$dir" _GB_DIR_OK="$dir_ok"
+    [[ -z "$flat" || "$flat" == "$raw" ]] || _scan_text "$flat"
 }
 
 block_inner() {

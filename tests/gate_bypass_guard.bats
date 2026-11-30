@@ -752,6 +752,39 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
     assert_refused 'echo $(echo $(git commit --no-verify -m x))'
 }
 
+@test "reads a substitution whose body holds quoted or commented parens" {
+    assert_refused 'echo $(git commit -m ")" --no-verify)'
+    assert_refused "echo \$(git commit -m ')' --no-verify)"
+    assert_refused 'echo $(echo # )'$'\n''git commit --no-verify -m x)'
+    assert_refused "echo \$(git commit -m \$')' --no-verify)"
+    assert_refused 'echo "$(git commit -m "$(echo ")")" --no-verify)"'
+    assert_refused 'git commit -m "$(echo ")")" --no-verify'
+    assert_refused 'git commit -m "$(echo ")")" -m "$(date)" --no-verify'
+}
+
+@test "allows the standard commit with a heredoc message inside \$(..), apostrophes and parens" {
+    assert_allowed "$(printf '%s\n' "git commit -m \"\$(cat <<'EOF'" "fix: don't break git hooks (really)" '' "It's about git." 'EOF' ')"')"
+    assert_allowed "$(printf '%s\n' 'git add -A && git commit -m "$(cat <<'"'EOF'" 'feat: x (and y)' 'EOF' ')" && git status')"
+}
+
+@test "refuses a gate-change-ok line in a heredoc message inside \$(..)" {
+    assert_refused "$(printf '%s\n' "git commit -m \"\$(cat <<'EOF'" 'feat: x' '' 'gate-change-ok: because' 'EOF' ')"')"
+}
+
+@test "an ANSI-C \$'\\'' does not hide a later substitution" {
+    assert_refused "echo \$'\\'' \$(git commit --no-verify -m x)"
+    assert_refused "echo \$'\\'' \`git commit --no-verify -m x\`"
+}
+
+@test "a substitution that cds does not move the directory of the next one" {
+    assert_refused 'echo $(cd /tmp; true) $(git commit --no-verify -m x)'
+}
+
+@test "allows |& and a quoted ) in a substitution next to git" {
+    assert_allowed 'git status |& head -1'
+    assert_allowed 'echo $(printf ")") && git status'
+}
+
 @test "a \$(..) inside single quotes is text, not a substitution" {
     assert_allowed "echo '\$(git commit --no-verify -m x)'"
 }
