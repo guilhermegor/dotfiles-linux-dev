@@ -1045,6 +1045,7 @@ _ccw_peel() {
 _ccw_note() {
     local w opens=0 first k lookup pend=$_CCW_FPEND defn=0
     local -a sw sq
+    _ccm_note_suspect
     # leading `(` are subshell openers: `(cd /r && ..)`, `( cd /r )`, `((cd /r); ..)`
     _ccw_peel
     opens=$_CCW_PEELED
@@ -1173,7 +1174,7 @@ _ccw_note() {
 _ccm_walk_commits() {
     local text="$1" stripped none="${1//commit/}" saved_dir="$COMMIT_COMMAND_GIT_DIR"
     local saved_unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED saved_reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
-    [[ "$text" == *cd* || "$text" == *pushd* || "$text" == *popd* || "$text" == *GIT_* || "$text" == *[\\\"\']* \
+    [[ "$text" =~ $_CCM_SHAPE_RE || "$text" == *cd* || "$text" == *pushd* || "$text" == *popd* || "$text" == *GIT_* || "$text" == *[\\\"\']* \
         || "$text" == *eval* || "$text" == *source* || "$text" == '. '* || "$text" == *[\;\&\|\ ]'. '* ]] \
         || ((${#text} - ${#none} > 6)) || return 0
     stripped="$(printf '%s' "$text" | _strip_heredoc_bodies)"
@@ -1216,6 +1217,144 @@ _ccm_walk_commits() {
     return 0
 }
 
+# --- fail-closed families (#1186) ----------------------------------------------------------------
+#
+# Shapes the matcher cannot read reliably are not parsed one by one: each family below marks the
+# commit unresolved (or, when nothing else saw a commit, counts the command as one). A guard that sees
+# `unresolved` blocks instead of scanning the wrong repository.
+#   substitution  a `$(..)` / `<(..)` / `>(..)` / backtick body holds a commit, however it is quoted
+#   wrapper       `bash|sh|su|sg|.. -c STRING` / `eval` with git and commit in the text
+#   function      `function NAME {` / `coproc NAME {` with git and commit in the text
+#   config        git config injected by env, `-c`, `--config-env` or `git config` ahead of the commit
+#   shape         a command word from an expansion (`$C /x`), `trap` / `mapfile` / `readarray` / `shopt`
+#                 / `.` / `source` / `eval`, `export $(..)`, a bare multi-assignment of GIT_*, a
+#                 redefined `git`: any of them may move the commit anywhere
+# ponytail: a single-quoted span is blanked with one sed before the substitution scan, so an
+# apostrophe inside a double-quoted message can hide a substitution after it. The wrapper and
+# function families run only when no commit was found, and read the dequoted text: a mention of
+# `sh -c 'git commit'` in an argument over-blocks (fail closed), never lets one through.
+_CCM_SUSPECT=''
+_CCM_SHELLS=' sh bash dash zsh ksh ash csh tcsh fish su sg runuser '
+_CCM_CFG_RE='GIT_(CONFIG|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE)|--config-env|core\.(worktree|hooksPath)|include(If)?\.|hooksPath'
+# the shapes above a walk or a pass over the commands must look at (see _ccm_walk_commits)
+_CCM_SHAPE_RE='trap|mapfile|readarray|shopt|GIT_CONFIG|GIT_COMMON_DIR|GIT_OBJECT_DIRECTORY|config-env|core\.|include|hooksPath|export|declare|typeset|readonly|local|git[[:space:]]*\(\)|(^|[[:space:];&|(])[.][[:space:]]|[$]'
+
+# _ccm_note_suspect: one simple command of `_CMD_WORDS`; sets `_CCM_SUSPECT` to `config` or `shape`,
+# or `stray` for a command that holds git ... commit behind an expansion without being read as one.
+_ccm_note_suspect() {
+    local n=${#_CMD_WORDS[@]} hi=0 head i pre='' c=-1 g=-1 w
+    ((n)) || return 0
+    while ((hi < n)) && [[ "${_CMD_WORDS[hi]}" =~ $_CCM_ASSIGN_RE ]]; do hi=$((hi + 1)); done
+    head="${_CMD_WORDS[hi]:-}"
+    head="${head#"${head%%[!(]*}"}"   # a `(` glued to the command word
+    local -a sw=("${_CMD_WORDS[@]}") sq=("${_CMD_QLEAD[@]}")   # _words_invoke_commit peels a `(` off a word
+    local sd="$COMMIT_COMMAND_GIT_DIR" su="$COMMIT_COMMAND_GIT_DIR_UNRESOLVED" sr="${COMMIT_COMMAND_GIT_DIR_REASON:-}" isc=0
+    _words_invoke_commit && isc=1
+    for ((i = 0; isc && i < _COMMIT_ARGS_FROM && i < n; i++)); do pre+=" ${_CMD_WORDS[i]}"; done
+    _CMD_WORDS=("${sw[@]}") _CMD_QLEAD=("${sq[@]}")
+    COMMIT_COMMAND_GIT_DIR="$sd" COMMIT_COMMAND_GIT_DIR_UNRESOLVED="$su" COMMIT_COMMAND_GIT_DIR_REASON="$sr"
+    if ((isc)); then
+        [[ "$pre" =~ $_CCM_CFG_RE ]] && _CCM_SUSPECT=config
+        return 0
+    fi
+    if ((hi < n && ("${_CMD_QLEAD[hi]:-0}" & 8))) && [[ "$head" == *'$'* ]]; then _CCM_SUSPECT=${_CCM_SUSPECT:-shape}; fi
+    # `bash|sh|su|sg ... -c STRING` behind prefix words and options: the STRING runs a commit this reading
+    # never opens (an argument-position mention, `echo su -c ..`, stops at its first non-prefix word)
+    local pv=0 j=$hi base
+    while ((j < n)); do
+        w="${_CMD_WORDS[j]}" base="${w##*/}"
+        if [[ " $_CCM_SHELLS " == *" $base "* ]]; then
+            for ((i = j + 1; i < n; i++)); do
+                [[ "${_CMD_WORDS[i]}" =~ ^(-[A-Za-z]*c|--command) ]] && _CCM_SUSPECT=wrapper
+            done
+            break
+        elif [[ "$w" == -* ]]; then pv=1
+        elif ((pv)) || [[ "$_CCM_PFX_WORDS" == *" $base "* || "$w" =~ ^[0-9]+$ || "$w" =~ $_CCM_ASSIGN_RE ]]; then pv=0
+        else break; fi
+        j=$((j + 1))
+    done
+    case "$head" in
+        function | coproc) _CCM_SUSPECT=${_CCM_SUSPECT:-stray} ;;
+        eval) _CCM_SUSPECT=${_CCM_SUSPECT:-stray} ;;
+    esac
+    case "$head" in
+        trap | mapfile | readarray | . | source | eval) _CCM_SUSPECT=${_CCM_SUSPECT:-shape} ;;
+        shopt) [[ " ${_CMD_WORDS[*]} " == *lastpipe* ]] && _CCM_SUSPECT=${_CCM_SUSPECT:-shape} ;;
+        export | declare | typeset | local | readonly)
+            for ((i = hi + 1; i < n; i++)); do
+                (("${_CMD_QLEAD[i]:-0}" & 8)) && [[ "${_CMD_WORDS[i]}" == *'$'* ]] && _CCM_SUSPECT=${_CCM_SUSPECT:-shape}
+            done ;;
+    esac
+    if ((hi == n && n > 1)) && [[ " ${_CMD_WORDS[*]} " == *' GIT_'* ]]; then _CCM_SUSPECT=${_CCM_SUSPECT:-shape}; fi
+    if [[ "$head" == git || "$head" == export || "$head" == declare || "$head" == typeset || "$head" == readonly || "$head" == local ]] \
+        || ((hi > 0)); then
+        pre=" ${_CMD_WORDS[*]}"
+        [[ "$pre" =~ $_CCM_CFG_RE ]] && _CCM_SUSPECT=config
+    fi
+    # git ... commit behind an expansion (`env $OPT /tmp git commit`, `git $'a' -C $Y commit`)
+    for ((i = 0; i < n; i++)); do
+        w="${_CMD_WORDS[i]}"
+        if ((g < 0)) && [[ "${w##*/}" == git ]]; then g=$i
+        elif ((g >= 0 && c < 0)) && [[ "$w" == commit ]]; then c=$i; fi
+    done
+    if ((g >= 0 && c > g)); then
+        for ((i = 0; i < c; i++)); do
+            (("${_CMD_QLEAD[i]:-0}" & 10)) && [[ "${_CMD_WORDS[i]}" == *'$'* ]] && _CCM_SUSPECT=stray
+        done
+    fi
+    return 0
+}
+
+# _ccm_subst_commit TEXT: true when a substitution body of TEXT holds a git commit.
+_ccm_subst_commit() {
+    local t m rest
+    t="$(printf '%s' "$1" | sed -E "s/'[^']*'//g")"
+    while [[ "$t" =~ (\$\(|\<\(|\>\() ]]; do
+        m="${BASH_REMATCH[0]}"
+        rest="${t#*"$m"}"
+        if _ccm_close_subst "$rest"; then _ccm_has_commit_in "$_CCM_SUB_INNER" && return 0; fi
+        t="$rest"
+    done
+    t="$(printf '%s' "$1" | sed -E "s/'[^']*'//g")"
+    while [[ "$t" =~ \`([^\`]*)\` ]]; do
+        m="${BASH_REMATCH[0]}" rest="${BASH_REMATCH[1]}"
+        _ccm_has_commit_in "$rest" && return 0
+        t="${t#*"$m"}"
+    done
+    return 1
+}
+
+# _ccm_fail_closed TEXT HIT
+# Return 0 when TEXT must count as a git commit, after marking it unresolved where a family above
+# applies. HIT is 1 when the matcher already found a commit (its answer then only ever loses its
+# resolution), 0 when it found none (a family may still find one).
+_ccm_fail_closed() {
+    local text="$1" hit="$2" stripped D why=''
+    [[ "$text" == *git* ]] || { ((hit)); return; }
+    ((hit && COMMIT_COMMAND_GIT_DIR_UNRESOLVED)) && return 0   # already unresolved, with its own reason
+    stripped="$(printf '%s' "$text" | _strip_heredoc_bodies)"
+    D="${stripped//[\\\"\']/}"
+    if [[ "$D" == *commit* && ( "$stripped" == *'$('* || "$stripped" == *'`'* || "$stripped" == *'<('* || "$stripped" == *'>('* ) ]] \
+        && _ccm_subst_commit "$stripped"; then
+        why=substitution
+    elif ((!hit)) && [[ "$D" == *git*commit* ]]; then
+        _CCM_SUSPECT=''
+        _for_each_command "$stripped" _ccm_note_suspect
+        case "$_CCM_SUSPECT" in
+            wrapper) why=wrapper ;;
+            stray) why=shape ;;
+        esac
+    elif ((hit)) && [[ "$stripped" =~ (^|[^[:alnum:]_./-])(function[[:space:]]+)?git[[:space:]]*\(\) ]]; then
+        why=shape   # `git() { command git -C /o "$@"; }` redefines the binary the commit then runs
+    elif ((hit)) && [[ "$_CCM_SUSPECT" == config || "$_CCM_SUSPECT" == shape ]]; then
+        why="$_CCM_SUSPECT"
+    fi
+    [[ -n "$why" ]] || { ((hit)); return; }
+    # shellcheck disable=SC2034  # read by the hooks that source this file
+    COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON="$why"
+    return 0
+}
+
 # command_has_git_commit COMMAND
 # Return 0 if any segment of COMMAND (split on &&, ||, ; and |) is a git-commit invocation;
 # return 1 otherwise. On a match, COMMIT_COMMAND_GIT_DIR holds that invocation's `-C` directory
@@ -1223,7 +1362,8 @@ _ccm_walk_commits() {
 # Two readings, a hit on EITHER counts: the text as written, and the text with every `\<NL>`
 # joined. Over-reading is the safe direction for a guard (see _join_continuations).
 command_has_git_commit() {
-    _command_has_git_commit "$1" || return 1
+    _CCM_SUSPECT=''
+    if ! _command_has_git_commit "$1"; then _ccm_fail_closed "$1" 0; return; fi
     # A commit inside a `-c` string runs under the OUTER command's directory (`env -C /r flock l -c
     # '..'`, `GIT_DIR=/o su -c '..'`), which the opened-up text no longer carries. One answer is published
     # for the whole command, so it is not nameable here whichever commit came first (`git -C /a commit;
@@ -1237,6 +1377,7 @@ command_has_git_commit() {
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON=substitution
     else
         _ccm_walk_commits "$1"
+        _ccm_fail_closed "$1" 1
     fi
     return 0
 }
@@ -1278,7 +1419,7 @@ _command_has_git_commit() {
     # rewrites above cannot tell `a\>|` from `>|`), and a `)` that ends a command (`case x in p) git
     # commit;; esac`, `f() { git commit; }`, #1177) from a quoted one. It reads every character, so
     # only text that names a commit at all, and without heredoc bodies, which are data.
-    [[ "$stripped" == *commit* ]] || return 1
+    [[ "$stripped" == *commit* || "$stripped" == *[\\\"\']* ]] || return 1
     _CCM_HIT=0
     _for_each_command "$stripped" _note_commit_hit
     ((_CCM_HIT)) && return 0
