@@ -1794,34 +1794,161 @@ _strip_heredoc_bodies() {
     ' "${1:--}"
 }
 
-# commit_expand_script COMMAND
-# Echo COMMAND; when a simple command of it runs `bash|sh [flags] <file>.sh` and that file is a
-# readable regular file of at most 256 KiB, append the file's text so the caller can scan the
-# commits inside. One level only, no recursion. Skipped (fail open, the caller sees the original
-# command): syntax-only runs (`-n`), a relative path after a preceding `cd`, a path built from
-# expansion, and an unreadable or oversized file. Heredoc bodies are KEPT here (the title guard reads
-# a `-F-` heredoc title from them); commit_inline_messages() drops them before parsing commands.
+# _expand_cd
+# commit_expand_script's `cd`: move the tracked directory the way the shell will. A lone literal
+# path replaces it (absolute) or is appended to it (relative); anything else (no argument, `cd -`,
+# an option, an expansion, pushd/popd) makes it unknown until the next literal absolute `cd`.
+_expand_cd() {
+    local target="${_CMD_WORDS[1]:-}" was_cd="$_XDIR_CD"
+    _XDIR_CD=1
+    case "$target" in
+        '' | -* | '~'* | *'$'* | *'`'* | *'*'* | *'?'* | *'['* | *'{'* | *'\'*) _XDIR_OK=0; return 0 ;;
+    esac
+    local dest
+    if [[ "${_CMD_WORDS[0]}" != cd || ${#_CMD_WORDS[@]} -ne 2 ]]; then
+        _XDIR_OK=0
+        return 0
+    elif [[ "$target" == /* ]]; then
+        dest="$target"
+    elif ((_XDIR_OK)); then
+        if [[ "$_XDIR" == /* ]]; then
+            _ccw_fold "$_XDIR/$target"   # bash's default cd -L folds `..` lexically, never through a link
+            dest="$_CCW_FOLDED"
+        else
+            _XDIR="${_XDIR:+$_XDIR/}$target"
+            [[ "/$target/" == *'/./'* || "/$target/" == *'/../'* ]] && _XDIR_OK=0
+            return 0
+        fi
+    else
+        return 0
+    fi
+    # A cd to something that is no directory fails at run time. After `&&` nothing more runs in that
+    # chain (or the directory is made first: `mkdir r && cd r`), so the move stands; after `;`, a
+    # newline or `||` the shell stays where it was, and so does the tracker.
+    if [[ ! -d "$dest" ]] && ((!(_CMD_END & 128))); then _XDIR_CD="$was_cd"; return 0; fi
+    _XDIR="$dest" _XDIR_OK=1
+}
+
+# _expand_substitution
+# After a `cd`, a `$(..)` or backtick body of the current simple command runs in the directory the
+# cd left, which the caller scanning that body on its own cannot know: expand it here, with the
+# tracked directory, and keep only what it appended.
+_expand_substitution() {
+    local text="${_CMD_WORDS[*]}" body inner c start=0 depth=0 bt=0 i
+    local -a bodies=()
+    for ((i = 0; i < ${#text}; i++)); do
+        c="${text:i:1}"
+        if ((depth)); then
+            [[ "$c" == '(' ]] && depth=$((depth + 1))
+            if [[ "$c" == ')' ]]; then
+                depth=$((depth - 1))
+                ((depth)) || bodies+=("${text:start:i-start}")
+            fi
+        elif ((bt)); then
+            if [[ "$c" == '`' ]]; then bodies+=("${text:start:i-start}"); bt=0; fi
+        elif [[ "$c" == '`' ]]; then
+            bt=1 start=$((i + 1))
+        elif [[ "$c" == '$' && "${text:i+1:1}" == '(' ]]; then
+            depth=1 start=$((i + 2)) i=$((i + 1))
+        fi
+    done
+    ((depth || bt)) && bodies+=("${text:start}")   # never closed: read the rest, not less
+    for body in ${bodies[@]+"${bodies[@]}"}; do
+        inner="$(commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1)"
+        _EXPANDED+="${inner#"$body"}"
+    done
+}
+
+# commit_expand_script COMMAND [DIR [DIR_OK [CD_SEEN]]]
+# Echo COMMAND; when a simple command of it runs a script, append that script's text so the caller
+# can scan the commits inside. A script is `bash|sh [flags] <file>.sh`, `. <file>`, `source <file>`
+# or a direct path (`./x.sh`, `sub/x`). A relative path resolves through the directory the command
+# starts in (DIR, default the working directory; DIR_OK=0 says it is unknown) moved by every
+# `cd` before it (a `CDPATH=` word, or a cd after a pipe once `shopt -s lastpipe` ran, makes it
+# unknown). The bodies of a `$(..)` or backtick after a `cd` are expanded the same way, so
+# that part recurses through nested bodies; a script file is read one level only, never its own
+# scripts. A readable regular file of at most 256 KiB is appended.
+# When a script path cannot be resolved (#1196) the text ends in a \036 separator byte instead,
+# which the guards that must not miss a hidden commit already refuse (gate_bypass_guard treats it
+# as a desync): a relative path whose directory is unknown, a file that exists but cannot be read
+# or is over 256 KiB, and a file that does not exist after a `cd`, in the `.`/source shape, or as a
+# direct `.sh`. Skipped (fail open, nothing appended): syntax-only runs (`-n`), a path built from
+# expansion (`$x`, a backtick, `~`), a missing plain `bash x.sh` or direct non-`.sh` path with no
+# `cd` before it (`make && ./build/app`), a file with a NUL in its first line (bash refuses it
+# too), and a directory. Heredoc bodies are KEPT here (the title guard reads a `-F-` heredoc title
+# from them); commit_inline_messages() drops them before parsing commands.
 commit_expand_script() {
     _EXPANDED="$1"
-    _seen_cd=0
+    _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XLASTPIPE=0
+    _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     _expand_one() {
-        local file='' w syntax_only=0 first="${_CMD_WORDS[0]:-}"
-        if [[ "$first" == "cd" || "$first" == "pushd" ]]; then _seen_cd=1; return 0; fi
-        [[ "${first##*/}" == "bash" || "${first##*/}" == "sh" ]] || return 0
-        for w in "${_CMD_WORDS[@]:1}"; do
-            if [[ "$w" == -* ]]; then
-                [[ "$w" != --* && "$w" == *n* ]] && syntax_only=1
-                continue
-            fi
-            file="$w"
-            break
+        local file='' path w syntax_only=0 strict nulfirst first="${_CMD_WORDS[0]:-}" shape='' interp=bash
+        for w in "${_CMD_WORDS[@]}"; do   # CDPATH changes where a relative cd goes: the directory is unknown
+            [[ "$w" == CDPATH=* ]] && { _XDIR_OK=0 _XDIR_CD=1; }
         done
-        ((syntax_only)) && return 0
-        [[ "$file" == *.sh && "$file" != *'$'* && "$file" != *'`'* ]] || return 0
-        ((_seen_cd)) && [[ "$file" != /* ]] && return 0
-        [[ -f "$file" && -r "$file" ]] || return 0
-        (($(wc -c < "$file") <= 262144)) || return 0
-        _EXPANDED+=$'\n'"$(cat "$file")"
+        [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' lastpipe '* ]] && _XLASTPIPE=1
+        case "$first" in
+            # A cd that ends at a pipe or `&`, or follows a pipe, runs in a child shell and moves nothing,
+            # unless `shopt -s lastpipe` runs the last pipeline element here: then it is unknown.
+            cd | pushd | popd)
+                if ((_CMD_END & 96)); then return 0; fi
+                if ((_CMD_PREV & 32)); then ((_XLASTPIPE)) && { _XDIR_OK=0 _XDIR_CD=1; }; return 0; fi
+                _expand_cd; return 0 ;;
+        esac
+        ((_XDIR_CD)) && _expand_substitution
+        if [[ "${first##*/}" == "bash" || "${first##*/}" == "sh" ]]; then
+            shape=shell interp="${first##*/}"
+            for w in "${_CMD_WORDS[@]:1}"; do
+                if [[ "$w" == -* ]]; then
+                    [[ "$w" != --* && "$w" == *n* ]] && syntax_only=1
+                    continue
+                fi
+                file="$w"
+                break
+            done
+            ((syntax_only)) && return 0
+            [[ "$file" == *.sh ]] || return 0
+        elif [[ "$first" == . || "$first" == source ]]; then
+            shape=dot file="${_CMD_WORDS[1]:-}"
+        elif [[ "$first" == */* ]]; then
+            shape=direct file="$first"
+        else
+            return 0
+        fi
+        [[ -n "$file" && "$file" != *'$'* && "$file" != *'`'* && "$file" != '~'* ]] || return 0
+        path="$file"
+        if [[ "$file" != /* ]]; then
+            ((_XDIR_OK)) || { _expand_unresolved; return 0; }
+            path="${_XDIR:+$_XDIR/}$file"
+        fi
+        if [[ ! -e "$path" ]]; then
+            # Missing is refused only where it can hide a script: after a cd, in the `.`/source shape,
+            # or for a `.sh`. A plain `bash x.sh` and a build output (`make && ./build/app`) stay allowed.
+            strict=1
+            [[ "$shape" == shell ]] && strict=$_XDIR_CD
+            # After a cd into a directory that does not exist yet (`mkdir r && cd r && bash i.sh`)
+            # nothing can be read: the same generate-then-run limit as without a cd, not a decoy.
+            [[ "$path" == */* && ! -d "${path%/*}" ]] && strict=0
+            [[ "$shape" == direct && "$file" != *.sh ]] && strict=0
+            ((strict)) && _expand_unresolved
+            return 0
+        fi
+        [[ -f "$path" ]] || return 0
+        [[ -r "$path" ]] || { _expand_unresolved; return 0; }
+        # bash refuses a file only when a NUL sits in its first line (check_binary_file): a NUL later
+        # on does not stop it, so only that case is skipped as a binary.
+        # The skip holds only for bash: a `sh` (dash) or a non-bash shebang runs the file past the NUL.
+        if head -n 1 "$path" | head -c 80 | LC_ALL=C grep -qaP '\x00'; then
+            nulfirst="$(head -n 1 "$path" | head -c 80 | tr -d '\0')"
+            [[ "$shape" == direct && "$nulfirst" == '#!'* && "$nulfirst" != *bash* ]] && interp='sh'
+            [[ "$interp" == bash ]] && return 0
+        fi
+        if (($(wc -c < "$path") > 262144)); then
+            # A big `./configure` or tool is no script to hide a commit in; a `.sh`, or any size via bash, is.
+            [[ "$shape" == direct && "$file" != *.sh ]] || _expand_unresolved
+            return 0
+        fi
+        _EXPANDED+=$'\n'"$(cat "$path" 2>/dev/null)"
     }
     _for_each_command "$1" _expand_one
     printf '%s' "$_EXPANDED"

@@ -2481,3 +2481,204 @@ _unres() {
         [ "$status" -ne 0 ] || { echo "false hit: $c"; return 1; }
     done
 }
+
+# --- #1196: commit_expand_script resolves a script through the tracked directory ---------------
+
+# _expand COMMAND [DIR [DIR_OK]]: run commit_expand_script in $BATS_TEST_TMPDIR and print its text.
+# A script path that cannot be resolved ends the text in a \036 byte, which gate_bypass_guard refuses.
+_expand() {
+    (cd "$BATS_TEST_TMPDIR" && bash -c 'source "$1"; commit_expand_script "${@:2}"' _ "$MATCHER" "$@")
+}
+
+_expand_tree() {
+    mkdir -p "$BATS_TEST_TMPDIR/sub"
+    printf '%s\n' 'echo MARK-SUB' > "$BATS_TEST_TMPDIR/sub/s.sh"
+    printf '%s\n' 'echo MARK-TOP' > "$BATS_TEST_TMPDIR/t.sh"
+    chmod +x "$BATS_TEST_TMPDIR/t.sh"
+}
+
+@test "commit_expand_script: a script after a cd is read from the tracked directory" {
+    _expand_tree
+    run _expand 'cd sub; bash s.sh'
+    [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
+    run _expand "cd $BATS_TEST_TMPDIR/sub && sh s.sh"
+    [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
+    run _expand 'cd sub; cd ..; bash t.sh' "$BATS_TEST_TMPDIR"
+    [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
+    run _expand 'bash s.sh' sub
+    [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
+}
+
+@test "commit_expand_script: a substitution after a cd runs in the directory the cd left" {
+    _expand_tree
+    for c in 'cd sub; b=$(bash s.sh)' 'cd sub; echo `bash s.sh`'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]] || { echo "not expanded: $c"; return 1; }
+    done
+    run _expand 'cd sub; b=$(bash t.sh)'
+    [[ "$output" == *$'\036'* ]]
+}
+
+@test "commit_expand_script: every substitution of one command after a cd is expanded" {
+    _expand_tree
+    printf '%s\n' 'echo MARK-U' > "$BATS_TEST_TMPDIR/sub/u.sh"
+    for c in 'cd sub; echo $(bash s.sh) `bash u.sh`' 'cd sub; echo `bash s.sh` $(bash u.sh)' \
+             'cd sub; echo $(bash s.sh) $(bash u.sh)' 'cd sub; echo $(echo $(bash s.sh)) `bash u.sh`'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-SUB* && "$output" == *MARK-U* ]] || { echo "dropped a body: $c"; return 1; }
+    done
+}
+
+@test "commit_expand_script: a cd folds .. lexically and a relative base with .. is unresolved" {
+    _expand_tree
+    mkdir -p "$BATS_TEST_TMPDIR/other/deep"
+    printf '%s\n' 'echo MARK-OTHER' > "$BATS_TEST_TMPDIR/other/t.sh"
+    ln -s "$BATS_TEST_TMPDIR/other/deep" "$BATS_TEST_TMPDIR/lnk"
+    run _expand 'cd lnk; cd ..; bash t.sh' "$BATS_TEST_TMPDIR"
+    [[ "$output" == *MARK-TOP* && "$output" != *MARK-OTHER* && "$output" != *$'\036'* ]]
+    run _expand 'cd lnk; cd ..; bash t.sh' rel
+    [[ "$output" == *$'\036'* ]]
+    run _expand 'cd sub; cd .; bash s.sh' rel
+    [[ "$output" == *$'\036'* ]]
+}
+
+@test "commit_expand_script: with no DIR the base is the working directory, so cd .. resolves" {
+    _expand_tree
+    run _expand 'cd sub; cd ..; bash t.sh'
+    [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
+    run _expand 'cd sub; cd .; bash s.sh'
+    [[ "$output" == *MARK-SUB* && "$output" != *$'\036'* ]]
+}
+
+@test "commit_expand_script: a missing direct path is refused after a cd or when it is a .sh" {
+    _expand_tree
+    for c in 'make && ./build/app' 'cmake --build b && b/bin/tool' 'npm i && node_modules/.bin/x'; do
+        run _expand "$c"
+        [ "$output" = "$c" ] || { echo "refused a build-then-run: $c"; return 1; }
+    done
+    for c in './gone.sh' 'cd sub; ./gone.sh'; do
+        run _expand "$c"
+        [[ "$output" == *$'\036' ]] || { echo "not refused: $c"; return 1; }
+    done
+    for c in 'cd build && make && ./app' 'cd sub; ./gone'; do
+        run _expand "$c"
+        [ "$output" = "$c" ] || { echo "refused a build-then-run after a cd: $c"; return 1; }
+    done
+}
+
+@test "commit_expand_script: a script in a directory that does not exist yet is no refusal" {
+    _expand_tree
+    for c in 'cd nowhere; bash s.sh' 'fetch u r && cd r && bash install.sh' 'mkdir r && cd r && bash install.sh'; do
+        run _expand "$c"
+        [ "$output" = "$c" ] || { echo "refused: $c"; return 1; }
+    done
+    run _expand 'cd sub; bash gone.sh'
+    [[ "$output" == *$'\036' ]]
+}
+
+@test "commit_expand_script: a failed cd is no move unless && follows, and a quoted target is the same dir" {
+    _expand_tree
+    for c in 'cd nowhere; bash t.sh' 'cd nowhere || bash t.sh' 'cd t.sh; bash t.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]] || { echo "moved on a failed cd: $c"; return 1; }
+    done
+    run _expand 'cd nowhere && bash t.sh'
+    [ "$output" = 'cd nowhere && bash t.sh' ]
+    run _expand 'cd "sub"; bash s.sh'
+    [[ "$output" == *MARK-SUB* ]]
+    run _expand "cd 'sub'; bash s.sh"
+    [[ "$output" == *MARK-SUB* ]]
+}
+
+@test "commit_expand_script: lastpipe and CDPATH make the directory unknown" {
+    _expand_tree
+    for c in 'shopt -s lastpipe; echo | cd sub; bash s.sh' 'CDPATH=/x; cd sub; bash s.sh' \
+             'export CDPATH=/x; cd sub; bash s.sh' 'CDPATH=/x cd sub; bash s.sh'; do
+        run _expand "$c"
+        [[ "$output" == *$'\036' ]] || { echo "not refused: $c"; return 1; }
+    done
+}
+
+@test "commit_expand_script: a NUL in the first line skips only what bash runs" {
+    _expand_tree
+    printf '#!/bin/sh\0\n%s\n' 'echo MARK-DASH' > "$BATS_TEST_TMPDIR/nulsh"
+    printf '#!/bin/bash\0\n%s\n' 'echo MARK-BASH' > "$BATS_TEST_TMPDIR/nulbash"
+    chmod +x "$BATS_TEST_TMPDIR/nulsh" "$BATS_TEST_TMPDIR/nulbash"
+    run _expand './nulsh'
+    [[ "$output" == *MARK-DASH* ]]
+    run _expand './nulbash'
+    [[ "$output" != *MARK-BASH* ]]
+    printf '#!/bin/sh\0\n%s\n' 'echo MARK-DASH2' > "$BATS_TEST_TMPDIR/d.sh"
+    run _expand 'sh d.sh'
+    [[ "$output" == *MARK-DASH2* ]]
+}
+
+@test "commit_expand_script: an oversized non-.sh direct path is no refusal" {
+    _expand_tree
+    { printf '#!/bin/sh\n'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > "$BATS_TEST_TMPDIR/configure"
+    chmod +x "$BATS_TEST_TMPDIR/configure"
+    run _expand './configure'
+    [ "$output" = './configure' ]
+}
+
+@test "commit_expand_script: a file bash would still run is never skipped as binary or as too big" {
+    _expand_tree
+    printf '%s\n\0' 'echo MARK-NUL' > "$BATS_TEST_TMPDIR/nul.sh"
+    { echo 'echo MARK-BIG'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > "$BATS_TEST_TMPDIR/big.sh"
+    chmod +x "$BATS_TEST_TMPDIR/nul.sh" "$BATS_TEST_TMPDIR/big.sh"
+    for c in './nul.sh' '. ./nul.sh' 'bash nul.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-NUL* && "$output" != *$'\036'* ]] || { echo "NUL file skipped: $c"; return 1; }
+    done
+    for c in './big.sh' '. ./big.sh' 'bash big.sh'; do
+        run _expand "$c"
+        [[ "$output" == *$'\036' && "$output" != *MARK-BIG* ]] || { echo "oversized not refused: $c"; return 1; }
+    done
+    printf '\0abc\n' > "$BATS_TEST_TMPDIR/bin.dat"
+    chmod +x "$BATS_TEST_TMPDIR/bin.dat"
+    run _expand './bin.dat'
+    [ "$output" = './bin.dat' ]
+}
+
+@test "commit_expand_script: a cd in a pipeline or in the background does not move the shell" {
+    _expand_tree
+    for c in 'cd sub | cat; bash t.sh' 'cd sub & bash t.sh' 'echo x | cd sub; bash t.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]] || { echo "cd moved the shell: $c"; return 1; }
+    done
+    run _expand 'cd sub && bash s.sh'
+    [[ "$output" == *MARK-SUB* ]]
+    run _expand 'cd sub || exit; bash s.sh'
+    [[ "$output" == *MARK-SUB* ]]
+}
+
+@test "commit_expand_script: dot, source and a direct path are expanded" {
+    _expand_tree
+    for c in '. ./t.sh' 'source t.sh' './t.sh' 'cd sub; ../t.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]] || { echo "not expanded: $c"; return 1; }
+    done
+}
+
+@test "commit_expand_script: an unknown directory or an unreadable file ends in a separator byte" {
+    _expand_tree
+    for c in 'cd "$X"; bash s.sh' 'cd; bash t.sh' 'cd -; bash t.sh' \
+             'cd sub; bash gone.sh' '. ./gone.sh' './gone.sh' 'source gone.sh'; do
+        run _expand "$c"
+        [[ "$output" == *$'\036' ]] || { echo "not refused: $c"; return 1; }
+    done
+    run _expand 'bash s.sh' sub 0
+    [[ "$output" == *$'\036' ]]
+    run _expand 'bash t.sh' '' 0
+    [[ "$output" == *$'\036' ]]
+    run _expand "bash $BATS_TEST_TMPDIR/t.sh" '' 0
+    [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]]
+}
+
+@test "commit_expand_script: what is no readable script is returned unchanged" {
+    _expand_tree
+    for c in 'bash gone.sh' 'bash -n t.sh' '/usr/bin/true' 'source ~/x' '. "$f"' 'echo cd sub'; do
+        run _expand "$c"
+        [ "$output" = "$c" ] || { echo "changed: $c"; return 1; }
+    done
+}

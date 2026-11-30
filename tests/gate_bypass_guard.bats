@@ -967,3 +967,140 @@ RESCUE_LOOP='/usr/bin/git worktree list --porcelain | awk '"'"'/^worktree /{prin
 @test "a \$'..' heredoc delimiter with an escape fails closed" {
     assert_desync_refused "$(printf '%s\n' "cat <<\$'E\\x4fF'" 'x' 'EOF' 'git commit --no-verify -m x')"
 }
+
+# --- #1196: a script run after a cd, or through `.`, `source` or `./` --------------------------
+
+evil_script_tree() {
+    mkdir -p sub
+    printf '%s\n' 'git commit --no-verify -m x' > sub/only.sh
+    cp sub/only.sh evil.sh
+    chmod +x evil.sh
+    printf '%s\n' 'echo hi' > sub/ok.sh
+    cp sub/ok.sh ok.sh
+    chmod +x ok.sh
+}
+
+@test "refuses a script run after a cd, through the tracked directory" {
+    evil_script_tree
+    assert_refused 'cd sub; bash only.sh'
+    assert_refused 'cd sub && bash only.sh'
+    assert_refused "cd $PWD/sub; bash only.sh"
+    assert_refused 'b=$(cd sub; bash only.sh)'
+    assert_refused 'cd sub; cd ..; bash sub/only.sh'
+}
+
+@test "refuses a substitution script after a cd: its directory is not known" {
+    evil_script_tree
+    assert_refused 'cd sub; b=$(bash only.sh)'
+    assert_refused "cd sub; b=\$(bash $PWD/sub/only.sh)"
+}
+
+@test "refuses a script run through dot, source or direct execution" {
+    evil_script_tree
+    assert_refused 'b=$(. evil.sh)'
+    assert_refused 'b=$(source evil.sh)'
+    assert_refused 'b=$(./evil.sh)'
+    assert_refused '. ./evil.sh'
+    assert_refused 'source ./evil.sh'
+    assert_refused './evil.sh'
+    assert_refused 'cd sub; ../evil.sh'
+    assert_refused 'sub/only.sh'
+    assert_refused "$PWD/evil.sh"
+}
+
+@test "refuses a script after a cd whose file cannot be resolved" {
+    evil_script_tree
+    assert_refused 'cd sub; bash missing.sh'
+    assert_refused 'cd "$X"; bash only.sh'
+    assert_refused 'cd; bash only.sh'
+    assert_refused 'cd -; bash ok.sh'
+    assert_refused '. ./missing.sh'
+    assert_refused './missing.sh'
+}
+
+@test "refuses a script that exists but cannot be read" {
+    evil_script_tree
+    chmod 000 sub/ok.sh
+    [ -r sub/ok.sh ] && skip "chmod 000 leaves the file readable: this run is root, so an unreadable file cannot be made here"
+    assert_refused 'cd sub; bash ok.sh'
+    assert_refused 'bash sub/ok.sh'
+}
+
+@test "allows a clean script run after a cd, through dot, source or direct execution" {
+    evil_script_tree
+    assert_allowed 'cd sub; bash ok.sh'
+    assert_allowed "cd $PWD/sub; bash ok.sh"
+    assert_allowed 'b=$(cd sub; bash ok.sh)'
+    assert_allowed 'cd sub; cd ..; bash ok.sh'
+    assert_allowed 'cd sub; echo hi'
+    assert_allowed 'b=$(. ok.sh)'
+    assert_allowed 'source ./ok.sh'
+    assert_allowed '. ./ok.sh'
+    assert_allowed 'b=$(./ok.sh)'
+    assert_allowed "bash $PWD/sub/ok.sh"
+    assert_allowed 'cd sub; ../ok.sh'
+}
+
+@test "allows what is not a readable script: binaries, expansion paths, a missing plain script" {
+    evil_script_tree
+    assert_allowed '/usr/bin/true'
+    assert_allowed 'source ~/.bashrc'
+    assert_allowed 'source "$HOME/.profile"'
+    assert_allowed '. "$f"'
+    assert_allowed 'bash missing.sh'
+    assert_allowed 'bash script.sh -c git'
+}
+
+@test "the tracked directory decides which file is read: clean in one, evil in the other" {
+    mkdir -p sub
+    printf '%s\n' 'git commit --no-verify -m x' > x.sh
+    printf '%s\n' 'echo clean' > sub/x.sh
+    assert_allowed 'cd sub; bash x.sh'
+    assert_refused 'cd sub; cd ..; bash x.sh'
+    assert_refused 'bash x.sh'
+    assert_refused '(cd sub); bash x.sh'
+    assert_refused 'builtin cd sub; bash x.sh'
+    assert_refused 'cd sub | cat; bash x.sh'
+    assert_refused 'shopt -s lastpipe; echo | cd sub; bash x.sh'
+}
+
+@test "a cd that fails leaves the directory alone unless && follows it" {
+    evil_script_tree
+    printf '%s\n' 'git commit --no-verify -m x' > only.sh
+    assert_refused 'cd nowhere; bash only.sh'
+    assert_refused 'cd nowhere; bash evil.sh'
+    assert_refused 'cd nowhere; ./evil.sh'
+    assert_refused 'cd nowhere || bash only.sh'
+    assert_refused 'cd evil.sh; ./evil.sh'
+    assert_refused "$(printf '%s\n' 'cd nowhere' 'bash only.sh')"
+    assert_allowed 'cd nowhere; bash ok.sh'
+    assert_allowed 'cd nowhere && bash only.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh'
+}
+
+@test "allows a script in a directory that does not exist yet" {
+    assert_allowed 'cd nowhere; bash only.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh'
+    assert_allowed 'fetch u r && cd r && bash install.sh'
+}
+
+@test "allows a build-then-run of a path that does not exist yet" {
+    evil_script_tree
+    assert_allowed 'make && ./build/app'
+    assert_allowed 'cmake --build b && b/bin/tool'
+    assert_allowed 'npm i && node_modules/.bin/x'
+    assert_allowed 'cd build && cmake .. && make && ./app'
+    assert_refused 'cd sub; ./gone.sh'
+}
+
+@test "refuses a script bash would run past a NUL, and one over 256 KiB" {
+    printf '%s\n\0' 'git commit --no-verify -m x' > nul.sh
+    { echo 'git commit --no-verify -m x'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > big.sh
+    chmod +x nul.sh big.sh
+    assert_refused './nul.sh'
+    assert_refused '. ./nul.sh'
+    assert_refused 'bash nul.sh'
+    assert_refused './big.sh'
+    assert_refused '. ./big.sh'
+    assert_refused 'bash big.sh'
+}
