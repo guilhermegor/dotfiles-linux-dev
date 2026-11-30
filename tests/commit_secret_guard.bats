@@ -334,3 +334,13 @@ run_guard_in() {
     [ "$status" -eq 2 ]
     [[ "$output" == *"Cause: the commit's directory is relative"* ]]
 }
+
+@test "#1179 round 4: stray and sourced have their own Cause sentences" {
+    run run_guard "git help commit && git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: a word commit sits in a command this guard does not read as a commit"* ]]
+    run run_guard "source ./e && git commit -m wip"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"Cause: a sourced file or eval string can change the directory or the environment"* ]]
+    [[ "$output" != *"is exported"* ]]
+}

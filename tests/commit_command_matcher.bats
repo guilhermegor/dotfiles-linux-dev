@@ -2140,8 +2140,9 @@ _unres_cd() {
 
 @test "#1179 round 2: eval, source and . are unreadable, local -x is an export" {
     local c
-    for c in 'eval "cd /a"; git commit -m y' 'source ./e && git commit -m y' '. ./e; git commit -m y' \
-             'f() { local -x GIT_INDEX_FILE=/i; git commit -m y; }; f'; do
+    # eval, source and . moved to the round 4 test below: they stay unresolved but report `sourced`,
+    # not `env` (round 4, item 5: the env message told the user an export they never wrote)
+    for c in 'f() { local -x GIT_INDEX_FILE=/i; git commit -m y; }; f'; do
         _where "$c"
         [ "$output" = "dir=[] unres=1 reason=env" ] || { echo "$c -> $output"; return 1; }
     done
@@ -2164,13 +2165,53 @@ _unres_cd() {
 }
 
 @test "#1179 round 3: a commit word the walk could not place makes the answer unresolved" {
+    # still unresolved; the reason is `stray` since round 4 (item 4): `multiple` told the user several
+    # commits target different repositories, which a stray word does not mean
     _where 'echo commit; cd /clean && git commit -m a'
-    [ "$output" = "dir=[] unres=1 reason=multiple" ]
+    [ "$output" = "dir=[] unres=1 reason=stray" ]
     _where 'git -C /a commit -m a && echo commit'
-    [ "$output" = "dir=[] unres=1 reason=multiple" ]
+    [ "$output" = "dir=[] unres=1 reason=stray" ]
 }
 
 @test "#1179 round 3: a commit word inside a message is not a stray commit" {
     _where 'cd /r && git commit -m "commit the thing"'
     [ "$output" = "dir=[/r] unres=0 reason=" ]
+}
+
+# --- #1179 review round 4: redefined cd/exit, trailing newline in a fold, honest reasons -------------
+
+@test "#1179 round 4: a function or alias named cd, pushd, popd or exit makes the cd unreadable" {
+    _unres_cd 'cd() { :; }; cd /clean && git commit -m x' \
+              'function cd { :; }; cd /clean && git commit -m x' \
+              'function cd() { :; }; cd /clean && git commit -m x' \
+              'cd () { :; }; cd /clean && git commit -m x' \
+              'pushd() { :; }; pushd /clean && git commit -m x' \
+              'alias cd=true; cd /clean && git commit -m x' \
+              'exit() { :; }; cd /r || exit; git commit -m x' \
+              'function exit { :; }; cd /r || exit; git commit -m x'
+}
+
+@test "#1179 round 4: an unrelated function definition leaves cd readable" {
+    _where 'f() { :; }; cd /a && git commit -m y'
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+}
+
+@test "#1179 round 4: a trailing newline in a folded operand is kept" {
+    local c
+    printf -v c "cd '/r/./x\n' && git commit -m y"
+    _where "$c"
+    [ "$output" = "$(printf 'dir=[/r/x\n] unres=0 reason=')" ]
+}
+
+@test "#1179 round 4: a stray commit word reports its own reason" {
+    _where 'git help commit && git commit -m x'
+    [ "$output" = "dir=[] unres=1 reason=stray" ]
+}
+
+@test "#1179 round 4: eval, source and . report their own reason" {
+    local c
+    for c in 'eval "cd /a"; git commit -m y' 'source ./e && git commit -m y' '. ./e; git commit -m y'; do
+        _where "$c"
+        [ "$output" = "dir=[] unres=1 reason=sourced" ] || { echo "$c -> $output"; return 1; }
+    done
 }

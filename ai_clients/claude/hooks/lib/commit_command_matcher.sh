@@ -888,6 +888,8 @@ _ccw_pop() {
     _CCW_FT=("${_CCW_FT[@]:0:n}") _CCW_FS=("${_CCW_FS[@]:0:n}") _CCW_FF=("${_CCW_FF[@]:0:n}")
 }
 
+_CCW_REDEF_RE='(function[[:space:]]+(cd|pushd|popd|exit)([[:space:]({]|$))|((^|[^[:alnum:]_.-])(cd|pushd|popd|exit)[[:space:]]*\(\))|(alias[[:space:]]+(cd|pushd|popd|exit)=)'
+
 # _ccw_fold PATH: PATH with its `.` and `..` segments folded lexically into `_CCW_FOLDED`. That is where
 # bash's default `cd -L` stands: `cd /safe/link/..` is /safe, whatever the link points to.
 _ccw_fold() {
@@ -902,7 +904,8 @@ _ccw_fold() {
             *) out+=("$p") ;;
         esac
     done
-    _CCW_FOLDED="/$(IFS=/; printf '%s' "${out[*]:-}")"
+    local IFS=/
+    printf -v _CCW_FOLDED '/%s' "${out[*]:-}"   # not $(..): it would strip a trailing newline
 }
 
 # _ccw_cd: the current `_CMD_WORDS` is a `cd`. Its effect is certain only when it runs in the shell the
@@ -914,7 +917,7 @@ _ccw_cd() {
     _CCW_SEEN=1
     # a pipe on either side, a background job on its left, a conditional position, a compound command
     # a `!` in front inverts it: `! cd /r && git commit` commits only when the cd FAILED
-    if ((_CCW_NEG || _CCW_CDEPTH || _CCW_FUNC || (_CMD_PREV & 288) || (_CMD_END & 96))); then _CCW_BAD=1; return 0; fi
+    if ((_CCW_REDEF || _CCW_NEG || _CCW_CDEPTH || _CCW_FUNC || (_CMD_PREV & 288) || (_CMD_END & 96))); then _CCW_BAD=1; return 0; fi
     if (((_CMD_PREV & 128) && !_CCW_LISTPURE)); then _CCW_BAD=1; return 0; fi
     [[ "${_CMD_WORDS[1]:-}" == -- ]] && k=2
     if ((${#_CMD_WORDS[@]} != k + 1)) || [[ "${_CMD_WORDS[k]}" == -* ]]; then _CCW_BAD=1; return 0; fi
@@ -942,6 +945,7 @@ _ccw_cd() {
 _ccw_commit() {
     local dir="$COMMIT_COMMAND_GIT_DIR" unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
     if ((!unres && _CCW_ENV)); then unres=1 reason=env; fi
+    if ((!unres && _CCW_SRC)); then unres=1 reason=sourced; fi
     # an absolute `-C` makes the working directory irrelevant: only a lost walk matters then
     if ((!unres && _CCW_DESYNC)); then unres=1 reason=cd; fi
     if ((!unres && _CCW_BAD)) && [[ "$dir" != /* ]]; then unres=1 reason=cd; fi
@@ -1035,7 +1039,7 @@ _ccw_note() {
             # only a bare `exit` ends the shell: `return` errors at the top level of `bash -c` and goes
             # on, and `(exit 1)` leaves only its own subshell
             # and `cd X || exit &` / `| cat` run the whole list in a background job or a pipeline
-            if [[ "$first" == exit ]] && ((!opens && !(_CMD_END & 96))); then _CCW_TENT=0; else _CCW_BAD=1; fi
+            if [[ "$first" == exit ]] && ((!opens && !_CCW_REDEF && !(_CMD_END & 96))); then _CCW_TENT=0; else _CCW_BAD=1; fi
         fi
         # `builtin cd`, `command cd`, `time cd` are a cd all the same: read past them for the dispatch
         sw=("${_CMD_WORDS[@]}") sq=("${_CMD_QLEAD[@]}")
@@ -1058,7 +1062,7 @@ _ccw_note() {
         case "$first" in
             cd) _ccw_cd ;;
             pushd | popd) _CCW_SEEN=1 _CCW_BAD=1 ;;
-            eval | source | .) _CCW_SEEN=1 _CCW_BAD=1 _CCW_ENV=1 ;;   # unreadable: may cd or export anything
+            eval | source | .) _CCW_SEEN=1 _CCW_BAD=1 _CCW_SRC=1 ;;   # unreadable: may cd or export anything
             export | declare | typeset | readonly | local)
                 [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*GIT_(DIR|WORK_TREE|INDEX_FILE)(=|\ ) ]] && _CCW_ENV=1
                 [[ " ${_CMD_WORDS[*]} " =~ \ (-[a-zA-Z]*\ )*CDPATH(=|\ ) ]] && _CCW_CDPATH=1 ;;
@@ -1092,10 +1096,13 @@ _ccm_walk_commits() {
         || ((${#text} - ${#none} > 6)) || return 0
     stripped="$(printf '%s' "$text" | _strip_heredoc_bodies)"
     _CCW_FK=() _CCW_FC=() _CCW_FB=() _CCW_FT=() _CCW_FS=() _CCW_FF=()
+    _CCW_REDEF=0 _CCW_SRC=0
     _CCW_LOOP=0 _CCW_FPEND=0 _CCW_NEG=0 _CCW_HASCD=0 _CCW_STRAY=0
     _CCW_CWD='' _CCW_BAD=0 _CCW_TENT=0 _CCW_LISTPURE=1 _CCW_ORGUARD=0 _CCW_CDEPTH=0 _CCW_CASE=0 _CCW_FUNC=0
     _CCW_DESYNC=0 _CCW_SEEN=0 _CCW_ENV=0 _CCW_CDPATH=0 _CCW_PHYSICAL=0 _CCW_N=0 _CCW_DIR='' _CCW_UNRES=0 _CCW_REASON=''
     [[ "$stripped" == *CDPATH* || "$stripped" == *cdable_vars* ]] && _CCW_CDPATH=1
+    # a function or alias named like a builtin the walk reads (`cd() { :; }`, `function exit {`, `alias cd=`)
+    [[ "$stripped" =~ $_CCW_REDEF_RE ]] && _CCW_REDEF=1
     [[ "$stripped" == *cd* || "$stripped" == *pushd* || "$stripped" == *popd* || "$stripped" == *GIT_* ]] && _CCW_HASCD=1
     [[ "$stripped" =~ set[[:space:]]+-[a-zA-Z]*P || "$stripped" == *physical* ]] && _CCW_PHYSICAL=1
     _for_each_command "$stripped" _ccw_note
@@ -1111,11 +1118,13 @@ _ccm_walk_commits() {
             COMMIT_COMMAND_GIT_DIR="$_CCW_DIR" COMMIT_COMMAND_GIT_DIR_UNRESOLVED=$_CCW_UNRES COMMIT_COMMAND_GIT_DIR_REASON="$_CCW_REASON"
         fi
         if ((_CCW_STRAY && !COMMIT_COMMAND_GIT_DIR_UNRESOLVED)); then
-            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON="multiple"
+            COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1 COMMIT_COMMAND_GIT_DIR_REASON="stray"
         fi
     elif ((_CCW_SEEN || _CCW_ENV)); then
         COMMIT_COMMAND_GIT_DIR='' COMMIT_COMMAND_GIT_DIR_UNRESOLVED=1
-        if ((_CCW_ENV)); then COMMIT_COMMAND_GIT_DIR_REASON="env"; else COMMIT_COMMAND_GIT_DIR_REASON="cd"; fi
+        if ((_CCW_ENV)); then COMMIT_COMMAND_GIT_DIR_REASON="env"
+        elif ((_CCW_SRC)); then COMMIT_COMMAND_GIT_DIR_REASON="sourced"
+        else COMMIT_COMMAND_GIT_DIR_REASON="cd"; fi
     else
         COMMIT_COMMAND_GIT_DIR="$saved_dir" COMMIT_COMMAND_GIT_DIR_UNRESOLVED=$saved_unres COMMIT_COMMAND_GIT_DIR_REASON="$saved_reason"
     fi

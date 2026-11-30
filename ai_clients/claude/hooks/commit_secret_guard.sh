@@ -242,6 +242,16 @@ block_unresolved() {
                 echo "carries no cwd to resolve it against. Use an absolute path (git -C /absolute/path commit"
                 echo "...), then re-run the SAME commit. $bypass"
                 ;;
+            stray)
+                echo "Cause: a word commit sits in a command this guard does not read as a commit (git help"
+                echo "commit, echo commit, a spelling it cannot place), so it cannot rule out a second commit"
+                echo "that runs somewhere else. Run that command on its own, then re-run the SAME commit. $bypass"
+                ;;
+            sourced)
+                echo "Cause: a sourced file or eval string can change the directory or the environment before"
+                echo "the commit, and this guard cannot read it. Run the source / eval as its own command, then"
+                echo "the commit with git -C /absolute/path commit ... . $bypass"
+                ;;
             multiple)
                 echo "Cause: the command holds several commits that target different repositories, and only one"
                 echo "answer can be scanned. Run each commit as its own command, then re-run. $bypass"
