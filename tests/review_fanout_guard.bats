@@ -65,10 +65,19 @@ STUB
     HEADS="$TEST_TMP/heads.txt"
     printf '520:aaaa\n' >"$HEADS"
     mkdir -p "$TEST_TMP/bin"
-    printf '#!/bin/sh\n[ -z "$GH_STUB_FAIL" ] || exit 1\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
+    # An issue-state read (`.../issues/N`) prints the content of $ISSUE_STATE_FILE (absent = empty).
+    ISSUE_STATE_FILE="$TEST_TMP/issue_state.txt"
+    export ISSUE_STATE_FILE
+    printf '#!/bin/sh\n[ -z "$GH_STUB_FAIL" ] || exit 1\ncase "$*" in *issues/[0-9]*) cat "$ISSUE_STATE_FILE" 2>/dev/null; exit 0;; esac\ncat "$HEADS"\n' >"$TEST_TMP/bin/gh"
     chmod +x "$TEST_TMP/bin/gh"
+    # `ps` stub: the guard reads the live process list for a background run_ladder_review.sh (#1188);
+    # the real list would make every case depend on what else runs on this machine.
+    PS_FIXTURE="$TEST_TMP/ps.txt"
+    : >"$PS_FIXTURE"
+    printf '#!/bin/sh\ncat "$PS_FIXTURE"\n' >"$TEST_TMP/bin/ps"
+    chmod +x "$TEST_TMP/bin/ps"
     PATH="$TEST_TMP/bin:$PATH"
-    export HEADS PATH
+    export HEADS PATH PS_FIXTURE
 }
 
 teardown() {
@@ -1553,4 +1562,80 @@ PY
     [ "$status" -eq 2 ]
     [[ "$output" == *"UNKNOWN"* ]]
     [[ "$output" != *"#222"* ]]
+}
+
+# --- a background run_ladder_review.sh counts as a review in flight (#1188) ---------------
+
+# ps_line ARGS — one line of the stubbed process list.
+ps_line() {
+    printf '%s\n' "$1" >>"$PS_FIXTURE"
+}
+
+@test "a live background run_ladder_review.sh for the PR covers it (#1188)" {
+    loop_invoked
+    plan_with_work
+    ps_line "bash /home/u/.claude/hooks/run_ladder_review.sh 520"
+    run_guard
+    [ "$status" -eq 0 ]
+}
+
+@test "a directly executed run_ladder_review.sh for the PR covers it (#1188)" {
+    loop_invoked
+    plan_with_work
+    ps_line "/home/u/.claude/hooks/run_ladder_review.sh 520"
+    run_guard
+    [ "$status" -eq 0 ]
+}
+
+@test "ladder jobs for PRs whose number is a prefix or extension do not cover it (#1188)" {
+    loop_invoked
+    plan_with_work
+    ps_line "bash /home/u/.claude/hooks/run_ladder_review.sh 52"
+    ps_line "bash /home/u/.claude/hooks/run_ladder_review.sh 5200"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"#520"* ]]
+}
+
+@test "a process merely mentioning run_ladder_review.sh and a PR does not cover it (#1188)" {
+    loop_invoked
+    plan_with_work
+    ps_line "grep run_ladder_review.sh 520"
+    ps_line "vim /home/u/.claude/hooks/run_ladder_review.sh 520"
+    run_guard
+    [ "$status" -eq 2 ]
+}
+
+# --- agents whose issue is closed drop out (#1188) ----------------------------------------
+
+@test "a FAILED agent whose issue is closed is not listed as RESCUE (#1188)" {
+    loop_invoked
+    async_agent a1 "issue-1177-matcher-message-shapes" "a8ed35a93de8c79d5"
+    agent_notification a1 failed a8ed35a93de8c79d5
+    plan_with_work
+    printf 'closed\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"RESCUE case"* ]]
+    [[ "$output" != *"issue-1177"* ]]
+}
+
+@test "an in-flight agent whose issue is closed is not listed (#1188)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'closed\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" != *"issue-1143"* ]]
+}
+
+@test "an unreadable issue state keeps the agent listed (#1188)" {
+    loop_invoked
+    agent_dispatched a1 "issue-1143-gate-bypass-guard"
+    plan_with_work
+    printf 'garbage\n' >"$ISSUE_STATE_FILE"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"issue-1143"* ]]
 }

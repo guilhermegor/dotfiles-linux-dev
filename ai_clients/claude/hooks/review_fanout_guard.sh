@@ -484,6 +484,50 @@ drop_closed_pr_failures() {
 	FAILED_BACKGROUND_AGENTS="$(printf '%s\n' "$kept" | sed '/^$/d')"
 }
 
+# add_ladder_jobs_in_flight
+# A live background `run_ladder_review.sh <PR>` is a review in flight for that PR (#1188): it has
+# to be queued as a Bash job (the script refuses heads under 10 minutes old), so no Agent named
+# review-pr-<PR> exists for it. The PR must be the argument right after the script, itself argv[0]
+# or argv[1] behind an interpreter, so `grep run_ladder_review.sh 12` and PR 52 vs 520 never match.
+add_ladder_jobs_in_flight() {
+	local prs
+	prs="$(ps -eo args= 2>/dev/null | awk '{
+		for (i = 1; i <= 2 && i <= NF; i++)
+			if ($i ~ /(^|\/)run_ladder_review\.sh$/ && (i == 1 || $1 ~ /(^|\/)(ba|da)?sh$/) && $(i + 1) ~ /^[0-9]+$/)
+				print $(i + 1)
+	}')"
+	[ -n "$prs" ] || return 0
+	REVIEW_PRS_IN_FLIGHT="$REVIEW_PRS_IN_FLIGHT$(printf '%s ' $prs)"
+}
+
+# issue_is_closed CWD ISSUE — true only when REST reads the state as exactly `closed`. Any other
+# answer, or none, is "not proven closed": the agent stays listed (fail toward listing).
+issue_is_closed() {
+	local state
+	state="$(cd "$1" && timeout 20 gh api "repos/{owner}/{repo}/issues/$2" --jq .state 2>/dev/null)" || return 1
+	[ "$state" = closed ]
+}
+
+# drop_closed_issue_agents CWD
+# An `issue-<N>[-slug]` agent whose issue is closed has nothing left to rescue or wait on (#1188):
+# drop it from both the FAILED and the in-flight lists. Same family as drop_closed_pr_failures.
+drop_closed_issue_agents() {
+	local list label kept n var
+	for var in FAILED_BACKGROUND_AGENTS OTHER_AGENTS_IN_FLIGHT; do
+		list="${!var}"
+		[ -n "$list" ] || continue
+		kept=""
+		while IFS= read -r label; do
+			if [[ "$label" =~ ^issue-([0-9]+)(-|$) ]]; then
+				n="${BASH_REMATCH[1]}"
+				issue_is_closed "$1" "$n" && continue
+			fi
+			kept="$(printf '%s\n%s' "$kept" "$label")"
+		done <<<"$list"
+		printf -v "$var" '%s' "$(printf '%s\n' "$kept" | sed '/^$/d')"
+	done
+}
+
 # refresh_running LOCK — a detached refresh holds LOCK (a dir; its pid file is written once the
 # refresh starts). Running = the dir is younger than the refresh timeout and its pid, if any,
 # is alive — a killed refresh leaves its lock behind, and it must not block Stops for 16 minutes.
@@ -662,6 +706,8 @@ main() {
 	# cache on purpose: the cache key needs open_pr_heads, itself a gh call.
 	stop_budget_gate || exit 0
 	drop_closed_pr_failures "$cwd"
+	drop_closed_issue_agents "$cwd"
+	add_ladder_jobs_in_flight
 
 	[ -r "$PLANNER" ] || block_unreadable "no review fan-out planner at $PLANNER (run 'make ai_clients')."
 
