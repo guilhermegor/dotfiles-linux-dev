@@ -2215,3 +2215,28 @@ _unres_cd() {
         [ "$output" = "dir=[] unres=1 reason=sourced" ] || { echo "$c -> $output"; return 1; }
     done
 }
+
+# --- #1179 review round 5: || after a tentative cd, enable -n, redirects after a cd operand ----------
+
+@test "#1179 round 5: a || continuation after a tentative cd in the same list is unresolved" {
+    _unres_cd 'cd /r && false || git commit -m x' \
+              'cd /r && true || git commit -m x'
+}
+
+@test "#1179 round 5: enable -n makes cd a binary that runs in a child process" {
+    _unres_cd 'enable -n cd; cd /clean && git commit -m x' \
+              'enable -n pushd popd; pushd /clean && git commit -m x'
+}
+
+@test "#1179 round 5: a plain redirection after the cd operand does not make it unreadable" {
+    local r
+    for r in '>/dev/null' '2>&1' '2>/dev/null' '&>/dev/null' '>&2' '> /dev/null'; do
+        _where "cd /r $r && git commit -m x"
+        [ "$output" = "dir=[/r] unres=0 reason=" ] || { echo "$r -> $output"; return 1; }
+    done
+}
+
+@test "#1179 round 5: command -v cd is a lookup, not a cd" {
+    _where 'command -v cd && git commit -m x'
+    [ "$output" = "dir=[] unres=0 reason=" ]
+}

@@ -888,7 +888,7 @@ _ccw_pop() {
     _CCW_FT=("${_CCW_FT[@]:0:n}") _CCW_FS=("${_CCW_FS[@]:0:n}") _CCW_FF=("${_CCW_FF[@]:0:n}")
 }
 
-_CCW_REDEF_RE='(function[[:space:]]+(cd|pushd|popd|exit)([[:space:]({]|$))|((^|[^[:alnum:]_.-])(cd|pushd|popd|exit)[[:space:]]*\(\))|(alias[[:space:]]+(cd|pushd|popd|exit)=)'
+_CCW_REDEF_RE='(function[[:space:]]+(cd|pushd|popd|exit)([[:space:]({]|$))|((^|[^[:alnum:]_.-])(cd|pushd|popd|exit)[[:space:]]*\(\))|(alias[[:space:]]+(cd|pushd|popd|exit)=)|((^|[^[:alnum:]_.-])enable[[:space:]]+-[a-zA-Z]*n)'
 
 # _ccw_fold PATH: PATH with its `.` and `..` segments folded lexically into `_CCW_FOLDED`. That is where
 # bash's default `cd -L` stands: `cd /safe/link/..` is /safe, whatever the link points to.
@@ -913,14 +913,22 @@ _ccw_fold() {
 # commit through `&&` is TENTATIVE (it may have failed, and the next list runs anyway): _ccw_note taints
 # the walk when the next list starts.
 _ccw_cd() {
-    local k=1 op step
+    local k op step i
+    local -a opidx=()
     _CCW_SEEN=1
     # a pipe on either side, a background job on its left, a conditional position, a compound command
     # a `!` in front inverts it: `! cd /r && git commit` commits only when the cd FAILED
     if ((_CCW_REDEF || _CCW_NEG || _CCW_CDEPTH || _CCW_FUNC || (_CMD_PREV & 288) || (_CMD_END & 96))); then _CCW_BAD=1; return 0; fi
     if (((_CMD_PREV & 128) && !_CCW_LISTPURE)); then _CCW_BAD=1; return 0; fi
-    [[ "${_CMD_WORDS[1]:-}" == -- ]] && k=2
-    if ((${#_CMD_WORDS[@]} != k + 1)) || [[ "${_CMD_WORDS[k]}" == -* ]]; then _CCW_BAD=1; return 0; fi
+    # the operands: every word after `cd` that is no redirection (`>/dev/null`, `2>&1`, `&>f`)
+    i=1
+    while ((i < ${#_CMD_WORDS[@]})); do
+        if _redir_len "$i"; then i=$((i + _CCM_RLEN)); else opidx+=("$i"); i=$((i + 1)); fi
+    done
+    k=0
+    [[ "${_CMD_WORDS[${opidx[0]:-0}]:-}" == -- ]] && k=1
+    if ((${#opidx[@]} != k + 1)) || [[ "${_CMD_WORDS[${opidx[k]}]}" == -* ]]; then _CCW_BAD=1; return 0; fi
+    k="${opidx[k]}"
     _ccm_dir_word "${_CMD_WORDS[k]}" "$k"
     if ((_CCM_DIRBAD)); then _CCW_BAD=1; return 0; fi
     op="$_CCM_DIRW"
@@ -987,7 +995,7 @@ _ccw_keyword() {
 
 # _ccw_note: _for_each_command callback of the walk.
 _ccw_note() {
-    local w rest opens=0 first k
+    local w rest opens=0 first k lookup
     local -a sw sq
     # leading `(` are subshell openers: `(cd /r && ..)`, `( cd /r )`, `((cd /r); ..)`
     while ((${#_CMD_WORDS[@]})) && (( !(${_CMD_QLEAD[0]:-0} & 1) )) && [[ "${_CMD_WORDS[0]}" == '('* ]]; do
@@ -1041,6 +1049,9 @@ _ccw_note() {
             # and `cd X || exit &` / `| cat` run the whole list in a background job or a pipeline
             if [[ "$first" == exit ]] && ((!opens && !_CCW_REDEF && !(_CMD_END & 96))); then _CCW_TENT=0; else _CCW_BAD=1; fi
         fi
+        # `cd /r && false || git commit`: a failed cd skips the middle command and `||` runs this one in
+        # the old cwd. Only the bare `|| exit` guard right after the cd (handled above) clears it.
+        if ((_CMD_PREV & 256 && _CCW_TENT)); then _CCW_BAD=1; fi
         # `builtin cd`, `command cd`, `time cd` are a cd all the same: read past them for the dispatch
         sw=("${_CMD_WORDS[@]}") sq=("${_CMD_QLEAD[@]}")
         # leading `NAME=value` words are an environment for the command behind them (`CDPATH=/x cd app`)
@@ -1049,16 +1060,18 @@ _ccw_note() {
             _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
             first="${_CMD_WORDS[0]}"
         done
+        lookup=0
         while [[ "$first" == builtin || "$first" == command || "$first" == time ]]; do
             _CMD_WORDS=("${_CMD_WORDS[@]:1}")
             _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
             while [[ "${_CMD_WORDS[0]:-}" == -* ]]; do
-                [[ "$first" == command && "${_CMD_WORDS[0]}" == *[vV]* ]] && _CMD_WORDS=(true)   # a lookup only
+                [[ "$first" == command && "${_CMD_WORDS[0]}" == *[vV]* ]] && lookup=1   # `command -v cd` only looks it up
                 _CMD_WORDS=("${_CMD_WORDS[@]:1}")
                 _CMD_QLEAD=("${_CMD_QLEAD[@]:1}")
             done
             first="${_CMD_WORDS[0]:-}"
         done
+        ((lookup)) && first=''
         case "$first" in
             cd) _ccw_cd ;;
             pushd | popd) _CCW_SEEN=1 _CCW_BAD=1 ;;
