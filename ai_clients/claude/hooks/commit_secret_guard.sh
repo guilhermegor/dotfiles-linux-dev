@@ -253,8 +253,9 @@ block_unresolved() {
                 ;;
             badcwd)
                 echo "Cause: the hook payload's cwd is relative or is not a directory, so the repository the"
-                echo "commit runs in cannot be placed. Use git -C /absolute/path commit ..., then re-run the"
-                echo "SAME commit. $bypass"
+                echo "commit runs in cannot be placed. Either correct the payload cwd (the shell's working"
+                echo "directory must be an absolute, existing directory), or name the repository with an absolute"
+                echo "git -C /absolute/path commit ..., then re-run the SAME commit. $bypass"
                 ;;
             stray)
                 echo "Cause: a word commit sits in a command this guard does not read as a commit (git help"

@@ -630,6 +630,14 @@ abcdefghi'"
     [ "$status" -eq 2 ]
 }
 
+@test "#1186 review: a command-level unresolved state (trap) skips the body rules of its inline messages" {
+    gitlint_repo
+    run run_guard "git commit -m 'fix: x'"
+    [ "$status" -eq 2 ]
+    run run_guard "trap 'cd /other' DEBUG; git commit -m 'fix: x'"
+    [ "$status" -eq 0 ]
+}
+
 @test "#1186: a short title in an unresolved commit passes" {
     run run_guard "FOO=a\$(git commit -m 'fix: x')"
     [ "$status" -eq 0 ]

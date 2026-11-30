@@ -2438,6 +2438,32 @@ _unres() {
     done
 }
 
+@test "#1186 review 2: quoted operands inside a substitution are kept, so the inner -C is read" {
+    local c
+    for c in "echo \"\$(git -C '/other' commit -m x)\"" 'echo "`git -C '"'"'/other'"'"' commit -m x`"' \
+             "x=\"\$(git -C \"/other\" commit -m x)\""; do _unres "$c"; done
+    _where "echo '\$(git commit -m x)'"
+    [ "$status" -ne 0 ]
+}
+
+@test "#1186 review 2: a wrapper -c string with a commit taints a commit that already matched" {
+    _unres "git -C /a commit -m x; bash -c 'git -C /b commit -m y'"
+    _where "git -C /a commit -m x; bash -c 'make all'"
+    [ "$output" = "dir=[/a] unres=0 reason=" ]
+}
+
+@test "#1186 review 2: an expanded word with one plain argument, or a variable set to cd, is unresolved" {
+    local c
+    for c in '$C repo && git commit -m x' 'export C=cd; $C repo && git commit -m x' \
+             'declare C=cd; $C repo && git commit -m x' 'printf -v C cd; $C repo && git commit -m x' \
+             'read C <<< cd; $C repo && git commit -m x'; do _unres "$c"; done
+    for c in '$PYTHON -m pytest && git commit -m x' '$EDITOR file && git commit -m x' \
+             '"$VENV/bin/python" x.py && git commit -m x' '$PYTHON x.py && git commit -m x'; do
+        _where "$c"
+        [ "$output" = "dir=[] unres=0 reason=" ] || { echo "$c -> $output"; return 1; }
+    done
+}
+
 @test "#1186: plain commits, mentions and a heredoc message with a paren stay as they were" {
     local c hd
     _where 'git commit -m x'

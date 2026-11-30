@@ -1242,6 +1242,7 @@ _CCM_SHELLS=' sh bash dash zsh ksh ash csh tcsh fish su sg runuser '
 # Variables assigned a directory-changing word earlier in the command (`C=cd; $C /x`), and whether a
 # commit was already seen: git config set AFTER the commit cannot move it (see _ccm_note_suspect).
 _CCM_CDVARS=' ' _CCM_COMMIT_SEEN=0
+_CCM_TOOL_VARS='^(PYTHON[0-9]*|PY|EDITOR|VISUAL|PAGER|BROWSER|SHELL|NODE|RUBY|PERL|MAKE|CC|CXX|GIT|BASH|SH|PIP|NPM|CARGO|GO|JAVA|DOCKER)$'
 
 # _ccm_cfg_word W: true when the word injects git config that can move a commit: a GIT_CONFIG_* /
 # GIT_COMMON_DIR / GIT_OBJECT_DIRECTORY assignment, --config-env, or a config KEY (whole token, optionally
@@ -1269,7 +1270,7 @@ _CCM_SHAPE_RE='trap|mapfile|readarray|shopt|GIT_CONFIG|GIT_COMMON_DIR|GIT_OBJECT
 # _ccm_note_suspect: one simple command of `_CMD_WORDS`; sets `_CCM_SUSPECT` to `config` or `shape`,
 # or `stray` for a command that holds git ... commit behind an expansion without being read as one.
 _ccm_note_suspect() {
-    local n=${#_CMD_WORDS[@]} hi=0 head i pre='' c=-1 g=-1 w
+    local n=${#_CMD_WORDS[@]} hi=0 head i pre='' c=-1 g=-1 w vn
     ((n)) || return 0
     while ((hi < n)) && [[ "${_CMD_WORDS[hi]}" =~ $_CCM_ASSIGN_RE ]]; do hi=$((hi + 1)); done
     head="${_CMD_WORDS[hi]:-}"
@@ -1287,20 +1288,29 @@ _ccm_note_suspect() {
         return 0
     fi
     # an expanded command word taints only when it can be a directory change (#1186 review): a variable
-    # assigned cd/pushd/popd/./source earlier in the command, or an unseen value whose one argument looks
-    # like a directory. `$PYTHON -m pytest`, `$EDITOR file`, `"$VENV/bin/python" x.py` stay resolved.
+    # assigned cd/pushd/popd/./source earlier in the command, or an unseen value with ONE argument that is
+    # no option (`$C repo`, `$C /x`) unless the variable is a tool by name. `$PYTHON -m pytest`,
+    # `$EDITOR file` and `"$VENV/bin/python" x.py` stay resolved.
     if ((hi < n && ("${_CMD_QLEAD[hi]:-0}" & 10))) && [[ "$head" == *'$'* ]]; then
-        if [[ "$head" =~ ^\"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\"?$ && "$_CCM_CDVARS" == *" ${BASH_REMATCH[1]} "* ]]; then
+        vn=''
+        [[ "$head" =~ ^\"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?\"?$ ]] && vn="${BASH_REMATCH[1]}"
+        if [[ -n "$vn" && "$_CCM_CDVARS" == *" $vn "* ]]; then
             _CCM_SUSPECT=${_CCM_SUSPECT:-shape}
-        elif ((n - hi == 2)) && [[ "$head" != */* && "${_CMD_WORDS[hi + 1]}" =~ ^(/|\./|\.\./|~|-$|\.$|\.\.$) ]]; then
+        elif ((n - hi == 2)) && [[ "$head" != */* && ! "$vn" =~ $_CCM_TOOL_VARS ]] \
+            && [[ "${_CMD_WORDS[hi + 1]}" != -* || "${_CMD_WORDS[hi + 1]}" == - ]]; then
             _CCM_SUSPECT=${_CCM_SUSPECT:-shape}
         fi
     fi
-    if ((hi == n)); then   # bare `NAME=cd`: remember it for a later `$NAME`
-        for ((i = 0; i < n; i++)); do
-            w="${_CMD_WORDS[i]}"
-            case "${w#*=}" in cd | pushd | popd | . | source | eval) _CCM_CDVARS+="${w%%=*} " ;; esac
-        done
+    # `NAME=cd` bare, exported or declared, `printf -v NAME cd`: remember it for a later `$NAME`
+    # (`read NAME` takes its value from input this reading cannot see: the one-argument rule above covers it)
+    for ((i = 0; i < n; i++)); do
+        w="${_CMD_WORDS[i]}"
+        case "${w#*=}" in
+            cd | pushd | popd | . | source | eval) [[ "$w" == [A-Za-z_]*=* ]] && _CCM_CDVARS+="${w%%=*} " ;;
+        esac
+    done
+    if [[ "$head" == printf && "${_CMD_WORDS[hi + 1]:-}" == -v ]]; then
+        case "${_CMD_WORDS[hi + 3]:-}" in cd | pushd | popd | . | source | eval) _CCM_CDVARS+="${_CMD_WORDS[hi + 2]:-} " ;; esac
     fi
     # `bash|sh|su|sg ... -c STRING` behind prefix words and options: the STRING runs a commit this reading
     # never opens (an argument-position mention, `echo su -c ..`, stops at its first non-prefix word)
@@ -1309,7 +1319,7 @@ _ccm_note_suspect() {
         w="${_CMD_WORDS[j]}" base="${w##*/}"
         if [[ " $_CCM_SHELLS " == *" $base "* ]]; then
             for ((i = j + 1; i < n; i++)); do
-                [[ "${_CMD_WORDS[i]}" =~ ^(-[A-Za-z]*c|--command) ]] && _CCM_SUSPECT=wrapper
+                [[ "${_CMD_WORDS[i]}" =~ ^(-[A-Za-z]*c|--command) && "${_CMD_WORDS[*]:j+1}" == *commit* ]] && _CCM_SUSPECT=wrapper
             done
             break
         elif [[ "$w" == -* ]]; then :   # ponytail: an option is read as value-less; `sudo -u bob sh -c` is the unwrap path's
@@ -1360,21 +1370,50 @@ _ccm_note_suspect() {
 
 # _ccm_subst_commit TEXT: true when a substitution body of TEXT holds a git commit.
 _ccm_subst_commit() {
-    local t m rest
-    t="$(printf '%s' "$1" | sed -E "s/'[^']*'//g")"
-    while [[ "$t" =~ (\$\(|\<\(|\>\() ]]; do
+    local t="$1" k m rest pre pos
+    _ccm_mask_squotes "$t"
+    k="$_CCM_MASK"
+    while [[ "$k" =~ (\$\(|\<\(|\>\() ]]; do
         m="${BASH_REMATCH[0]}"
-        rest="${t#*"$m"}"
+        pre="${k%%"$m"*}" pos=$((${#pre} + 2))
+        rest="${t:pos}"
         if _ccm_close_subst "$rest"; then _ccm_has_commit_in "$_CCM_SUB_INNER" && return 0; fi
-        t="$rest"
+        t="$rest" k="${k:pos}"
     done
-    t="$(printf '%s' "$1" | sed -E "s/'[^']*'//g")"
-    while [[ "$t" =~ \`([^\`]*)\` ]]; do
-        m="${BASH_REMATCH[0]}" rest="${BASH_REMATCH[1]}"
-        _ccm_has_commit_in "$rest" && return 0
-        t="${t#*"$m"}"
+    t="$1" k="$_CCM_MASK"
+    while [[ "$k" == *'`'*'`'* ]]; do
+        pre="${k%%'`'*}" pos=$((${#pre} + 1))
+        rest="${k:pos}"
+        m="${rest%%'`'*}"
+        _ccm_has_commit_in "${t:pos:${#m}}" && return 0
+        t="${t:pos + ${#m} + 1}" k="${rest:${#m} + 1}"
     done
     return 1
+}
+
+# _ccm_mask_squotes TEXT: sets `_CCM_MASK` to TEXT with every character inside a '..' span (one outside
+# double quotes) replaced by `_`, so a `$(` inside single quotes is never a substitution while the text
+# around it, and the quoted operands of a real substitution, keep their place and length.
+_ccm_mask_squotes() {
+    local t="$1" n=${#1} j=0 c q='' mk=''
+    while ((j < n)); do
+        c="${t:j:1}"
+        if [[ "$q" == "'" ]]; then
+            if [[ "$c" == "'" ]]; then q='' mk+="$c"; else mk+=_; fi
+        elif [[ "$q" == '"' ]]; then
+            if [[ "$c" == "\\" ]]; then mk+="${t:j:2}"; j=$((j + 2)); continue; fi
+            [[ "$c" == '"' ]] && q=''
+            mk+="$c"
+        else
+            case "$c" in
+                "'" | '"') q="$c" ;;
+                \\) mk+="${t:j:2}"; j=$((j + 2)); continue ;;
+            esac
+            mk+="$c"
+        fi
+        j=$((j + 1))
+    done
+    _CCM_MASK="$mk"
 }
 
 # _ccm_fail_closed TEXT HIT
@@ -1399,7 +1438,7 @@ _ccm_fail_closed() {
         esac
     elif ((hit)) && [[ "$stripped" =~ (^|[^[:alnum:]_./-])(function[[:space:]]+)?git[[:space:]]*\(\) ]]; then
         why=shape   # `git() { command git -C /o "$@"; }` redefines the binary the commit then runs
-    elif ((hit)) && [[ "$_CCM_SUSPECT" == config || "$_CCM_SUSPECT" == shape ]]; then
+    elif ((hit)) && [[ "$_CCM_SUSPECT" == config || "$_CCM_SUSPECT" == shape || "$_CCM_SUSPECT" == wrapper ]]; then
         why="$_CCM_SUSPECT"
     fi
     [[ -n "$why" ]] || { ((hit)); return; }

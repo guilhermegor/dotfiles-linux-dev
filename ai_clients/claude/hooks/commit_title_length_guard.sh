@@ -37,7 +37,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/commit_command_matcher.sh" || { echo 
 DEFAULT_TITLE_MAX_LENGTH=72
 
 main() {
-    local payload tool command title max_len set idx hmsg
+    local payload tool command title max_len set idx hmsg cmd_unres
     local -a titles dirs bodies bdirs
 
     payload="$(cat)"
@@ -55,6 +55,8 @@ main() {
     # that keeps a mere *mention* of "git commit" from tripping this — lives in the shared
     # matcher; see its header for the four shapes the old inline regex missed.
     command_has_git_commit "$command" || exit 0
+    # The command-level answer, read now: later matcher calls overwrite it with one commit's own value.
+    cmd_unres="${COMMIT_COMMAND_GIT_DIR_UNRESOLVED:-0}"
 
     titles=()
     dirs=()
@@ -94,7 +96,7 @@ main() {
         if [[ -n "$set" && "$set" != "$_MSG_SEP"*&& "$set" != *"$_MSG_SEP" && "$set" != *"$_MSG_SEP$_MSG_SEP"* ]]; then
             # A commit whose repository the matcher could not name (#1186) has no repo to read B5/B6
             # from: its title is still measured (against the cwd's limit), its body rules are skipped.
-            if [[ "${COMMIT_MESSAGE_UNRESOLVED[idx]:-0}" != 1 ]]; then
+            if [[ "${COMMIT_MESSAGE_UNRESOLVED[idx]:-0}" != 1 && "$cmd_unres" != 1 ]]; then
                 bodies+=("${set//"$_MSG_SEP"/$'\n\n'}")
                 bdirs+=("${COMMIT_MESSAGE_DIRS[idx]}")
             fi
