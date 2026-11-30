@@ -515,7 +515,7 @@ apply_held_claims() {
 
 main() {
 	local payload active cwd transcript plan dispatchable undeclared
-	local in_flight claimed remaining missing queued slots hitl cached
+	local in_flight claimed remaining missing queued slots hitl held cached
 
 	payload="$(cat)"
 
@@ -591,6 +591,11 @@ main() {
 		jq -r '.excluded[]? | select(.reason | startswith("PARENT:")) |
 			"excluded: #\(.issue) (parent" + (if (.reason | test("ready to close")) then ", ready to close" else "" end) + ")"')"
 
+	# A surface held by another issue claim (#1188) is excluded by apply_held_claims above; named
+	# here so the exclusion stays visible, like hitl and parent.
+	held="$(printf '%s' "$plan" |
+		jq -r '.excluded[]? | select(.reason | startswith("surface held by #")) | "excluded: #\(.issue) (\(.reason))"')"
+
 	# Two independent in-flight sources, unioned: this session's own unresolved dispatches, and
 	# the cross-worktree claims registry (an agent of ANOTHER session holds those).
 	claimed="$(cd "$cwd" && dispatch_claimed_issues)"
@@ -645,6 +650,10 @@ main() {
 				echo
 				printf '%s\n' "$parents"
 			fi
+			if [ -n "$held" ]; then
+				echo
+				printf '%s\n' "$held"
+			fi
 			echo
 			echo "Claim each issue's surface BEFORE the Agent call (hooks/lib/dispatch_claims.sh):"
 			echo "  cd <repo> && source ai_clients/claude/hooks/lib/dispatch_claims.sh && claim_files <issue> <paths…>"
@@ -669,12 +678,14 @@ main() {
 			echo "Declaring the surface is refinement work this round can do: add a"
 			echo "\`\`\`surface block listing the exact paths, then re-run the round."
 			[ -z "$parents" ] || { echo; printf '%s\n' "$parents"; }
+			[ -z "$held" ] || { echo; printf '%s\n' "$held"; }
 		} >&2
 		exit 2
 	fi
 
 	[ -z "$hitl" ] || printf '%s\n' "$hitl" >&2
 	[ -z "$parents" ] || printf '%s\n' "$parents" >&2
+	[ -z "$held" ] || printf '%s\n' "$held" >&2
 	exit 0
 }
 

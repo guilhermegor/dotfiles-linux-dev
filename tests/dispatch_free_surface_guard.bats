@@ -1079,6 +1079,15 @@ PY
     printf '%s\t9\tf5.sh\n' "$(date +%s)" >"$TEST_TMP/.git/dispatch-claims.tsv"
     run run_guard "$(transcript_dev_loop)"
     [ "$status" -eq 2 ]
-    [[ "$output" == *"#6"* ]]
-    [[ "$output" != *"#5"* ]]
+    [[ "$output" == *"  #6"* ]]
+    [[ "$output" == *"excluded: #5 (surface held by #9)"* ]]
+    [[ "$output" != *"  #5"* ]]
+}
+
+@test "a HELD exclusion is named even when every candidate is held and the guard passes (#1188)" {
+    plan_of "5"
+    printf '%s\t9\tf5.sh\n' "$(date +%s)" >"$TEST_TMP/.git/dispatch-claims.tsv"
+    run run_guard "$(transcript_dev_loop)"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"excluded: #5 (surface held by #9)"* ]]
 }

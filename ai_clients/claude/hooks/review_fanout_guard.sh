@@ -489,15 +489,34 @@ drop_closed_pr_failures() {
 # to be queued as a Bash job (the script refuses heads under 10 minutes old), so no Agent named
 # review-pr-<PR> exists for it. The PR must be the argument right after the script, itself argv[0]
 # or argv[1] behind an interpreter, so `grep run_ladder_review.sh 12` and PR 52 vs 520 never match.
+#
+# Only a job working in THIS repo counts: the wrapper takes OWNER/REPO from its cwd's origin, so a
+# `run_ladder_review.sh 520` in another checkout reviews that repo's #520. The job's cwd is read from
+# $REVIEW_FANOUT_PROC_DIR/<pid>/cwd (default /proc) and its origin compared with the loop repo's;
+# an unreadable cwd or origin, on either side, is not covered (fail toward listing the PR).
 add_ladder_jobs_in_flight() {
-	local prs
-	prs="$(ps -eo args= 2>/dev/null | awk '{
-		for (i = 1; i <= 2 && i <= NF; i++)
-			if ($i ~ /(^|\/)run_ladder_review\.sh$/ && (i == 1 || $1 ~ /(^|\/)(ba|da)?sh$/) && $(i + 1) ~ /^[0-9]+$/)
-				print $(i + 1)
-	}')"
-	[ -n "$prs" ] || return 0
-	REVIEW_PRS_IN_FLIGHT="$REVIEW_PRS_IN_FLIGHT$(printf '%s ' $prs)"
+	local mine theirs pid pr jobcwd proc="${REVIEW_FANOUT_PROC_DIR:-/proc}"
+	mine="$(repo_origin_key "$1")" || return 0
+	while read -r pid pr; do
+		jobcwd="$(readlink "$proc/$pid/cwd" 2>/dev/null)" || continue
+		theirs="$(repo_origin_key "$jobcwd")" || continue
+		[ "$theirs" = "$mine" ] && REVIEW_PRS_IN_FLIGHT="$REVIEW_PRS_IN_FLIGHT$pr "
+	done < <(ps -eo pid=,args= 2>/dev/null | awk '{
+		for (i = 2; i <= 3 && i <= NF; i++)
+			if ($i ~ /(^|\/)run_ladder_review\.sh$/ && (i == 2 || $2 ~ /(^|\/)(ba|da)?sh$/) && $(i + 1) ~ /^[0-9]+$/)
+				print $1, $(i + 1)
+	}')
+	return 0
+}
+
+# repo_origin_key DIR — DIR's origin as a lowercase host/owner/repo key (https and ssh forms agree),
+# or fail when DIR is no checkout or has no origin.
+repo_origin_key() {
+	local url
+	[ -d "$1" ] || return 1
+	url="$($GIT -C "$1" remote get-url origin 2>/dev/null)" || return 1
+	[ -n "$url" ] || return 1
+	printf '%s\n' "$url" | sed -E 's#^(ssh://)?(git@|https?://)##; s#^([^:/]+)[:/]#\1/#; s#\.git$##; s#/$##' | tr '[:upper:]' '[:lower:]'
 }
 
 # issue_is_closed CWD ISSUE — true only when REST reads the state as exactly `closed`. Any other
@@ -707,7 +726,7 @@ main() {
 	stop_budget_gate || exit 0
 	drop_closed_pr_failures "$cwd"
 	drop_closed_issue_agents "$cwd"
-	add_ladder_jobs_in_flight
+	add_ladder_jobs_in_flight "$cwd"
 
 	[ -r "$PLANNER" ] || block_unreadable "no review fan-out planner at $PLANNER (run 'make ai_clients')."
 

@@ -1566,15 +1566,38 @@ PY
 
 # --- a background run_ladder_review.sh counts as a review in flight (#1188) ---------------
 
-# ps_line ARGS — one line of the stubbed process list.
+# The guard reads each job's working directory from $REVIEW_FANOUT_PROC_DIR/<pid>/cwd and judges
+# it only when that checkout's origin is the loop repo's own (a job in another repo is not ours).
+# ps_line PID ARGS — one line of the stubbed process list.
 ps_line() {
-    printf '%s\n' "$1" >>"$PS_FIXTURE"
+    printf '%s %s\n' "$1" "$2" >>"$PS_FIXTURE"
 }
 
-@test "a live background run_ladder_review.sh for the PR covers it (#1188)" {
+# proc_cwd PID DIR — the stubbed /proc/<pid>/cwd of that process.
+proc_cwd() {
+    REVIEW_FANOUT_PROC_DIR="$TEST_TMP/proc"
+    export REVIEW_FANOUT_PROC_DIR
+    mkdir -p "$REVIEW_FANOUT_PROC_DIR/$1"
+    ln -sfn "$2" "$REVIEW_FANOUT_PROC_DIR/$1/cwd"
+}
+
+# set_origin DIR URL — give a checkout an origin remote.
+set_origin() {
+    /usr/bin/git -C "$1" remote add origin "$2"
+}
+
+# ladder_job PID PR [CWD] — a `bash .../run_ladder_review.sh PR` process working in CWD (the loop
+# repo by default); CWD `-` means its cwd is unreadable.
+ladder_job() {
+    ps_line "$1" "bash /home/u/.claude/hooks/run_ladder_review.sh $2"
+    [ "${3:-$TEST_TMP}" = "-" ] || proc_cwd "$1" "${3:-$TEST_TMP}"
+}
+
+@test "a live background run_ladder_review.sh for the PR in this repo covers it (#1188)" {
     loop_invoked
     plan_with_work
-    ps_line "bash /home/u/.claude/hooks/run_ladder_review.sh 520"
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ladder_job 4001 520
     run_guard
     [ "$status" -eq 0 ]
 }
@@ -1582,7 +1605,9 @@ ps_line() {
 @test "a directly executed run_ladder_review.sh for the PR covers it (#1188)" {
     loop_invoked
     plan_with_work
-    ps_line "/home/u/.claude/hooks/run_ladder_review.sh 520"
+    set_origin "$TEST_TMP" "git@github.com:o/loop.git"
+    ps_line 4001 "/home/u/.claude/hooks/run_ladder_review.sh 520"
+    proc_cwd 4001 "$TEST_TMP"
     run_guard
     [ "$status" -eq 0 ]
 }
@@ -1590,8 +1615,9 @@ ps_line() {
 @test "ladder jobs for PRs whose number is a prefix or extension do not cover it (#1188)" {
     loop_invoked
     plan_with_work
-    ps_line "bash /home/u/.claude/hooks/run_ladder_review.sh 52"
-    ps_line "bash /home/u/.claude/hooks/run_ladder_review.sh 5200"
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ladder_job 4001 52
+    ladder_job 4002 5200
     run_guard
     [ "$status" -eq 2 ]
     [[ "$output" == *"#520"* ]]
@@ -1600,8 +1626,52 @@ ps_line() {
 @test "a process merely mentioning run_ladder_review.sh and a PR does not cover it (#1188)" {
     loop_invoked
     plan_with_work
-    ps_line "grep run_ladder_review.sh 520"
-    ps_line "vim /home/u/.claude/hooks/run_ladder_review.sh 520"
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ps_line 4001 "grep run_ladder_review.sh 520"
+    ps_line 4002 "vim /home/u/.claude/hooks/run_ladder_review.sh 520"
+    proc_cwd 4001 "$TEST_TMP"
+    proc_cwd 4002 "$TEST_TMP"
+    run_guard
+    [ "$status" -eq 2 ]
+}
+
+@test "a ladder job running in ANOTHER repo checkout does not cover this repo PR (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    mkdir "$TEST_TMP/other"
+    /usr/bin/git init -q "$TEST_TMP/other"
+    set_origin "$TEST_TMP/other" "https://github.com/o/other.git"
+    ladder_job 4001 520 "$TEST_TMP/other"
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"#520"* ]]
+}
+
+@test "a ladder job whose cwd is unreadable is not counted (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    ladder_job 4001 520 -
+    run_guard
+    [ "$status" -eq 2 ]
+}
+
+@test "a ladder job in a checkout with no origin is not counted (#1188)" {
+    loop_invoked
+    plan_with_work
+    set_origin "$TEST_TMP" "https://github.com/o/loop.git"
+    mkdir "$TEST_TMP/noorigin"
+    /usr/bin/git init -q "$TEST_TMP/noorigin"
+    ladder_job 4001 520 "$TEST_TMP/noorigin"
+    run_guard
+    [ "$status" -eq 2 ]
+}
+
+@test "when the loop repo has no readable origin no ladder job is counted (#1188)" {
+    loop_invoked
+    plan_with_work
+    ladder_job 4001 520
     run_guard
     [ "$status" -eq 2 ]
 }
