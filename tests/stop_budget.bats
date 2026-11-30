@@ -431,3 +431,72 @@ STUB
     [ "$status" -eq 0 ]
     grep -q $'\tunknown\t0' "$GH_BUDGET_SPEND_LOG"
 }
+
+# --- stop_plan_cache_read against the claims registry and the TTL (#1191, from #1189 review) ---
+
+# cache_write / cache_read drive the lib directly, so the verdict is the function's own and not
+# a planner-run count inferred through a whole Stop hook.
+cache_write() {
+    bash -c 'source "$1"; stop_plan_cache_write round "$2" "$3" "$4"' _ \
+        "$HOOKS/lib/stop_budget.sh" "$TEST_TMP" "$TRANSCRIPT" '{"dispatchable":[]}'
+}
+
+cache_read() {
+    bash -c 'source "$1"; stop_plan_cache_read round "$2" "$3"' _ \
+        "$HOOKS/lib/stop_budget.sh" "$TEST_TMP" "$TRANSCRIPT"
+}
+
+# set_mtime FILE SECONDS_FROM_NOW — the claims registry written before/after the planner read.
+set_mtime() { touch -d "@$(($(date +%s) + $2))" "$1"; }
+
+# age_cache SECONDS — rewrite the cache meta as if the planner had read that long ago.
+age_cache() {
+    printf '%s %s\n' "$(($(date +%s) - $1))" "$(wc -l <"$TRANSCRIPT")" \
+        >"$TEST_TMP/.git/stop-plan-cache/round.t.meta"
+}
+
+@test "plan cache: a fresh entry with no claims registry is a hit" {
+    cache_write
+    run cache_read
+    [ "$status" -eq 0 ]
+    [ "$output" = '{"dispatchable":[]}' ]
+}
+
+@test "plan cache: a claim added after the planner read is a miss" {
+    cache_write
+    printf '%s\t9\ta.sh\n' "$(date +%s)" >"$TEST_TMP/.git/dispatch-claims.tsv"
+    set_mtime "$TEST_TMP/.git/dispatch-claims.tsv" 10
+    run cache_read
+    [ "$status" -ne 0 ]
+}
+
+@test "plan cache: a claim registry older than the planner read stays a hit" {
+    printf '%s\t9\ta.sh\n' "$(date +%s)" >"$TEST_TMP/.git/dispatch-claims.tsv"
+    set_mtime "$TEST_TMP/.git/dispatch-claims.tsv" -10
+    cache_write
+    run cache_read
+    [ "$status" -eq 0 ]
+}
+
+@test "plan cache: a claim that expires while the plan is cached is served only until the TTL lapses" {
+    # Expiry rewrites nothing, so the registry mtime never moves: the cache TTL is the only bound
+    # on how long a plan built around the dead claim keeps being served.
+    printf '1\t9\ta.sh\n' >"$TEST_TMP/.git/dispatch-claims.tsv"
+    set_mtime "$TEST_TMP/.git/dispatch-claims.tsv" -10
+    cache_write
+    STOP_PLAN_CACHE_TTL=180 run cache_read
+    [ "$status" -eq 0 ]
+    age_cache 181
+    STOP_PLAN_CACHE_TTL=180 run cache_read
+    [ "$status" -ne 0 ]
+}
+
+@test "plan cache: an entry one second inside the TTL is a hit, exactly at it a miss" {
+    cache_write
+    age_cache 179
+    STOP_PLAN_CACHE_TTL=180 run cache_read
+    [ "$status" -eq 0 ]
+    age_cache 180
+    STOP_PLAN_CACHE_TTL=180 run cache_read
+    [ "$status" -ne 0 ]
+}
