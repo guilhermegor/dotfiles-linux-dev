@@ -889,7 +889,6 @@ _ccw_pop() {
     _CCW_FT=("${_CCW_FT[@]:0:n}") _CCW_FS=("${_CCW_FS[@]:0:n}") _CCW_FF=("${_CCW_FF[@]:0:n}")
 }
 
-_CCW_REDEF_RE='(function[[:space:]]+(cd|pushd|popd|exit)([[:space:]({]|$))|((^|[^[:alnum:]_.-])(cd|pushd|popd|exit)[[:space:]]*\(\))|(alias[[:space:]]+(cd|pushd|popd|exit)=)|((^|[^[:alnum:]_.-])enable[[:space:]]+-[a-zA-Z]*n)'
 
 # _ccw_fold PATH: PATH with its `.` and `..` segments folded lexically into `_CCW_FOLDED`. That is where
 # bash's default `cd -L` stands: `cd /safe/link/..` is /safe, whatever the link points to.
@@ -995,6 +994,23 @@ _ccw_keyword() {
     return 0
 }
 
+# _ccw_redefines FIRST: from the TOKENIZED words of this command (quotes already read by the tokenizer,
+# so a message that says `cd() edge` is one quoted word and defines nothing), sets `_CCW_REDEF` when it
+# redefines cd, pushd, popd or exit: `cd() {`, `cd () {`, `function cd`, `alias cd=..`, `enable -n`. From
+# here on every cd and `|| exit` is unreadable. A definition after the cd cannot move it, and a function
+# body defined earlier that cds is already a sticky taint.
+_ccw_redefines() {
+    local w names='^(cd|pushd|popd|exit)'
+    case "$1" in
+        function) [[ "${_CMD_WORDS[1]:-}" =~ ${names}([[:space:]]|\(|$) ]] && _CCW_REDEF=1 ;;
+        alias) for w in "${_CMD_WORDS[@]:1}"; do [[ "$w" =~ ${names}= ]] && _CCW_REDEF=1; done ;;
+        enable) for w in "${_CMD_WORDS[@]:1}"; do [[ "$w" == -*n* ]] && _CCW_REDEF=1; done ;;
+        cd | pushd | popd | exit) [[ "${_CMD_WORDS[1]:-}" == '(' ]] && _CCW_REDEF=1 ;;   # `cd () {`
+        *) [[ "$1" =~ ${names}\($ ]] && _CCW_REDEF=1 ;;   # `cd() {`
+    esac
+    return 0
+}
+
 # _ccw_note: _for_each_command callback of the walk.
 _ccw_note() {
     local w rest opens=0 first k lookup pend=$_CCW_FPEND defn=0
@@ -1034,6 +1050,7 @@ _ccw_note() {
     # a definition `f()` waits for its body: the next command must open it, or the walk lost track
     if ((pend && _CCW_FPEND && (${#_CMD_WORDS[@]} || opens))); then _CCW_DESYNC=1; _CCW_FPEND=0; fi
     [[ -n "$first" ]] && _ccw_keyword "$first"
+    _ccw_redefines "$first"
     if [[ "$first" == function ]]; then
         # `function f { body; }`: the `{` is no first word, so open the body's frame here
         for ((k = 0; k < ${#_CMD_WORDS[@]}; k++)); do [[ "${_CMD_WORDS[k]}" == '{' ]] && break; done
@@ -1123,7 +1140,7 @@ _ccw_note() {
 # turns an unresolved answer into a resolved one. A walk that finds no commit although a cd or an
 # exported variable is there cannot vouch for the answer: it is unresolved.
 _ccm_walk_commits() {
-    local text="$1" stripped unquoted none="${1//commit/}" saved_dir="$COMMIT_COMMAND_GIT_DIR"
+    local text="$1" stripped none="${1//commit/}" saved_dir="$COMMIT_COMMAND_GIT_DIR"
     local saved_unres=$COMMIT_COMMAND_GIT_DIR_UNRESOLVED saved_reason="${COMMIT_COMMAND_GIT_DIR_REASON:-}"
     [[ "$text" == *cd* || "$text" == *pushd* || "$text" == *popd* || "$text" == *GIT_* || "$text" == *[\\\"\']* \
         || "$text" == *eval* || "$text" == *source* || "$text" == '. '* || "$text" == *[\;\&\|\ ]'. '* ]] \
@@ -1136,9 +1153,6 @@ _ccm_walk_commits() {
     _CCW_DESYNC=0 _CCW_SEEN=0 _CCW_ENV=0 _CCW_CDPATH=0 _CCW_PHYSICAL=0 _CCW_N=0 _CCW_DIR='' _CCW_UNRES=0 _CCW_REASON=''
     [[ "$stripped" == *CDPATH* || "$stripped" == *cdable_vars* ]] && _CCW_CDPATH=1
     # a function or alias named like a builtin the walk reads (`cd() { :; }`, `function exit {`, `alias cd=`)
-    # (quoted text is data: a message saying `handle cd() edge` defines nothing)
-    unquoted="$(printf '%s' "$stripped" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")"
-    [[ "$unquoted" =~ $_CCW_REDEF_RE ]] && _CCW_REDEF=1
     [[ "$stripped" == *cd* || "$stripped" == *pushd* || "$stripped" == *popd* || "$stripped" == *GIT_* ]] && _CCW_HASCD=1
     [[ "$stripped" =~ set[[:space:]]+-[a-zA-Z]*P || "$stripped" == *physical* ]] && _CCW_PHYSICAL=1
     _for_each_command "$stripped" _ccw_note

@@ -2274,3 +2274,19 @@ _unres_cd() {
     _where "cd /r && git commit -m 'function cd { x; } and alias cd=y and enable -n cd'"
     [ "$output" = "dir=[/r] unres=0 reason=" ]
 }
+
+@test "#1179 round 6: an apostrophe in a double-quoted string cannot hide a redefinition of cd" {
+    local c
+    c="echo \"it's\"; cd() { :; }; cd /clean && git commit -m 'x'"
+    _where "$c"
+    [ "$output" = "dir=[] unres=1 reason=cd" ]
+    c="echo 'say \"hi'; function cd { :; }; cd /clean && git commit -m 'x'"
+    _where "$c"
+    [ "$output" = "dir=[] unres=1 reason=cd" ]
+    c="echo \"it's\"; enable -n cd; cd /clean && git commit -m 'x'"
+    _where "$c"
+    [ "$output" = "dir=[] unres=1 reason=cd" ]
+    c="echo \"it's\"; alias cd=true; cd /clean && git commit -m 'x'"
+    _where "$c"
+    [ "$output" = "dir=[] unres=1 reason=cd" ]
+}
