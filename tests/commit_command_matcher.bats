@@ -2576,6 +2576,20 @@ _expand_tree() {
     [[ "$output" == *$'\036' ]]
 }
 
+@test "commit_expand_script: a failed cd is no move unless && follows, and a quoted target is the same dir" {
+    _expand_tree
+    for c in 'cd nowhere; bash t.sh' 'cd nowhere || bash t.sh' 'cd t.sh; bash t.sh'; do
+        run _expand "$c"
+        [[ "$output" == *MARK-TOP* && "$output" != *$'\036'* ]] || { echo "moved on a failed cd: $c"; return 1; }
+    done
+    run _expand 'cd nowhere && bash t.sh'
+    [ "$output" = 'cd nowhere && bash t.sh' ]
+    run _expand 'cd "sub"; bash s.sh'
+    [[ "$output" == *MARK-SUB* ]]
+    run _expand "cd 'sub'; bash s.sh"
+    [[ "$output" == *MARK-SUB* ]]
+}
+
 @test "commit_expand_script: lastpipe and CDPATH make the directory unknown" {
     _expand_tree
     for c in 'shopt -s lastpipe; echo | cd sub; bash s.sh' 'CDPATH=/x; cd sub; bash s.sh' \

@@ -1799,24 +1799,34 @@ _strip_heredoc_bodies() {
 # path replaces it (absolute) or is appended to it (relative); anything else (no argument, `cd -`,
 # an option, an expansion, pushd/popd) makes it unknown until the next literal absolute `cd`.
 _expand_cd() {
-    local target="${_CMD_WORDS[1]:-}"
+    local target="${_CMD_WORDS[1]:-}" was_cd="$_XDIR_CD"
     _XDIR_CD=1
     case "$target" in
         '' | -* | '~'* | *'$'* | *'`'* | *'*'* | *'?'* | *'['* | *'{'* | *'\'*) _XDIR_OK=0; return 0 ;;
     esac
+    local dest
     if [[ "${_CMD_WORDS[0]}" != cd || ${#_CMD_WORDS[@]} -ne 2 ]]; then
         _XDIR_OK=0
+        return 0
     elif [[ "$target" == /* ]]; then
-        _XDIR="$target" _XDIR_OK=1
+        dest="$target"
     elif ((_XDIR_OK)); then
         if [[ "$_XDIR" == /* ]]; then
             _ccw_fold "$_XDIR/$target"   # bash's default cd -L folds `..` lexically, never through a link
-            _XDIR="$_CCW_FOLDED"
+            dest="$_CCW_FOLDED"
         else
             _XDIR="${_XDIR:+$_XDIR/}$target"
             [[ "/$target/" == *'/./'* || "/$target/" == *'/../'* ]] && _XDIR_OK=0
+            return 0
         fi
+    else
+        return 0
     fi
+    # A cd to something that is no directory fails at run time. After `&&` nothing more runs in that
+    # chain (or the directory is made first: `mkdir r && cd r`), so the move stands; after `;`, a
+    # newline or `||` the shell stays where it was, and so does the tracker.
+    if [[ ! -d "$dest" ]] && ((!(_CMD_END & 128))); then _XDIR_CD="$was_cd"; return 0; fi
+    _XDIR="$dest" _XDIR_OK=1
 }
 
 # _expand_substitution

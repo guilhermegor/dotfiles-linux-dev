@@ -1064,6 +1064,20 @@ evil_script_tree() {
     assert_refused 'shopt -s lastpipe; echo | cd sub; bash x.sh'
 }
 
+@test "a cd that fails leaves the directory alone unless && follows it" {
+    evil_script_tree
+    printf '%s\n' 'git commit --no-verify -m x' > only.sh
+    assert_refused 'cd nowhere; bash only.sh'
+    assert_refused 'cd nowhere; bash evil.sh'
+    assert_refused 'cd nowhere; ./evil.sh'
+    assert_refused 'cd nowhere || bash only.sh'
+    assert_refused 'cd evil.sh; ./evil.sh'
+    assert_refused "$(printf '%s\n' 'cd nowhere' 'bash only.sh')"
+    assert_allowed 'cd nowhere; bash ok.sh'
+    assert_allowed 'cd nowhere && bash only.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh'
+}
+
 @test "allows a script in a directory that does not exist yet" {
     assert_allowed 'cd nowhere; bash only.sh'
     assert_allowed 'mkdir r && cd r && bash install.sh'
