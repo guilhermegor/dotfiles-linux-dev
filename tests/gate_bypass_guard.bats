@@ -1518,6 +1518,21 @@ alt_dir_tree() {
     assert_allowed 'command -v bash evil.sh'
 }
 
+@test "#1202: env -C and sudo -D run the script elsewhere, so the directory is unknown" {
+    mkdir sub
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > sub/x.sh
+    chmod +x x.sh sub/x.sh
+    assert_refused 'env -C sub bash x.sh'
+    assert_refused 'env --chdir=sub bash x.sh'
+    assert_refused 'env --chdir sub ./x.sh'
+    assert_refused 'sudo -D sub ./x.sh'
+    assert_refused 'sudo -u root -D sub ./x.sh'
+    assert_refused 'sudo --chdir=sub ./x.sh'
+    assert_allowed 'sudo -C 3 ./x.sh'
+    assert_allowed 'env -C sub make; bash x.sh'
+}
+
 @test "#1202: set -P hidden behind a prefix word or bundled -o still goes physical" {
     mkdir -p real/deep
     ln -s real/deep lnk

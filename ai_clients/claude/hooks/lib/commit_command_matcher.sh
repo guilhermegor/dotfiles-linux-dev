@@ -1927,7 +1927,9 @@ _expand_strip_prefix() {
                     j=$((j + 1))
                     case "$c" in
                         -- ) ;;
-                        -u | -C | --unset | --chdir) j=$((j + 1)) ;;
+                        -C | --chdir) _XCHDIR=1; j=$((j + 1)) ;;
+                        -C* | --chdir=*) _XCHDIR=1 ;;
+                        -u | --unset) j=$((j + 1)) ;;
                         -S | --split-string)
                             read -r -a split <<< "${w[j]:-}"
                             w=("${w[@]:0:j}" ${split[@]+"${split[@]}"} "${w[@]:j+1}")
@@ -1945,6 +1947,7 @@ _expand_strip_prefix() {
                     c="${w[j]}"
                     j=$((j + 1))
                     [[ "$c" == -- ]] && break
+                    [[ "$c" == --chdir* || ( "$c" == -[!-]* && "$c" == *D* ) ]] && _XCHDIR=1
                     if [[ "$c" == --* ]]; then
                         [[ "$c" != *=* && "$c" =~ ^--(user|group|host|prompt|role|type|other-user|close-from|chdir|chroot|command-timeout)$ ]] && j=$((j + 1))
                         continue
@@ -1960,6 +1963,7 @@ _expand_strip_prefix() {
         i=$j
         _XSTRIP=1
     done
+    if ((_XCHDIR)); then _XDIR_OK=0; fi   # `env -C DIR` / `sudo -D DIR` run the command elsewhere: unknown
     ((i > n)) && i=$n
     _CMD_WORDS=(${w[@]+"${w[@]:i}"})
 }
@@ -2224,7 +2228,10 @@ commit_expand_script() {
         _ccw_peel   # `(bash x.sh)`: the subshell opener is no part of the command word
         _expand_frames_open "$_CCW_PEELED"
         local -a orig=("${_CMD_WORDS[@]}")   # the body drops prefix words; the frame close reads them whole
+        local sv_ok="$_XDIR_OK"
+        _XCHDIR=0
         _expand_one_body || rc=$?
+        ((_XCHDIR)) && _XDIR_OK="$sv_ok"   # the chdir option moved this command only, not the shell
         _CMD_WORDS=("${orig[@]}")
         _expand_frames_close
         return "$rc"
