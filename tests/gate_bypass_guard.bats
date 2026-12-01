@@ -1397,6 +1397,12 @@ alt_dir_tree() {
     assert_allowed 'false && cd sub && bash ok.sh'
 }
 
+@test "#1205: a finished case does not leave later subshell closes unknown" {
+    alt_dir_tree
+    assert_allowed 'case $x in *) ;; esac; (cd sub); bash ok.sh'
+    assert_refused 'case $x in *) ;; esac; (cd sub); bash evil.sh'
+}
+
 @test "#1205: an alternate script over 256 KiB is unresolved, not skipped" {
     evil_script_tree
     { printf '%s\n' 'git commit --no-verify -m x'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > big.sh
