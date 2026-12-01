@@ -1209,6 +1209,49 @@ swapped_script_tree() {
     assert_refused 'set -P; cd lnk; cd ..; bash x.sh'
 }
 
+# cwd x.sh is the bypass, the physical parent real/x.sh is clean: a wrongly assumed physical mode
+# reads the clean file, so each of these must stay refused (master refuses them all)
+phys_tree() {
+    mkdir -p real/deep
+    ln -s real/deep lnk
+    printf '%s\n' 'git commit --no-verify -m x' > x.sh
+    printf '%s\n' 'echo clean' > real/x.sh
+}
+
+@test "#1199 review: a set -P that may not run leaves the mode unknown" {
+    phys_tree
+    assert_refused 'false && set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'false || set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'true && set -P; cd lnk; cd ..; bash x.sh'
+    # an unconditional set +P resolves the unknown mode back to logical: the clean cwd file is read
+    printf '%s\n' 'echo clean' > x.sh
+    assert_allowed 'false && set -P; set +P; cd lnk; cd ..; bash x.sh'
+}
+
+@test "#1199 review: a set -P in a pipeline or background child does not reach the parent" {
+    phys_tree
+    assert_refused 'echo | set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -P | cat; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -P & cd lnk; cd ..; bash x.sh'
+}
+
+@test "#1199 review: set option parsing stops at an operand or a lone dash" {
+    phys_tree
+    assert_refused 'set operand -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set - -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -e operand -P; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -e -P; cd lnk; cd ..; bash x.sh'
+}
+
+@test "#1199 review: set -P resolution keeps a trailing newline in the directory name" {
+    local nl=$'\n'
+    mkdir -p "$PWD/dd" "$PWD/dd$nl"
+    printf '%s\n' 'echo clean' > "$PWD/dd/x.sh"
+    printf '%s\n' 'git commit --no-verify -m x' > "$PWD/dd$nl/x.sh"
+    assert_refused "set -P; cd \"$PWD/dd$nl\"; bash x.sh"
+    assert_refused "set -P; cd \"$PWD/dd\"; cd \"$PWD/dd$nl\"; bash x.sh"
+}
+
 @test "#1199: a slash-less source reads the file bash finds on PATH first" {
     mkdir -p bin
     printf '%s\n' 'git commit --no-verify -m x' > bin/pathy.sh

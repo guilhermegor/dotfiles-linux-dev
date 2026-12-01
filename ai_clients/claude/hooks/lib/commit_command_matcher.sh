@@ -1798,9 +1798,19 @@ _strip_heredoc_bodies() {
 # commit_expand_script's `cd`: move the tracked directory the way the shell will. A lone literal
 # path replaces it (absolute) or is appended to it (relative); anything else (no argument, `cd -`,
 # an option, an expansion, pushd/popd) makes it unknown until the next literal absolute `cd`.
+_xphys_pwd() {
+    local out
+    # A trailing `x` keeps $(...) from eating a newline that ends the directory name; no x = a cd failed.
+    out="$({ local d; for d in "$@"; do CDPATH='' cd -P -- "$d" 2>/dev/null || exit 1; done; pwd -P; printf x; })"
+    _XPHYS_DIR="${out%$'\n'x}"
+    [[ "$out" == *x ]]
+}
+
 _expand_cd() {
     local target="${_CMD_WORDS[1]:-}" was_cd="$_XDIR_CD"
     _XDIR_CD=1
+    # `set -P` may or may not have run (_XPHYS 2): where a cd lands is unknown.
+    if ((_XPHYS == 2)); then _XDIR_OK=0; return 0; fi
     case "$target" in
         '' | -* | '~'* | *'$'* | *'`'* | *'*'* | *'?'* | *'['* | *'{'* | *'\'*) _XDIR_OK=0; return 0 ;;
     esac
@@ -1811,7 +1821,7 @@ _expand_cd() {
     elif [[ "$target" == /* ]]; then
         dest="$target"
         if ((_XPHYS)); then
-            dest="$(CDPATH='' cd -P -- "$target" 2>/dev/null && pwd -P)"
+            _xphys_pwd "$target" && dest="$_XPHYS_DIR" || dest=''
             if [[ -z "$dest" ]]; then
                 # Not resolvable now, and bash will resolve it physically later: lexical is no answer.
                 [[ "/$target/" == *'/../'* ]] && { _XDIR_OK=0 _XPEND=0; return 0; }
@@ -1824,7 +1834,7 @@ _expand_cd() {
             dest="$_CCW_FOLDED"
             # After `set -P` the shell follows the physical parent of a linked directory instead.
             if ((_XPHYS)); then
-                _CCW_FOLDED="$(CDPATH='' cd -P -- "$_XDIR" 2>/dev/null && cd -P -- "$target" 2>/dev/null && pwd -P)"
+                _xphys_pwd "$_XDIR" "$target" && _CCW_FOLDED="$_XPHYS_DIR" || _CCW_FOLDED=''
                 if [[ -n "$_CCW_FOLDED" ]]; then dest="$_CCW_FOLDED"
                 elif [[ "/$target/" == *'/../'* ]]; then _XDIR_OK=0 _XPEND=0; return 0; fi
             fi
@@ -2024,23 +2034,33 @@ commit_expand_script() {
         [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' lastpipe '* ]] && _XLASTPIPE=1
         [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' sourcepath '* && " ${_CMD_WORDS[*]} " == *' -u '* ]] && _XSRCPATH=0
         # `set -P` and `set -o physical` make `cd ..` follow the physical parent of a linked directory.
-        if [[ "$first" == set ]]; then
-            local swarg=''
+        # Options end at `--`, a lone `-` or the first operand. A pipeline/background child never reaches
+        # this shell; a set after `&&`/`||` (or a last pipe element under lastpipe) may not have run: 2.
+        if [[ "$first" == set ]] && ! ((_CMD_END & 96)) && { ! ((_CMD_PREV & 32)) || ((_XLASTPIPE)); }; then
+            local swarg='' newphys=$_XPHYS redir=0 sawp=0
             for w in "${_CMD_WORDS[@]:1}"; do
+                [[ "$w" == *[\<\>]* ]] && redir=1
                 if [[ "$swarg" == -o || "$swarg" == +o ]]; then
-                    [[ "$w" == physical ]] && { [[ "$swarg" == -o ]] && _XPHYS=1 || _XPHYS=0; }
+                    [[ "$w" == physical ]] && { sawp=1; [[ "$swarg" == -o ]] && newphys=1 || newphys=0; }
                     swarg=''
                     continue
                 fi
                 swarg=''
                 case "$w" in
                     -o | +o) swarg="$w" ;;
-                    --) break ;;
+                    -- | -) break ;;
                     --*) ;;
-                    -[a-zA-Z]*) [[ "$w" == *P* ]] && _XPHYS=1 ;;
-                    +[a-zA-Z]*) [[ "$w" == *P* ]] && _XPHYS=0 ;;
+                    -[a-zA-Z]*) [[ "$w" == *P* ]] && { sawp=1; newphys=1; } ;;
+                    +[a-zA-Z]*) [[ "$w" == *P* ]] && { sawp=1; newphys=0; } ;;
+                    *[\<\>]*) ;;
+                    *) ((redir)) || break ;;
                 esac
             done
+            # A redirection hides where the operands start: any mention of P stays unknown.
+            ((redir)) && [[ " ${_CMD_WORDS[*]} " == *P* || " ${_CMD_WORDS[*]} " == *physical* ]] && newphys=2
+            if ((sawp || newphys == 2)); then
+                if ((_CMD_PREV & 384 && newphys != _XPHYS)); then _XPHYS=2; else _XPHYS=$newphys; fi
+            fi
         fi
         case "$first" in
             # `eval` runs a string that may hold a cd: the directory is unknown from here on.
