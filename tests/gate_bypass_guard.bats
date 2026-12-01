@@ -1235,6 +1235,19 @@ phys_tree() {
     assert_refused 'set -P & cd lnk; cd ..; bash x.sh'
 }
 
+@test "#1199 review: a restored failed-cd chain leaves the next relative cd unknown" {
+    # master refuses these: `r` may exist by then (mkdir), so the shell may be inside it
+    mkdir -p up/work
+    printf '%s\n' 'echo clean' > up/x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > up/work/x.sh
+    cd up/work
+    assert_refused 'mkdir r; cd r && true; cd ..; bash x.sh'
+    assert_refused 'cd nowhere && true; cd ..; bash x.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh; bash ok.sh'
+    printf '%s\n' 'echo clean' > ok.sh
+    assert_allowed "cd nowhere && true; cd $PWD; bash ok.sh"
+}
+
 @test "#1199 review: set option parsing stops at an operand or a lone dash" {
     phys_tree
     assert_refused 'set operand -P; cd lnk; cd ..; bash x.sh'

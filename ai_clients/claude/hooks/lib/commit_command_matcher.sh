@@ -1811,6 +1811,8 @@ _expand_cd() {
     _XDIR_CD=1
     # `set -P` may or may not have run (_XPHYS 2): where a cd lands is unknown.
     if ((_XPHYS == 2)); then _XDIR_OK=0; return 0; fi
+    if ((_XFORK)) && [[ "$target" != /* ]]; then _XDIR_OK=0; return 0; fi
+    [[ "$target" == /* ]] && _XFORK=0
     case "$target" in
         '' | -* | '~'* | *'$'* | *'`'* | *'*'* | *'?'* | *'['* | *'{'* | *'\'*) _XDIR_OK=0; return 0 ;;
     esac
@@ -1865,7 +1867,9 @@ _expand_cd() {
 _expand_end_chain() {
     ((_XPEND)) || return 0
     ((_CMD_PREV & 160)) && return 0
-    [[ "$_XDIR" == "$_XPEND_DEST" ]] && { _XDIR="$_XPEND_DIR" _XDIR_OK="$_XPEND_OK" _XDIR_CD="$_XPEND_CD"; }
+    # The restore assumes the cd failed; `mkdir r && cd r` made it succeed. Both worlds are possible, so
+    # a relative cd from here on (_XFORK) leaves the directory unknown instead of picking one.
+    [[ "$_XDIR" == "$_XPEND_DEST" ]] && { _XDIR="$_XPEND_DIR" _XDIR_OK="$_XPEND_OK" _XDIR_CD="$_XPEND_CD" _XFORK=1; }
     _XPEND=0
 }
 
@@ -2019,7 +2023,7 @@ _expand_shebang_is_bash() {
 commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
-    _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN=''
+    _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     _expand_one() {
         local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0
