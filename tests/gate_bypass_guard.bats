@@ -1339,3 +1339,75 @@ phys_tree() {
     assert_allowed './configure'
     assert_allowed 'make && ./build/app'
 }
+
+# --- #1205: subshell cd scope, stacked or `||` conditional cd, big alternate file ----------------
+
+# dirty ./evil.sh and ./sub2/evil.sh, clean sub/evil.sh and sub/sub2/evil.sh
+alt_dir_tree() {
+    evil_script_tree
+    mkdir -p sub/sub2 sub2
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    printf '%s\n' 'echo hi' > sub/sub2/evil.sh
+    cp evil.sh sub2/evil.sh
+}
+
+@test "#1205: a cd inside a subshell is followed there" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > evil.sh   # clean outside, dirty in sub (only.sh)
+    cp sub/only.sh sub/evil.sh
+    assert_refused '(cd sub; bash evil.sh)'
+    assert_refused '(cd sub && bash evil.sh)'
+    assert_refused '( cd sub; true; bash evil.sh )'
+    assert_allowed '(cd sub; make)'
+    assert_allowed '(cd sub; bash ok.sh)'
+    assert_allowed 'mkdir r && cd r && bash install.sh'
+    assert_allowed './configure && make install'
+}
+
+@test "#1205: a cd inside a subshell is forgotten after its closing paren" {
+    alt_dir_tree
+    assert_refused '(true; cd sub); bash evil.sh'
+    assert_refused '(cd sub); bash evil.sh'
+    assert_refused '(cd sub; true); bash evil.sh'
+    cp sub/only.sh sub/sub2/evil.sh   # dirty one level further down: a leaked inner cd would reach it
+    assert_allowed '(cd sub; (cd sub2); bash evil.sh)'
+    assert_allowed '(cd sub); bash ok.sh'
+}
+
+@test "#1205: an || behind a cd or a cd behind || keeps both directories" {
+    alt_dir_tree
+    assert_refused 'true || cd sub && bash evil.sh'
+    assert_refused 'cd sub || bash evil.sh'
+    assert_refused 'cd sub || true; bash evil.sh'
+    assert_allowed 'cd sub || exit 1; bash ok.sh'
+    assert_allowed 'cd sub && bash ok.sh'
+}
+
+@test "#1205: stacked conditional cds leave the directory unknown" {
+    alt_dir_tree
+    assert_refused '[ -f x ] && cd sub; [ -f y ] && cd sub; bash evil.sh'
+    assert_refused 'false && cd sub; false && cd sub2; bash evil.sh'
+    assert_allowed '[ -f x ] && cd sub; [ -f y ] && cd sub; make'
+}
+
+@test "#1205: an unconditional relative cd moves the alternate along" {
+    alt_dir_tree
+    assert_refused 'false && cd sub; cd sub2; bash evil.sh'
+    assert_refused 'false && cd sub && true; bash evil.sh'
+    assert_allowed 'false && cd sub && bash ok.sh'
+}
+
+@test "#1205: an alternate script over 256 KiB is unresolved, not skipped" {
+    evil_script_tree
+    { printf '%s\n' 'git commit --no-verify -m x'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > big.sh
+    printf '%s\n' 'echo hi' > sub/big.sh
+    assert_refused '[ -f nope ] && cd sub; bash big.sh'
+    assert_allowed '[ -d sub ] && cd sub; bash ok.sh'
+}
+
+@test "#1205: a glob not ending in .sh in an unknown directory is unresolved" {
+    evil_script_tree
+    assert_refused 'cd "$(echo sub)"; bash evil.s?'
+    assert_allowed 'false && cd sub; bash nomatch.s?'
+    assert_allowed 'cd "$(echo sub)"; bash -c "ls *"'
+}
