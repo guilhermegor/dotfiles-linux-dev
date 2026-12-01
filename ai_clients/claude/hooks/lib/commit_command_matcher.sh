@@ -1999,6 +1999,67 @@ _expand_shebang_is_bash() {
     return 1
 }
 
+# _expand_alt_cd WAS_DIR WAS_OK TARGET
+# Keep the alternate directory after a cd. A cd that may not have run (behind `&&`/`||`) or that an
+# `||` follows (the right side runs where it failed) leaves the directory before it a candidate too.
+# A second one while an alternate is open would need a list of candidates: the directory is unknown
+# instead. An unconditional absolute cd settles the alternate; a relative one moves it along.
+_expand_alt_cd() {
+    local was_dir="$1" was_ok="$2" target="$3" cond=0
+    if ((!_XDIR_OK)); then _XALT_OK=0; return 0; fi
+    ((_CMD_PREV & 384 || _CMD_END & 256)) && cond=1
+    # inside an `a && cd d && cd e` chain the second cd runs only where the first one landed
+    ((_XALT_OK && _XALT_CHAIN && (_CMD_PREV & 128) && !(_CMD_END & 256))) && cond=0
+    if ((cond)); then
+        [[ "$was_dir" != "$_XDIR" ]] || return 0
+        ((was_ok)) || return 0
+        if ((_XALT_OK)); then _XDIR_OK=0 _XALT_OK=0; return 0; fi
+        _XALT_DIR="$was_dir" _XALT_OK=1 _XALT_CHAIN=0
+        ((_CMD_PREV & 128 && _CMD_END & 128)) && _XALT_CHAIN=1
+        return 0
+    fi
+    ((_XALT_OK)) || return 0
+    if [[ "$target" == /* ]]; then _XALT_OK=0; return 0; fi
+    if ((_XPHYS)); then _XDIR_OK=0 _XALT_OK=0; return 0; fi
+    if [[ "$_XALT_DIR" == /* ]]; then
+        _ccw_fold "$_XALT_DIR/$target"
+        _XALT_DIR="$_CCW_FOLDED"
+    else
+        _XALT_DIR="${_XALT_DIR:+$_XALT_DIR/}$target"
+        [[ "/$target/" == *'/./'* || "/$target/" == *'/../'* ]] && { _XDIR_OK=0 _XALT_OK=0; }
+    fi
+    return 0
+}
+
+# _expand_frames_open N / _expand_frames_close
+# N is how many `(` the current command opened: each saves the directory state. A command that ends at
+# `)` restores the innermost one (an empty stack, a `name()` definition or a case pattern pops nothing
+# it opened; a case pattern that does pop makes the directory unknown).
+_expand_frames_open() {
+    local k _US=$'\x1f'
+    for ((k = 0; k < $1; k++)); do
+        _XFR_DIR+=("$_XDIR") _XFR_OK+=("$_XDIR_OK") _XFR_CD+=("$_XDIR_CD") _XFR_ALT+=("$_XALT_DIR")
+        _XFR_ALTOK+=("$_XALT_OK") _XFR_CHAIN+=("$_XALT_CHAIN") _XFR_PHYS+=("$_XPHYS") _XFR_FORK+=("$_XFORK")
+        _XFR_PIPE+=("$_XLASTPIPE") _XFR_SRC+=("$_XSRCPATH")
+        _XFR_PEND+=("$_XPEND$_US$_XPEND_OK$_US$_XPEND_CD$_US$_XPEND_DIR$_US$_XPEND_DEST")
+    done
+}
+
+_expand_frames_close() {
+    local n=${#_XFR_DIR[@]} first="${_CMD_WORDS[0]:-}" _US=$'\x1f'
+    ((_CMD_END & 16)) || return 0
+    [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 ]] && return 0
+    ((n)) || return 0
+    n=$((n - 1))
+    _XDIR="${_XFR_DIR[n]}" _XDIR_OK="${_XFR_OK[n]}" _XDIR_CD="${_XFR_CD[n]}" _XALT_DIR="${_XFR_ALT[n]}"
+    _XALT_OK="${_XFR_ALTOK[n]}" _XALT_CHAIN="${_XFR_CHAIN[n]}" _XPHYS="${_XFR_PHYS[n]}" _XFORK="${_XFR_FORK[n]}"
+    _XLASTPIPE="${_XFR_PIPE[n]}" _XSRCPATH="${_XFR_SRC[n]}"
+    IFS="$_US" read -r _XPEND _XPEND_OK _XPEND_CD _XPEND_DIR _XPEND_DEST <<< "${_XFR_PEND[n]}"
+    unset "_XFR_DIR[n]" "_XFR_OK[n]" "_XFR_CD[n]" "_XFR_ALT[n]" "_XFR_ALTOK[n]" "_XFR_CHAIN[n]" "_XFR_PHYS[n]" "_XFR_FORK[n]" "_XFR_PIPE[n]" "_XFR_SRC[n]" "_XFR_PEND[n]"
+    ((_XCASE)) && _XDIR_OK=0
+    return 0
+}
+
 # commit_expand_script COMMAND [DIR [DIR_OK [CD_SEEN [PHYSICAL [CD_FUNCTIONS]]]]]
 # Echo COMMAND; when a simple command of it runs a script, append that script's text so the caller
 # can scan the commits inside. A script is `bash|sh [flags] <file>.sh`, `. <file>`, `source <file>`
@@ -2024,7 +2085,8 @@ commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
     _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
-    _XALT_OK=0 _XALT_DIR=''
+    _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
+    _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     # _glob_first DIR PATTERN: the first name PATTERN expands to in DIR, in the order bash itself
     # sorts a glob (compgen -G does not sort), empty when nothing matches; a newline in a name is kept.
@@ -2050,13 +2112,19 @@ commit_expand_script() {
     # no finding. PATH is where the tracked directory already reads it from.
     _expand_alt_append() {
         local alt="${_XALT_DIR:+$_XALT_DIR/}$1" hit=''
+        # inside `a && cd d && cmd` cmd runs only where the cd landed; the alternate is back once the list ends
+        ((_XALT_CHAIN && (_CMD_PREV & 128))) && return 0
         # a glob names the file in the alternate directory by its own match, not the starting one's
         if ((_XALT_OK)) && [[ "$_XPAT" == *[*?[]* && "$_XPAT" != /* ]]; then
             hit="$(_glob_first "${_XALT_DIR:-.}" "$_XPAT")"
             alt="${_XALT_DIR:+$_XALT_DIR/}${hit:-$_XPAT}"
         fi
         ((_XALT_OK)) && [[ "$alt" != "$2" && -f "$alt" && -r "$alt" ]] || return 0
-        (($(wc -c < "$alt") > 262144)) && return 0
+        if (($(wc -c < "$alt") > 262144)); then
+            # same limit as the main path: a big script is unreadable here, not clean (#1205)
+            [[ "$3" == direct && "$1" != *.sh ]] || _expand_unresolved
+            return 0
+        fi
         _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
     }
     # _expand_procsub_file: for `bash <(cmd)` / `. <(cmd)` the script is cmd's output. Only the
@@ -2076,14 +2144,23 @@ commit_expand_script() {
         _expand_unresolved
         return 1
     }
+    # _expand_one: a `(` opens a frame holding the directory state and the `)` that ends a command
+    # restores it, so a cd inside a subshell is followed there and forgotten after it (#1205).
     _expand_one() {
-        local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0 procsub=0
+        local rc=0
+
         _expand_end_chain
         _ccw_peel   # `(bash x.sh)`: the subshell opener is no part of the command word
+        _expand_frames_open "$_CCW_PEELED"
+        _expand_one_body || rc=$?
+        _expand_frames_close
+        return "$rc"
+    }
+    _expand_one_body() {
+        local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0 cmode=0 procsub=0
         first="${_CMD_WORDS[0]:-}"
-        if ((_CCW_PEELED)) && [[ "$first" == cd || "$first" == pushd || "$first" == popd ]]; then
-            return 0   # a cd inside a subshell moves nothing here
-        fi
+        [[ "$first" == case ]] && _XCASE=1
+        [[ "$first" == "esac" ]] && _XCASE=0
         _expand_function_cd || fn_rc=$?
         ((fn_rc == 2)) && return 0
         ((fn_rc == 1)) && _expand_dir_unknown
@@ -2133,13 +2210,7 @@ commit_expand_script() {
                 if ((_CMD_PREV & 32)); then ((_XLASTPIPE)) && { _XDIR_OK=0 _XDIR_CD=1; }; return 0; fi
                 local was_dir="$_XDIR" was_ok="$_XDIR_OK"
                 _expand_cd
-                # Behind `&&` / `||` (and not chained on by `&&`) this cd may not have run: the
-                # directory before it stays a candidate until an unconditional cd settles it.
-                if ((_CMD_PREV & 384 && !(_CMD_END & 128) && was_ok)) && [[ "$was_dir" != "$_XDIR" ]]; then
-                    _XALT_DIR="$was_dir" _XALT_OK=1
-                else
-                    _XALT_OK=0
-                fi
+                _expand_alt_cd "$was_dir" "$was_ok" "${_CMD_WORDS[1]:-}"
                 return 0 ;;
         esac
         ((_XDIR_CD)) && _expand_substitution
@@ -2148,6 +2219,7 @@ commit_expand_script() {
             for w in "${_CMD_WORDS[@]:1}"; do
                 if [[ "$w" == -* ]]; then
                     [[ "$w" != --* && "$w" == *n* ]] && syntax_only=1
+                    [[ "$w" != --* && "$w" == *c* ]] && cmode=1
                     continue
                 fi
                 file="$w"
@@ -2156,7 +2228,11 @@ commit_expand_script() {
             ((syntax_only)) && return 0
             _expand_procsub_file || return 0
             _expand_glob "$file"; file="$_XGLOB"
-            ((procsub)) || [[ "$file" == *.sh ]] || return 0
+            if ((!procsub)) && [[ "$file" != *.sh ]]; then
+                # a glob that may name a `.sh` in a directory the guard cannot determine is unreadable
+                [[ "$_XPAT" == *[*?[]* && "$_XPAT" != /* ]] && ((!_XDIR_OK && !cmode)) && _expand_unresolved
+                return 0
+            fi
         elif [[ "$first" == . || "$first" == source ]]; then
             shape=dot file="${_CMD_WORDS[1]:-}"
             _expand_procsub_file || return 0
@@ -2180,7 +2256,7 @@ commit_expand_script() {
             if [[ "$shape" == dot && "$file" != */* ]] && ((_XSRCPATH)); then
                 _expand_sourcepath "$file" && path="$_XSRCFILE"
             fi
-            _expand_alt_append "$file" "$path"
+            _expand_alt_append "$file" "$path" "$shape"
         fi
         if [[ ! -e "$path" ]]; then
             # Missing is refused only where it can hide a script: after a cd, in the `.`/source shape,
