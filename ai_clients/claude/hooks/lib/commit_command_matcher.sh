@@ -1920,7 +1920,7 @@ _expand_strip_prefix() {
             exec)
                 while [[ "${w[j]:-}" == -* ]]; do
                     [[ "${w[j]}" == -a ]] && j=$((j + 1))
-                    [[ "${w[j]}" == -- ]] && { j=$((j + 1)); break; }
+                    [[ "${w[j]:-}" == -- ]] && { j=$((j + 1)); break; }
                     j=$((j + 1))
                 done ;;
             eval) [[ "${w[j]:-}" == set ]] || break ;;

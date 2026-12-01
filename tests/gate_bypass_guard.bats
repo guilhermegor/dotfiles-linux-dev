@@ -1503,6 +1503,13 @@ alt_dir_tree() {
     assert_refused 'time -p env nohup sudo bash evil.sh'
 }
 
+@test "#1202: a prefix option missing its value does not crash the matcher open" {
+    evil_script_tree
+    assert_refused 'exec -a; bash evil.sh'
+    assert_refused 'exec -a && bash evil.sh'
+    assert_allowed 'exec -a'
+}
+
 @test "#1202: a word with = that is no identifier is the command, not a prefix" {
     evil_script_tree
     assert_allowed 'a-b=c bash evil.sh'
