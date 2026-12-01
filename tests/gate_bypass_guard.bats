@@ -1403,6 +1403,13 @@ alt_dir_tree() {
     assert_refused 'case $x in *) ;; esac; (cd sub); bash evil.sh'
 }
 
+@test "#1205: closing a subshell keeps the outer pending failed-cd chain" {
+    evil_script_tree
+    assert_refused 'cd missing && (true); bash evil.sh'
+    assert_refused 'cd missing && (cd sub); bash evil.sh'
+    assert_allowed 'cd missing && (true); bash ok.sh'
+}
+
 @test "#1205: an alternate script over 256 KiB is unresolved, not skipped" {
     evil_script_tree
     { printf '%s\n' 'git commit --no-verify -m x'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > big.sh

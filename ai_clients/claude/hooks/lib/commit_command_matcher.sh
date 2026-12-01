@@ -2036,24 +2036,26 @@ _expand_alt_cd() {
 # `)` restores the innermost one (an empty stack, a `name()` definition or a case pattern pops nothing
 # it opened; a case pattern that does pop makes the directory unknown).
 _expand_frames_open() {
-    local k
+    local k _US=$'\x1f'
     for ((k = 0; k < $1; k++)); do
         _XFR_DIR+=("$_XDIR") _XFR_OK+=("$_XDIR_OK") _XFR_CD+=("$_XDIR_CD") _XFR_ALT+=("$_XALT_DIR")
         _XFR_ALTOK+=("$_XALT_OK") _XFR_CHAIN+=("$_XALT_CHAIN") _XFR_PHYS+=("$_XPHYS") _XFR_FORK+=("$_XFORK")
         _XFR_PIPE+=("$_XLASTPIPE") _XFR_SRC+=("$_XSRCPATH")
+        _XFR_PEND+=("$_XPEND$_US$_XPEND_OK$_US$_XPEND_CD$_US$_XPEND_DIR$_US$_XPEND_DEST")
     done
 }
 
 _expand_frames_close() {
-    local n=${#_XFR_DIR[@]} first="${_CMD_WORDS[0]:-}"
+    local n=${#_XFR_DIR[@]} first="${_CMD_WORDS[0]:-}" _US=$'\x1f'
     ((_CMD_END & 16)) || return 0
     [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 ]] && return 0
     ((n)) || return 0
     n=$((n - 1))
     _XDIR="${_XFR_DIR[n]}" _XDIR_OK="${_XFR_OK[n]}" _XDIR_CD="${_XFR_CD[n]}" _XALT_DIR="${_XFR_ALT[n]}"
     _XALT_OK="${_XFR_ALTOK[n]}" _XALT_CHAIN="${_XFR_CHAIN[n]}" _XPHYS="${_XFR_PHYS[n]}" _XFORK="${_XFR_FORK[n]}"
-    _XLASTPIPE="${_XFR_PIPE[n]}" _XSRCPATH="${_XFR_SRC[n]}" _XPEND=0
-    unset "_XFR_DIR[n]" "_XFR_OK[n]" "_XFR_CD[n]" "_XFR_ALT[n]" "_XFR_ALTOK[n]" "_XFR_CHAIN[n]" "_XFR_PHYS[n]" "_XFR_FORK[n]" "_XFR_PIPE[n]" "_XFR_SRC[n]"
+    _XLASTPIPE="${_XFR_PIPE[n]}" _XSRCPATH="${_XFR_SRC[n]}"
+    IFS="$_US" read -r _XPEND _XPEND_OK _XPEND_CD _XPEND_DIR _XPEND_DEST <<< "${_XFR_PEND[n]}"
+    unset "_XFR_DIR[n]" "_XFR_OK[n]" "_XFR_CD[n]" "_XFR_ALT[n]" "_XFR_ALTOK[n]" "_XFR_CHAIN[n]" "_XFR_PHYS[n]" "_XFR_FORK[n]" "_XFR_PIPE[n]" "_XFR_SRC[n]" "_XFR_PEND[n]"
     ((_XCASE)) && _XDIR_OK=0
     return 0
 }
@@ -2084,7 +2086,7 @@ commit_expand_script() {
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
     _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
     _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
-    _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
+    _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     # _glob_first DIR PATTERN: the first name PATTERN expands to in DIR, in the order bash itself
     # sorts a glob (compgen -G does not sort), empty when nothing matches; a newline in a name is kept.
