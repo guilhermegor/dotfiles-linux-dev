@@ -1148,6 +1148,14 @@ evil_script_tree() {
     assert_allowed 'cd sub && bash ok.sh'
 }
 
+@test "#1203: a glob behind a cd that may not run is re-resolved in the starting directory" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evia.sh   # the glob matches this one after the cd, evil.sh before it
+    assert_refused '[ -f nope ] && cd sub; bash evi*.sh'
+    assert_refused 'false || cd sub; bash evi*.sh'
+    assert_allowed '[ -d sub ] && cd sub; bash o*.sh'
+}
+
 @test "#1198: a glob script name is resolved to the file bash would run" {
     evil_script_tree
     assert_refused 'bash ./evi*.sh'

@@ -1898,16 +1898,21 @@ commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XLASTPIPE=0 _XALT_OK=0 _XALT_DIR=''
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
+    # _glob_first DIR PATTERN: the first name PATTERN expands to in DIR, in the order bash itself
+    # sorts a glob (compgen -G does not sort), empty when nothing matches; a newline in a name is kept.
+    _glob_first() {
+        (CDPATH='' cd -- "$1" 2>/dev/null && shopt -s nullglob && IFS='' && set -- $2 && printf '%s' "${1-}")
+    }
     # _expand_glob FILE: set _XGLOB to the first file the glob FILE names in the tracked directory,
     # as `bash *.sh` runs it; FILE itself when it has no glob character or matches nothing.
     _expand_glob() {
-        _XGLOB="$1"
+        _XGLOB="$1" _XPAT="$1"
         [[ "$1" == *[*?[]* ]] || return 0
         local hit=''
         if [[ "$1" == /* ]]; then
-            hit="$(compgen -G "$1" 2>/dev/null | head -n 1)"
+            hit="$(_glob_first . "$1")"
         elif ((_XDIR_OK)); then
-            hit="$(CDPATH='' cd -- "${_XDIR:-.}" 2>/dev/null && compgen -G "$1" 2>/dev/null | head -n 1)"
+            hit="$(_glob_first "${_XDIR:-.}" "$1")"
         fi
         [[ -n "$hit" ]] && _XGLOB="$hit"
         return 0
@@ -1916,7 +1921,12 @@ commit_expand_script() {
     # candidate too, so a script of that name there is read as well; missing or unreadable there is
     # no finding. PATH is where the tracked directory already reads it from.
     _expand_alt_append() {
-        local alt="${_XALT_DIR:+$_XALT_DIR/}$1"
+        local alt="${_XALT_DIR:+$_XALT_DIR/}$1" hit=''
+        # a glob names the file in the alternate directory by its own match, not the starting one's
+        if ((_XALT_OK)) && [[ "$_XPAT" == *[*?[]* && "$_XPAT" != /* ]]; then
+            hit="$(_glob_first "${_XALT_DIR:-.}" "$_XPAT")"
+            alt="${_XALT_DIR:+$_XALT_DIR/}${hit:-$_XPAT}"
+        fi
         ((_XALT_OK)) && [[ "$alt" != "$2" && -f "$alt" && -r "$alt" ]] || return 0
         (($(wc -c < "$alt") > 262144)) && return 0
         _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
