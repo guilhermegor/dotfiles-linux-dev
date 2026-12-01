@@ -2059,8 +2059,25 @@ commit_expand_script() {
         (($(wc -c < "$alt") > 262144)) && return 0
         _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
     }
+    # _expand_procsub_file: for `bash <(cmd)` / `. <(cmd)` the script is cmd's output. Only the
+    # single-file `<(cat FILE)` reads FILE (sets file, procsub); any other body is unresolved (#1198).
+    _expand_procsub_file() {
+        [[ "$file" == '<('* ]] || return 0
+        local i nxt name
+        for ((i = 1; i < ${#_CMD_WORDS[@]}; i++)); do [[ "${_CMD_WORDS[i]}" == "$file" ]] && break; done
+        # the `)` closing the body ends the command's words, so FILE must be the last word
+        nxt="${_CMD_WORDS[i + 1]:-}"
+        name="$nxt"
+        if [[ "$file" == '<(cat' && $((i + 2)) -eq ${#_CMD_WORDS[@]} && -n "$name" && "$name" != -* \
+            && "$name" != *[\<\>\(\)\;\&\|\$\`\"\'\\*?[]* ]]; then
+            file="$name" procsub=1
+            return 0
+        fi
+        _expand_unresolved
+        return 1
+    }
     _expand_one() {
-        local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0
+        local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0 procsub=0
         _expand_end_chain
         _ccw_peel   # `(bash x.sh)`: the subshell opener is no part of the command word
         first="${_CMD_WORDS[0]:-}"
@@ -2137,14 +2154,19 @@ commit_expand_script() {
                 break
             done
             ((syntax_only)) && return 0
+            _expand_procsub_file || return 0
             _expand_glob "$file"; file="$_XGLOB"
-            [[ "$file" == *.sh ]] || return 0
+            ((procsub)) || [[ "$file" == *.sh ]] || return 0
         elif [[ "$first" == . || "$first" == source ]]; then
             shape=dot file="${_CMD_WORDS[1]:-}"
+            _expand_procsub_file || return 0
             _expand_glob "$file"; file="$_XGLOB"
         elif [[ "$first" == */* ]]; then
             shape=direct file="$first"
             _expand_glob "$file"; file="$_XGLOB"
+        elif [[ "$first" == *.sh && "$first" != *[\$\`~]* ]] && ((_XDIR_OK)) && _expand_sourcepath "$first"; then
+            # A bare `x.sh` runs the first $PATH match, never ./x.sh unless `.` is on PATH (#1198).
+            shape=direct file="$_XSRCFILE"
         else
             return 0
         fi

