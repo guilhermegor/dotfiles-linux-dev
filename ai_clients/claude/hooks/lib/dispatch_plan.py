@@ -865,9 +865,15 @@ def split_held(
 	"""
 	free: list[dict] = []
 	held: list[dict] = []
+	own = {i for i, _ in claims}
 	for cand in candidates:
+		# A live claim keyed by the candidate's own number means its agent is running (#1207);
+		# a candidate is only ever read by the planner, never by its own agent.
+		if str(cand["issue"]) in own:
+			held.append({"issue": cand["issue"], "reason": "in flight: own claim held (live)"})
+			continue
 		holder = next(
-			(i for i, p in claims if i != str(cand["issue"]) and p in cand["surface"]), None
+			(i for i, p in claims if p in cand["surface"]), None
 		)
 		if holder is None:
 			free.append(cand)
