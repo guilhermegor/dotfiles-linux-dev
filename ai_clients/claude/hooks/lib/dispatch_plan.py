@@ -862,12 +862,24 @@ def split_held(
 
 	Run BEFORE ``select_disjoint``: a held candidate that is selected first reserves its paths
 	and makes a free candidate read as colliding with something that cannot be dispatched.
+
+	A candidate's OWN live claim excludes it (#1207). Trade-off: a claim means "about to dispatch
+	or dispatched", not "an agent is alive", so a claim whose Agent call never happened hides the
+	issue until DISPATCH_CLAIM_TTL and round_dispatch_guard.sh (no Agent this round) stays quiet
+	about it. dispatch_free_surface_guard.sh already read any live claim as in flight, so only the
+	round guard changed. Upgrade path: release_claims after a failed dispatch.
 	"""
 	free: list[dict] = []
 	held: list[dict] = []
+	own = {i for i, _ in claims}
 	for cand in candidates:
+		# A live claim keyed by the candidate's own number means its agent is running (#1207);
+		# a candidate is only ever read by the planner, never by its own agent.
+		if str(cand["issue"]) in own:
+			held.append({"issue": cand["issue"], "reason": "in flight: own claim held (live)"})
+			continue
 		holder = next(
-			(i for i, p in claims if i != str(cand["issue"]) and p in cand["surface"]), None
+			(i for i, p in claims if p in cand["surface"]), None
 		)
 		if holder is None:
 			free.append(cand)
