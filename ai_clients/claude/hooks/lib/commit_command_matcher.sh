@@ -1893,6 +1893,85 @@ _expand_wrapped_cd() {
     [[ "${_CMD_WORDS[i]:-}" == cd || "${_CMD_WORDS[i]:-}" == pushd || "${_CMD_WORDS[i]:-}" == popd ]]
 }
 
+# _expand_strip_prefix
+# Drop the words in front of the real command word of _CMD_WORDS: reserved words (`if`, `then`, `{`,
+# `!` ...), `VAR=x` assignments and the prefix commands that run another command (`command`,
+# `builtin`, `env [opts]`, `time`, `exec`, `nohup`, `timeout [opts] N`, `sudo [opts]`, `eval set`),
+# so the script / `set -P` / cd checks see the word that really runs (#1202). A prefix is only
+# skipped to find that word, never refused. _XSTRIP: 1 when a dropped word may keep the next one from
+# running in this shell (then, command, env, sudo ...), else 0.
+_expand_strip_prefix() {
+    local -a w=("${_CMD_WORDS[@]}")
+    local i=0 n=${#w[@]} a j c k split
+    _XSTRIP=0 _XCOND=0 _XWORDS_TEXT="${_CMD_WORDS[*]}"
+    while ((i < n)); do
+        a="${w[i]}"
+        j=$((i + 1))
+        case "$a" in
+            then | else | elif | do) _XCOND=1 ;;   # the branch may not run: a `set -P` behind it is unknown
+            if | while | until | '{' | '!') ;;
+            # `b=$(cmd` is a substitution, not a prefix, and `a-b=c` is no assignment: bash runs it as the command
+            [A-Za-z_]*=*) [[ "$a" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break; [[ "$a" == *['$`(']* ]] && break ;;
+            nohup) ;;
+            command | builtin)
+                while [[ "${w[j]:-}" == -p || "${w[j]:-}" == -- ]]; do j=$((j + 1)); done
+                [[ "${w[j]:-}" == -v || "${w[j]:-}" == -V ]] && break ;;
+            time) while [[ "${w[j]:-}" == -p || "${w[j]:-}" == -- ]]; do j=$((j + 1)); done ;;
+            exec)
+                while [[ "${w[j]:-}" == -* ]]; do
+                    [[ "${w[j]}" == -a ]] && j=$((j + 1))
+                    [[ "${w[j]:-}" == -- ]] && { j=$((j + 1)); break; }
+                    j=$((j + 1))
+                done ;;
+            eval) [[ "${w[j]:-}" == set ]] || break ;;
+            env)
+                while [[ "${w[j]:-}" == -* || "${w[j]:-}" == [A-Za-z_]*=* ]]; do
+                    c="${w[j]}"
+                    j=$((j + 1))
+                    case "$c" in
+                        -- ) ;;
+                        -C | --chdir) _XCHDIR=1; j=$((j + 1)) ;;
+                        -C* | --chdir=*) _XCHDIR=1 ;;
+                        -u | --unset) j=$((j + 1)) ;;
+                        -S | --split-string)
+                            read -r -a split <<< "${w[j]:-}"
+                            w=("${w[@]:0:j}" ${split[@]+"${split[@]}"} "${w[@]:j+1}")
+                            n=${#w[@]} ;;
+                    esac
+                done ;;
+            timeout)
+                while [[ "${w[j]:-}" == -* ]]; do
+                    [[ "${w[j]}" == -s || "${w[j]}" == -k || "${w[j]}" == --signal || "${w[j]}" == --kill-after ]] && j=$((j + 1))
+                    j=$((j + 1))
+                done
+                j=$((j + 1)) ;;   # the duration
+            sudo)
+                while [[ "${w[j]:-}" == -* ]]; do
+                    c="${w[j]}"
+                    j=$((j + 1))
+                    [[ "$c" == -- ]] && break
+                    [[ "$c" == --chdir* || ( "$c" == -[!-]* && "$c" == *D* ) ]] && _XCHDIR=1
+                    if [[ "$c" == --* ]]; then
+                        [[ "$c" != *=* && "$c" =~ ^--(user|group|host|prompt|role|type|other-user|close-from|chdir|chroot|command-timeout)$ ]] && j=$((j + 1))
+                        continue
+                    fi
+                    for ((k = 1; k < ${#c}; k++)); do
+                        [[ "${c:k:1}" == [ughprtUCDT] ]] || continue
+                        ((k == ${#c} - 1)) && j=$((j + 1))   # attached value (`-uroot`) takes no next word
+                        break
+                    done
+                done ;;
+            *) break ;;
+        esac
+        i=$j
+        # these always run the next word in this shell (`{ cd d; }`, `! cd d`, `X=1 cd d`): nothing unknown
+        case "$a" in if | while | until | '{' | '!' | time | [A-Za-z_]*=*) ;; *) _XSTRIP=1 ;; esac
+    done
+    if ((_XCHDIR)); then _XDIR_OK=0; fi   # `env -C DIR` / `sudo -D DIR` run the command elsewhere: unknown
+    ((i > n)) && i=$n
+    _CMD_WORDS=(${w[@]+"${w[@]:i}"})
+}
+
 # _expand_function_cd
 # Track the functions whose body runs `cd`: the definition opens `name()` (a word that ends at the
 # `)`) or `function name`, and its body runs up to a command that starts with `}`. A cd inside the
@@ -1925,7 +2004,7 @@ _expand_function_cd() {
 # cd left, which the caller scanning that body on its own cannot know: expand it here, with the
 # tracked directory, and keep only what it appended.
 _expand_substitution() {
-    local text="${_CMD_WORDS[*]}" body inner c start=0 depth=0 bt=0 i
+    local text="${_XWORDS_TEXT-${_CMD_WORDS[*]}}" body inner c start=0 depth=0 bt=0 i
     local -a bodies=()
     for ((i = 0; i < ${#text}; i++)); do
         c="${text:i:1}"
@@ -2152,7 +2231,12 @@ commit_expand_script() {
         _expand_end_chain
         _ccw_peel   # `(bash x.sh)`: the subshell opener is no part of the command word
         _expand_frames_open "$_CCW_PEELED"
+        local -a orig=("${_CMD_WORDS[@]}")   # the body drops prefix words; the frame close reads them whole
+        local sv_ok="$_XDIR_OK"
+        _XCHDIR=0
         _expand_one_body || rc=$?
+        ((_XCHDIR)) && _XDIR_OK="$sv_ok"   # the chdir option moved this command only, not the shell
+        _CMD_WORDS=("${orig[@]}")
         _expand_frames_close
         return "$rc"
     }
@@ -2167,6 +2251,12 @@ commit_expand_script() {
         for w in "${_CMD_WORDS[@]}"; do   # CDPATH changes where a relative cd goes: the directory is unknown
             [[ "$w" == CDPATH=* ]] && { _XDIR_OK=0 _XDIR_CD=1; }
         done
+        _expand_strip_prefix
+        first="${_CMD_WORDS[0]:-}"
+        if ((_XSTRIP)) && [[ "$first" == cd || "$first" == pushd || "$first" == popd ]]; then
+            _expand_dir_unknown   # behind a reserved or prefix word the move may not happen: unknown
+            return 0
+        fi
         [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' lastpipe '* ]] && _XLASTPIPE=1
         [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' sourcepath '* && " ${_CMD_WORDS[*]} " == *' -u '* ]] && _XSRCPATH=0
         # `set -P` and `set -o physical` make `cd ..` follow the physical parent of a linked directory.
@@ -2186,8 +2276,8 @@ commit_expand_script() {
                     -o | +o) swarg="$w" ;;
                     -- | -) break ;;
                     --*) ;;
-                    -[a-zA-Z]*) [[ "$w" == *P* ]] && { sawp=1; newphys=1; } ;;
-                    +[a-zA-Z]*) [[ "$w" == *P* ]] && { sawp=1; newphys=0; } ;;
+                    -[a-zA-Z]*) [[ "$w" == *P* ]] && { sawp=1; newphys=1; }; [[ "$w" == *o* ]] && swarg=-o ;;
+                    +[a-zA-Z]*) [[ "$w" == *P* ]] && { sawp=1; newphys=0; }; [[ "$w" == *o* ]] && swarg=+o ;;
                     *[\<\>]*) ;;
                     *) ((redir)) || break ;;
                 esac
@@ -2195,7 +2285,7 @@ commit_expand_script() {
             # A redirection hides where the operands start: any mention of P stays unknown.
             ((redir)) && [[ " ${_CMD_WORDS[*]} " == *P* || " ${_CMD_WORDS[*]} " == *physical* ]] && newphys=2
             if ((sawp || newphys == 2)); then
-                if ((_CMD_PREV & 384 && newphys != _XPHYS)); then _XPHYS=2; else _XPHYS=$newphys; fi
+                if (((_CMD_PREV & 384 || _XCOND) && newphys != _XPHYS)); then _XPHYS=2; else _XPHYS=$newphys; fi
             fi
         fi
         case "$first" in
