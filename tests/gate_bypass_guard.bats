@@ -1533,6 +1533,15 @@ alt_dir_tree() {
     assert_allowed 'env -C sub make; bash x.sh'
 }
 
+@test "#1202: set -P in a branch that may not run leaves the physical mode unknown" {
+    mkdir -p real/deep
+    ln -s real/deep lnk
+    printf '%s\n' 'git commit --no-verify -m x' > x.sh
+    printf '%s\n' 'echo clean' > real/x.sh
+    assert_refused 'if false; then set -P; fi; cd lnk; cd ..; bash x.sh'
+    assert_refused 'if :; then :; else set -P; fi; cd lnk; cd ..; bash x.sh'
+}
+
 @test "#1202: set -P hidden behind a prefix word or bundled -o still goes physical" {
     mkdir -p real/deep
     ln -s real/deep lnk

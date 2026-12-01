@@ -1902,12 +1902,13 @@ _expand_wrapped_cd() {
 _expand_strip_prefix() {
     local -a w=("${_CMD_WORDS[@]}")
     local i=0 n=${#w[@]} a j c k split
-    _XSTRIP=0 _XWORDS_TEXT="${_CMD_WORDS[*]}"
+    _XSTRIP=0 _XCOND=0 _XWORDS_TEXT="${_CMD_WORDS[*]}"
     while ((i < n)); do
         a="${w[i]}"
         j=$((i + 1))
         case "$a" in
-            if | then | else | elif | do | while | until | '{' | '!') ;;
+            then | else | elif | do) _XCOND=1 ;;   # the branch may not run: a `set -P` behind it is unknown
+            if | while | until | '{' | '!') ;;
             [A-Za-z_]*=*) [[ "$a" == *['$`(']* ]] && break ;;   # `b=$(cmd` is a substitution, not a prefix
             nohup) ;;
             command | builtin)
@@ -2281,7 +2282,7 @@ commit_expand_script() {
             # A redirection hides where the operands start: any mention of P stays unknown.
             ((redir)) && [[ " ${_CMD_WORDS[*]} " == *P* || " ${_CMD_WORDS[*]} " == *physical* ]] && newphys=2
             if ((sawp || newphys == 2)); then
-                if ((_CMD_PREV & 384 && newphys != _XPHYS)); then _XPHYS=2; else _XPHYS=$newphys; fi
+                if (((_CMD_PREV & 384 || _XCOND) && newphys != _XPHYS)); then _XPHYS=2; else _XPHYS=$newphys; fi
             fi
         fi
         case "$first" in
