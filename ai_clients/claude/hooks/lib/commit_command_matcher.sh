@@ -2024,11 +2024,49 @@ commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
     _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
+    _XALT_OK=0 _XALT_DIR=''
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
+    # _glob_first DIR PATTERN: the first name PATTERN expands to in DIR, in the order bash itself
+    # sorts a glob (compgen -G does not sort), empty when nothing matches; a newline in a name is kept.
+    _glob_first() {
+        (CDPATH='' cd -- "$1" 2>/dev/null && shopt -s nullglob && IFS='' && set -- $2 && printf '%s' "${1-}")
+    }
+    # _expand_glob FILE: set _XGLOB to the first file the glob FILE names in the tracked directory,
+    # as `bash *.sh` runs it; FILE itself when it has no glob character or matches nothing.
+    _expand_glob() {
+        _XGLOB="$1" _XPAT="$1"
+        [[ "$1" == *[*?[]* ]] || return 0
+        local hit=''
+        if [[ "$1" == /* ]]; then
+            hit="$(_glob_first . "$1")"
+        elif ((_XDIR_OK)); then
+            hit="$(_glob_first "${_XDIR:-.}" "$1")"
+        fi
+        [[ -n "$hit" ]] && _XGLOB="$hit"
+        return 0
+    }
+    # _expand_alt_append FILE PATH: a cd that may not have run leaves the directory before it a
+    # candidate too, so a script of that name there is read as well; missing or unreadable there is
+    # no finding. PATH is where the tracked directory already reads it from.
+    _expand_alt_append() {
+        local alt="${_XALT_DIR:+$_XALT_DIR/}$1" hit=''
+        # a glob names the file in the alternate directory by its own match, not the starting one's
+        if ((_XALT_OK)) && [[ "$_XPAT" == *[*?[]* && "$_XPAT" != /* ]]; then
+            hit="$(_glob_first "${_XALT_DIR:-.}" "$_XPAT")"
+            alt="${_XALT_DIR:+$_XALT_DIR/}${hit:-$_XPAT}"
+        fi
+        ((_XALT_OK)) && [[ "$alt" != "$2" && -f "$alt" && -r "$alt" ]] || return 0
+        (($(wc -c < "$alt") > 262144)) && return 0
+        _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
+    }
     _expand_one() {
         local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0
         _expand_end_chain
+        _ccw_peel   # `(bash x.sh)`: the subshell opener is no part of the command word
         first="${_CMD_WORDS[0]:-}"
+        if ((_CCW_PEELED)) && [[ "$first" == cd || "$first" == pushd || "$first" == popd ]]; then
+            return 0   # a cd inside a subshell moves nothing here
+        fi
         _expand_function_cd || fn_rc=$?
         ((fn_rc == 2)) && return 0
         ((fn_rc == 1)) && _expand_dir_unknown
@@ -2076,7 +2114,16 @@ commit_expand_script() {
             cd | pushd | popd)
                 if ((_CMD_END & 96)); then return 0; fi
                 if ((_CMD_PREV & 32)); then ((_XLASTPIPE)) && { _XDIR_OK=0 _XDIR_CD=1; }; return 0; fi
-                _expand_cd; return 0 ;;
+                local was_dir="$_XDIR" was_ok="$_XDIR_OK"
+                _expand_cd
+                # Behind `&&` / `||` (and not chained on by `&&`) this cd may not have run: the
+                # directory before it stays a candidate until an unconditional cd settles it.
+                if ((_CMD_PREV & 384 && !(_CMD_END & 128) && was_ok)) && [[ "$was_dir" != "$_XDIR" ]]; then
+                    _XALT_DIR="$was_dir" _XALT_OK=1
+                else
+                    _XALT_OK=0
+                fi
+                return 0 ;;
         esac
         ((_XDIR_CD)) && _expand_substitution
         if [[ "${first##*/}" == "bash" || "${first##*/}" == "sh" ]]; then
@@ -2090,11 +2137,14 @@ commit_expand_script() {
                 break
             done
             ((syntax_only)) && return 0
+            _expand_glob "$file"; file="$_XGLOB"
             [[ "$file" == *.sh ]] || return 0
         elif [[ "$first" == . || "$first" == source ]]; then
             shape=dot file="${_CMD_WORDS[1]:-}"
+            _expand_glob "$file"; file="$_XGLOB"
         elif [[ "$first" == */* ]]; then
             shape=direct file="$first"
+            _expand_glob "$file"; file="$_XGLOB"
         else
             return 0
         fi
@@ -2108,6 +2158,7 @@ commit_expand_script() {
             if [[ "$shape" == dot && "$file" != */* ]] && ((_XSRCPATH)); then
                 _expand_sourcepath "$file" && path="$_XSRCFILE"
             fi
+            _expand_alt_append "$file" "$path"
         fi
         if [[ ! -e "$path" ]]; then
             # Missing is refused only where it can hide a script: after a cd, in the `.`/source shape,

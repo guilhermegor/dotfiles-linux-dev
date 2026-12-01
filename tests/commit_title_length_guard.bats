@@ -669,6 +669,20 @@ abcdefghi'"
     [ "$status" -eq 2 ]
 }
 
+@test "#1198: a subshell-wrapped, glob-named or conditionally-cd'd script is read" {
+    mkdir sub
+    printf 'git commit -m "feat: %080d"\n' 0 > long.sh
+    printf 'echo clean\n' > sub/long.sh
+    run run_guard '(bash long.sh)'
+    [ "$status" -eq 2 ]
+    run run_guard 'bash lon?.sh'
+    [ "$status" -eq 2 ]
+    run run_guard '[ -f nope ] && cd sub; bash long.sh'
+    [ "$status" -eq 2 ]
+    run run_guard 'cd sub && bash long.sh'
+    [ "$status" -eq 0 ]
+}
+
 @test "#1198: the .gitlint policy is read from the payload cwd, not the hook cwd" {
     mkdir "$TEST_TMP/real" "$TEST_TMP/proc"
     git -C "$TEST_TMP/real" init -q -b main
