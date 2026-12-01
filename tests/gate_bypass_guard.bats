@@ -1471,3 +1471,62 @@ alt_dir_tree() {
     assert_allowed 'false && cd sub; bash nomatch.s?'
     assert_allowed 'cd "$(echo sub)"; bash -c "ls *"'
 }
+
+# --- #1202: a script behind a reserved word or a prefix word ---------------------------------
+
+@test "#1202: refuses a script behind a reserved word" {
+    evil_script_tree
+    assert_refused 'if true; then bash evil.sh; fi'
+    assert_refused '{ bash evil.sh; }'
+    assert_refused '! bash evil.sh'
+    assert_refused 'while bash evil.sh; do :; done'
+    assert_refused 'if true; then ./evil.sh; fi'
+    assert_allowed 'if true; then bash ok.sh; fi'
+}
+
+@test "#1202: refuses a script behind a prefix word" {
+    evil_script_tree
+    assert_refused 'command bash evil.sh'
+    assert_refused 'builtin . evil.sh'
+    assert_refused 'env bash evil.sh'
+    assert_refused 'env FOO=1 -u X bash evil.sh'
+    assert_refused "env -S 'bash evil.sh'"
+    assert_refused 'time bash evil.sh'
+    assert_refused 'exec bash evil.sh'
+    assert_refused 'nohup ./evil.sh'
+    assert_refused 'timeout 5 bash evil.sh'
+    assert_refused 'timeout -s KILL 5 ./evil.sh'
+    assert_refused 'sudo ./evil.sh'
+    assert_refused 'sudo -u root bash evil.sh'
+    assert_refused 'sudo -E -- bash evil.sh'
+    assert_refused 'sudo -uroot ./evil.sh'
+    assert_refused 'time -p env nohup sudo bash evil.sh'
+}
+
+@test "#1202: a prefix word alone is no reason to refuse" {
+    evil_script_tree
+    assert_allowed 'make'
+    assert_allowed './configure && make install'
+    assert_allowed 'mkdir r && cd r && bash install.sh'
+    assert_allowed 'sudo apt install x'
+    assert_allowed 'time make test'
+    assert_allowed 'env FOO=1 make'
+    assert_allowed 'nohup ./server &'
+    assert_allowed 'timeout 5 make'
+    assert_allowed 'sudo -u x make install'
+    assert_allowed 'sudo ./ok.sh'
+    assert_allowed 'command -v bash evil.sh'
+}
+
+@test "#1202: set -P hidden behind a prefix word or bundled -o still goes physical" {
+    mkdir -p real/deep
+    ln -s real/deep lnk
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > real/x.sh
+    assert_refused 'builtin set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'command set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'X=1 set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'eval set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -eo physical; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -eo errexit; cd lnk; cd ..; bash x.sh'
+}

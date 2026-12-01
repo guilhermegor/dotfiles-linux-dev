@@ -2519,6 +2519,18 @@ _expand_tree() {
     [[ "$output" == *$'\036'* ]]
 }
 
+@test "commit_expand_script: a script behind a reserved or prefix word is read (#1202)" {
+    _expand_tree
+    for c in 'if true; then bash t.sh; fi' '{ bash t.sh; }' '! bash t.sh' 'command bash t.sh' \
+        'env -u X FOO=1 bash t.sh' "env -S 'bash t.sh'" 'time -p bash t.sh' 'exec bash t.sh' \
+        'timeout -s KILL 5 bash t.sh' 'sudo -u root -E -- bash t.sh' 'nohup bash t.sh' 'builtin . t.sh'; do
+        run _expand "$c" "$BATS_TEST_TMPDIR"
+        [[ "$output" == *MARK-TOP* ]] || { echo "not read: $c"; return 1; }
+    done
+    run _expand 'command -v bash t.sh' "$BATS_TEST_TMPDIR"
+    [[ "$output" != *MARK-TOP* ]]
+}
+
 @test "commit_expand_script: every substitution of one command after a cd is expanded" {
     _expand_tree
     printf '%s\n' 'echo MARK-U' > "$BATS_TEST_TMPDIR/sub/u.sh"
