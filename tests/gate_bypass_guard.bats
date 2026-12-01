@@ -1123,3 +1123,40 @@ evil_script_tree() {
     run bash -c 'jq -nc --arg c "$1" --arg d "$2" "{tool_name:\"Bash\",cwd:\$d,tool_input:{command:\$c}}" | "$3"' _ 'bash dirty.sh' "$TEST_TMP/real" "$GUARD"
     [ "$status" -eq 2 ]
 }
+
+# --- #1198 items 3, 4, 6: subshell opener, conditional cd, glob script names ------------------------
+
+@test "#1198: a script run behind a subshell opener is expanded" {
+    evil_script_tree
+    assert_refused '(bash evil.sh)'
+    assert_refused '( bash evil.sh )'
+    assert_refused '(./evil.sh)'
+    assert_allowed '(bash ok.sh)'
+    assert_allowed '(cd sub; make)'
+}
+
+@test "#1198: a cd that may not run keeps the old directory a candidate" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh   # clean in sub, dirty in the starting directory
+    chmod +x sub/evil.sh
+    assert_refused '[ -f nope ] && cd sub; bash evil.sh'
+    assert_refused 'false || cd sub; bash evil.sh'
+    assert_refused '[ -f nope ] && cd sub; ./evil.sh'
+    assert_allowed '[ -d sub ] && cd sub; make'
+    assert_allowed '[ -d sub ] && cd sub; bash ok.sh'
+    assert_allowed 'cd sub || exit 1; bash ok.sh'
+    assert_allowed 'cd sub && bash ok.sh'
+}
+
+@test "#1198: a glob script name is resolved to the file bash would run" {
+    evil_script_tree
+    assert_refused 'bash ./evi*.sh'
+    assert_refused 'bash evil.s?'
+    assert_refused 'bash evil.[s]h'
+    assert_refused '. ./evil.s?'
+    assert_refused './evil.s?'
+    assert_refused 'cd sub; bash on*.sh'
+    assert_allowed 'bash ./o*.sh'
+    assert_allowed 'bash nomatch*.sh'
+    assert_allowed 'ls *.sh'
+}
