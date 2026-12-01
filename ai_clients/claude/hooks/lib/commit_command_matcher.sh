@@ -1798,9 +1798,21 @@ _strip_heredoc_bodies() {
 # commit_expand_script's `cd`: move the tracked directory the way the shell will. A lone literal
 # path replaces it (absolute) or is appended to it (relative); anything else (no argument, `cd -`,
 # an option, an expansion, pushd/popd) makes it unknown until the next literal absolute `cd`.
+_xphys_pwd() {
+    local out
+    # A trailing `x` keeps $(...) from eating a newline that ends the directory name; no x = a cd failed.
+    out="$({ local d; for d in "$@"; do CDPATH='' cd -P -- "$d" 2>/dev/null || exit 1; done; pwd -P; printf x; })"
+    _XPHYS_DIR="${out%$'\n'x}"
+    [[ "$out" == *x ]]
+}
+
 _expand_cd() {
     local target="${_CMD_WORDS[1]:-}" was_cd="$_XDIR_CD"
     _XDIR_CD=1
+    # `set -P` may or may not have run (_XPHYS 2): where a cd lands is unknown.
+    if ((_XPHYS == 2)); then _XDIR_OK=0; return 0; fi
+    if ((_XFORK)) && [[ "$target" != /* ]]; then _XDIR_OK=0; return 0; fi
+    [[ "$target" == /* ]] && _XFORK=0
     case "$target" in
         '' | -* | '~'* | *'$'* | *'`'* | *'*'* | *'?'* | *'['* | *'{'* | *'\'*) _XDIR_OK=0; return 0 ;;
     esac
@@ -1810,10 +1822,24 @@ _expand_cd() {
         return 0
     elif [[ "$target" == /* ]]; then
         dest="$target"
+        if ((_XPHYS)); then
+            _xphys_pwd "$target" && dest="$_XPHYS_DIR" || dest=''
+            if [[ -z "$dest" ]]; then
+                # Not resolvable now, and bash will resolve it physically later: lexical is no answer.
+                [[ "/$target/" == *'/../'* ]] && { _XDIR_OK=0 _XPEND=0; return 0; }
+                dest="$target"
+            fi
+        fi
     elif ((_XDIR_OK)); then
         if [[ "$_XDIR" == /* ]]; then
             _ccw_fold "$_XDIR/$target"   # bash's default cd -L folds `..` lexically, never through a link
             dest="$_CCW_FOLDED"
+            # After `set -P` the shell follows the physical parent of a linked directory instead.
+            if ((_XPHYS)); then
+                _xphys_pwd "$_XDIR" "$target" && _CCW_FOLDED="$_XPHYS_DIR" || _CCW_FOLDED=''
+                if [[ -n "$_CCW_FOLDED" ]]; then dest="$_CCW_FOLDED"
+                elif [[ "/$target/" == *'/../'* ]]; then _XDIR_OK=0 _XPEND=0; return 0; fi
+            fi
         else
             _XDIR="${_XDIR:+$_XDIR/}$target"
             [[ "/$target/" == *'/./'* || "/$target/" == *'/../'* ]] && _XDIR_OK=0
@@ -1823,10 +1849,75 @@ _expand_cd() {
         return 0
     fi
     # A cd to something that is no directory fails at run time. After `&&` nothing more runs in that
-    # chain (or the directory is made first: `mkdir r && cd r`), so the move stands; after `;`, a
-    # newline or `||` the shell stays where it was, and so does the tracker.
-    if [[ ! -d "$dest" ]] && ((!(_CMD_END & 128))); then _XDIR_CD="$was_cd"; return 0; fi
+    # chain (or the directory is made first: `mkdir r && cd r`), so the move stands until the chain
+    # ends (_expand_end_chain); after `;`, a newline or `||` the shell stays where it was, and so
+    # does the tracker.
+    if [[ ! -d "$dest" ]]; then
+        if ((!(_CMD_END & 128))); then _XDIR_CD="$was_cd"; return 0; fi
+        if ((!_XPEND)); then _XPEND_DIR="$_XDIR" _XPEND_OK="$_XDIR_OK" _XPEND_CD="$was_cd" _XPEND=1; fi
+        _XPEND_DEST="$dest"
+    fi
     _XDIR="$dest" _XDIR_OK=1
+}
+
+# _expand_end_chain
+# A move provisional on a failed `cd .. &&` (see _expand_cd) is undone once the command before this
+# one did not end in `&&` or a pipe: that chain is over, and the shell is back where it started,
+# unless the tracker was moved on since by something that is not a failed cd.
+_expand_end_chain() {
+    ((_XPEND)) || return 0
+    ((_CMD_PREV & 160)) && return 0
+    # The restore assumes the cd failed; `mkdir r && cd r` made it succeed. Both worlds are possible, so
+    # a relative cd from here on (_XFORK) leaves the directory unknown instead of picking one.
+    [[ "$_XDIR" == "$_XPEND_DEST" ]] && { _XDIR="$_XPEND_DIR" _XDIR_OK="$_XPEND_OK" _XDIR_CD="$_XPEND_CD" _XFORK=1; }
+    _XPEND=0
+}
+
+# _expand_dir_unknown
+# This command may move the shell somewhere the tracker cannot follow (an `eval`, a function that
+# runs `cd`): the directory is unknown, with the same exemptions as a plain cd (a pipe's left side,
+# a background job and a pipe's right side move nothing, unless `shopt -s lastpipe`).
+_expand_dir_unknown() {
+    if ((_CMD_END & 96)); then return 0; fi
+    if ((_CMD_PREV & 32)); then ((_XLASTPIPE)) && { _XDIR_OK=0 _XDIR_CD=1; }; return 0; fi
+    _XDIR_OK=0 _XDIR_CD=1
+}
+
+# _expand_wrapped_cd
+# `builtin cd` and `command [-p] cd` move the shell like a plain cd, but the tracker only reads a
+# literal first word: succeed when the command is one of them, so the caller makes the directory unknown.
+_expand_wrapped_cd() {
+    local i=1
+    [[ "${_CMD_WORDS[0]:-}" == builtin || "${_CMD_WORDS[0]:-}" == command ]] || return 1
+    while [[ "${_CMD_WORDS[i]:-}" == -p || "${_CMD_WORDS[i]:-}" == -- ]]; do i=$((i + 1)); done
+    [[ "${_CMD_WORDS[i]:-}" == cd || "${_CMD_WORDS[i]:-}" == pushd || "${_CMD_WORDS[i]:-}" == popd ]]
+}
+
+# _expand_function_cd
+# Track the functions whose body runs `cd`: the definition opens `name()` (a word that ends at the
+# `)`) or `function name`, and its body runs up to a command that starts with `}`. A cd inside the
+# body moves nothing now, so it is not applied; calling the function later makes the directory unknown.
+_expand_function_cd() {
+    local w first="${_CMD_WORDS[0]:-}"
+    if [[ "$first" == function && -n "${_CMD_WORDS[1]:-}" ]]; then
+        _XDEFN="${_CMD_WORDS[1]}"
+    elif [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 && "$_CMD_END" == 16 ]]; then
+        _XDEFN="${first%(}"
+        return 0
+    elif [[ -z "$_XDEFN" ]]; then
+        [[ -n "$first" && " $_XCDFUNCS" == *" $first "* ]] && return 1
+        return 0
+    elif [[ "$first" == '}' || "$first" == '(' ]]; then
+        _XDEFN=''
+        return 0
+    fi
+    for w in "${_CMD_WORDS[@]}"; do
+        if [[ "$w" == cd || "$w" == pushd || "$w" == popd ]]; then
+            _XCDFUNCS+="$_XDEFN "
+            return 2
+        fi
+    done
+    return 0
 }
 
 # _expand_substitution
@@ -1854,7 +1945,7 @@ _expand_substitution() {
     done
     ((depth || bt)) && bodies+=("${text:start}")   # never closed: read the rest, not less
     for body in ${bodies[@]+"${bodies[@]}"}; do
-        inner="$(commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1)"
+        inner="$(commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1 "$_XPHYS" "$_XCDFUNCS")"
         _EXPANDED+="${inner#"$body"}"
     done
 }
@@ -1876,13 +1967,48 @@ commit_block_unresolved_script() {
     exit 2
 }
 
-# commit_expand_script COMMAND [DIR [DIR_OK [CD_SEEN]]]
+# _expand_sourcepath NAME
+# Find the file bash's `source NAME` reads for a name with no slash: the first $PATH entry holding a
+# readable regular file of that name (an empty entry is the current directory, a relative one is
+# relative to the tracked directory). Sets _XSRCFILE and succeeds, or fails when no entry has it.
+_expand_sourcepath() {
+    local dir entry
+    local -a entries
+    IFS=: read -r -a entries <<< "${PATH:-}"
+    for entry in ${entries[@]+"${entries[@]}"}; do
+        dir="$entry"
+        [[ -z "$dir" ]] && dir="$_XDIR"
+        [[ "$dir" == /* ]] || dir="${_XDIR:+$_XDIR/}$dir"
+        if [[ -f "$dir/$1" && -r "$dir/$1" ]]; then _XSRCFILE="$dir/$1"; return 0; fi
+    done
+    return 1
+}
+
+# _expand_shebang_is_bash LINE
+# True when the interpreter a `#!` line names is bash itself (`/bin/bash`, `/usr/bin/env bash`, also
+# `env -S bash`), not a path or an argument that merely contains the letters.
+_expand_shebang_is_bash() {
+    local -a words
+    read -r -a words <<< "${1#\#!}"
+    local w
+    for w in ${words[@]+"${words[@]}"}; do
+        [[ "${w##*/}" == env || "$w" == -* ]] && continue
+        [[ "${w##*/}" == bash ]]
+        return
+    done
+    return 1
+}
+
+# commit_expand_script COMMAND [DIR [DIR_OK [CD_SEEN [PHYSICAL [CD_FUNCTIONS]]]]]
 # Echo COMMAND; when a simple command of it runs a script, append that script's text so the caller
 # can scan the commits inside. A script is `bash|sh [flags] <file>.sh`, `. <file>`, `source <file>`
 # or a direct path (`./x.sh`, `sub/x`). A relative path resolves through the directory the command
 # starts in (DIR, default the working directory; DIR_OK=0 says it is unknown) moved by every
 # `cd` before it (a `CDPATH=` word, or a cd after a pipe once `shopt -s lastpipe` ran, makes it
-# unknown). The bodies of a `$(..)` or backtick after a `cd` are expanded the same way, so
+# unknown; `eval cd`, `builtin cd`, `command cd` and a function whose body runs cd do the same; a
+# move past a failed `cd .. &&` ends with its chain; `set -P` resolves `..` physically; a
+# slash-less `.`/source name is read from $PATH first, as bash does, #1199).
+# The bodies of a `$(..)` or backtick after a `cd` are expanded the same way, so
 # that part recurses through nested bodies; a script file is read one level only, never its own
 # scripts. A readable regular file of at most 256 KiB is appended.
 # When a script path cannot be resolved (#1196) the text ends in a \036 separator byte instead,
@@ -1896,7 +2022,9 @@ commit_block_unresolved_script() {
 # from them); commit_inline_messages() drops them before parsing commands.
 commit_expand_script() {
     _EXPANDED="$1"
-    _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XLASTPIPE=0 _XALT_OK=0 _XALT_DIR=''
+    _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
+    _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
+    _XALT_OK=0 _XALT_DIR=''
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     # _glob_first DIR PATTERN: the first name PATTERN expands to in DIR, in the order bash itself
     # sorts a glob (compgen -G does not sort), empty when nothing matches; a newline in a name is kept.
@@ -1932,17 +2060,55 @@ commit_expand_script() {
         _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
     }
     _expand_one() {
-        local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash
+        local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0
+        _expand_end_chain
         _ccw_peel   # `(bash x.sh)`: the subshell opener is no part of the command word
         first="${_CMD_WORDS[0]:-}"
         if ((_CCW_PEELED)) && [[ "$first" == cd || "$first" == pushd || "$first" == popd ]]; then
             return 0   # a cd inside a subshell moves nothing here
         fi
+        _expand_function_cd || fn_rc=$?
+        ((fn_rc == 2)) && return 0
+        ((fn_rc == 1)) && _expand_dir_unknown
         for w in "${_CMD_WORDS[@]}"; do   # CDPATH changes where a relative cd goes: the directory is unknown
             [[ "$w" == CDPATH=* ]] && { _XDIR_OK=0 _XDIR_CD=1; }
         done
         [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' lastpipe '* ]] && _XLASTPIPE=1
+        [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' sourcepath '* && " ${_CMD_WORDS[*]} " == *' -u '* ]] && _XSRCPATH=0
+        # `set -P` and `set -o physical` make `cd ..` follow the physical parent of a linked directory.
+        # Options end at `--`, a lone `-` or the first operand. A pipeline/background child never reaches
+        # this shell; a set after `&&`/`||` (or a last pipe element under lastpipe) may not have run: 2.
+        if [[ "$first" == set ]] && ! ((_CMD_END & 96)) && { ! ((_CMD_PREV & 32)) || ((_XLASTPIPE)); }; then
+            local swarg='' newphys=$_XPHYS redir=0 sawp=0
+            for w in "${_CMD_WORDS[@]:1}"; do
+                [[ "$w" == *[\<\>]* ]] && redir=1
+                if [[ "$swarg" == -o || "$swarg" == +o ]]; then
+                    [[ "$w" == physical ]] && { sawp=1; [[ "$swarg" == -o ]] && newphys=1 || newphys=0; }
+                    swarg=''
+                    continue
+                fi
+                swarg=''
+                case "$w" in
+                    -o | +o) swarg="$w" ;;
+                    -- | -) break ;;
+                    --*) ;;
+                    -[a-zA-Z]*) [[ "$w" == *P* ]] && { sawp=1; newphys=1; } ;;
+                    +[a-zA-Z]*) [[ "$w" == *P* ]] && { sawp=1; newphys=0; } ;;
+                    *[\<\>]*) ;;
+                    *) ((redir)) || break ;;
+                esac
+            done
+            # A redirection hides where the operands start: any mention of P stays unknown.
+            ((redir)) && [[ " ${_CMD_WORDS[*]} " == *P* || " ${_CMD_WORDS[*]} " == *physical* ]] && newphys=2
+            if ((sawp || newphys == 2)); then
+                if ((_CMD_PREV & 384 && newphys != _XPHYS)); then _XPHYS=2; else _XPHYS=$newphys; fi
+            fi
+        fi
         case "$first" in
+            # `eval` runs a string that may hold a cd: the directory is unknown from here on.
+            builtin | command) _expand_wrapped_cd && _expand_dir_unknown ;;
+            eval)
+                [[ " ${_CMD_WORDS[*]:1} " =~ [^[:alnum:]_./-](cd|pushd|popd)[^[:alnum:]_./-] ]] && _expand_dir_unknown ;;
             # A cd that ends at a pipe or `&`, or follows a pipe, runs in a child shell and moves nothing,
             # unless `shopt -s lastpipe` runs the last pipeline element here: then it is unknown.
             cd | pushd | popd)
@@ -1987,6 +2153,11 @@ commit_expand_script() {
         if [[ "$file" != /* ]]; then
             ((_XDIR_OK)) || { _expand_unresolved; return 0; }
             path="${_XDIR:+$_XDIR/}$file"
+            # A slash-less `.` / source name is looked up in $PATH first (bash's sourcepath), and the
+            # tracked directory only when no PATH entry has it: that PATH file is the one that runs.
+            if [[ "$shape" == dot && "$file" != */* ]] && ((_XSRCPATH)); then
+                _expand_sourcepath "$file" && path="$_XSRCFILE"
+            fi
             _expand_alt_append "$file" "$path"
         fi
         if [[ ! -e "$path" ]]; then
@@ -2008,7 +2179,7 @@ commit_expand_script() {
         # The skip holds only for bash: a `sh` (dash) or a non-bash shebang runs the file past the NUL.
         if head -n 1 "$path" | head -c 80 | LC_ALL=C grep -qaP '\x00'; then
             nulfirst="$(head -n 1 "$path" | head -c 80 | tr -d '\0')"
-            [[ "$shape" == direct && "$nulfirst" == '#!'* && "$nulfirst" != *bash* ]] && interp='sh'
+            [[ "$shape" == direct && "$nulfirst" == '#!'* ]] && ! _expand_shebang_is_bash "$nulfirst" && interp='sh'
             [[ "$interp" == bash ]] && return 0
         fi
         if (($(wc -c < "$path") > 262144)); then

@@ -1168,3 +1168,174 @@ evil_script_tree() {
     assert_allowed 'bash nomatch*.sh'
     assert_allowed 'ls *.sh'
 }
+
+# --- #1199: cd variants, a failed `cd &&` chain, set -P and the sourcepath lookup ----------------
+
+# swapped orientation: the script in the cwd is clean, the one in the cd target (sub) is evil
+swapped_script_tree() {
+    mkdir -p sub
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > sub/x.sh
+    printf '%s\n' 'echo clean' > sub/ok.sh
+    printf '%s\n' 'echo clean' > ok.sh
+}
+
+@test "#1199: a failed cd && does not leak past the end of its chain" {
+    evil_script_tree
+    assert_refused 'cd nowhere && true; bash evil.sh'
+    assert_refused 'cd nowhere && x || ./evil.sh'
+    assert_refused "$(printf '%s\n' 'cd nowhere && true' 'bash evil.sh')"
+    assert_refused 'cd nowhere && true & bash evil.sh'
+    assert_refused 'cd nowhere && a | b; bash evil.sh'
+}
+
+@test "#1199: inside the && chain the move stands, so build and install chains stay allowed" {
+    evil_script_tree
+    assert_allowed 'cd nowhere && bash evil.sh'
+    assert_allowed 'cd nowhere && true && bash evil.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh; bash ok.sh'
+    assert_allowed 'mkdir r && cd r && ./configure && make install'
+    assert_allowed 'cd sub; bash ok.sh'
+}
+
+@test "#1199: builtin cd and command cd make the directory unknown" {
+    swapped_script_tree
+    assert_refused 'builtin cd sub; bash x.sh'
+    assert_refused 'command cd sub; bash x.sh'
+    assert_refused 'command -p cd sub; bash x.sh'
+    assert_allowed 'command -v cd; bash ok.sh'
+    assert_allowed 'command ls; bash ok.sh'
+}
+
+@test "#1199: eval cd and a function that runs cd make the directory unknown" {
+    swapped_script_tree
+    assert_refused 'eval cd sub; bash x.sh'
+    assert_refused 'eval "cd sub"; bash x.sh'
+    assert_refused 'f() { cd sub; }; f; bash x.sh'
+    assert_refused 'function f { cd sub; }; f; bash x.sh'
+    assert_refused 'f() { echo hi; cd sub; }; f; bash x.sh'
+    assert_allowed 'eval echo hi; bash ok.sh'
+    assert_allowed 'f() { echo hi; }; f; bash ok.sh'
+    assert_allowed 'f() { cd sub; }; bash ok.sh'
+}
+
+@test "#1199: set -P and set -o physical make cd .. follow the physical parent" {
+    mkdir -p real/deep
+    ln -s real/deep lnk
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > real/x.sh
+    assert_refused 'set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -o physical; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -eP; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -e; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set +P; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -P; cd real/deep; cd ..; cd ..; bash x.sh'
+}
+
+@test "#1199: set -P with a physical lookup that fails now makes the directory unknown" {
+    mkdir -p real/deep
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > real/x.sh
+    assert_refused 'set -P; cd lnk2 && cd ..; bash x.sh'
+    assert_refused 'set -P; ln -s real/deep lnk2 && cd lnk2 && cd ..; bash x.sh'
+    assert_allowed 'set -P; mkdir r && cd r && bash install.sh'
+}
+
+@test "#1199: set +P and set +o physical switch the physical resolution back off" {
+    mkdir -p real/deep
+    ln -s real/deep lnk
+    printf '%s\n' 'echo clean' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > real/x.sh
+    assert_allowed 'set -P; set +P; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -P; set +o physical; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set +o physical; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -P; cd lnk; set +P; cd ..; bash x.sh'
+    assert_refused 'set -P; cd lnk; cd ..; bash x.sh'
+}
+
+# cwd x.sh is the bypass, the physical parent real/x.sh is clean: a wrongly assumed physical mode
+# reads the clean file, so each of these must stay refused (master refuses them all)
+phys_tree() {
+    mkdir -p real/deep
+    ln -s real/deep lnk
+    printf '%s\n' 'git commit --no-verify -m x' > x.sh
+    printf '%s\n' 'echo clean' > real/x.sh
+}
+
+@test "#1199 review: a set -P that may not run leaves the mode unknown" {
+    phys_tree
+    assert_refused 'false && set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'false || set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'true && set -P; cd lnk; cd ..; bash x.sh'
+    # an unconditional set +P resolves the unknown mode back to logical: the clean cwd file is read
+    printf '%s\n' 'echo clean' > x.sh
+    assert_allowed 'false && set -P; set +P; cd lnk; cd ..; bash x.sh'
+}
+
+@test "#1199 review: a set -P in a pipeline or background child does not reach the parent" {
+    phys_tree
+    assert_refused 'echo | set -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -P | cat; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -P & cd lnk; cd ..; bash x.sh'
+}
+
+@test "#1199 review: a restored failed-cd chain leaves the next relative cd unknown" {
+    # master refuses these: `r` may exist by then (mkdir), so the shell may be inside it
+    mkdir -p up/work
+    printf '%s\n' 'echo clean' > up/x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > up/work/x.sh
+    cd up/work
+    assert_refused 'mkdir r; cd r && true; cd ..; bash x.sh'
+    assert_refused 'cd nowhere && true; cd ..; bash x.sh'
+    assert_allowed 'mkdir r && cd r && bash install.sh; bash ok.sh'
+    printf '%s\n' 'echo clean' > ok.sh
+    assert_allowed "cd nowhere && true; cd $PWD; bash ok.sh"
+}
+
+@test "#1199 review: set option parsing stops at an operand or a lone dash" {
+    phys_tree
+    assert_refused 'set operand -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set - -P; cd lnk; cd ..; bash x.sh'
+    assert_refused 'set -e operand -P; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -e -P; cd lnk; cd ..; bash x.sh'
+}
+
+@test "#1199 review: set -P resolution keeps a trailing newline in the directory name" {
+    local nl=$'\n'
+    mkdir -p "$PWD/dd" "$PWD/dd$nl"
+    printf '%s\n' 'echo clean' > "$PWD/dd/x.sh"
+    printf '%s\n' 'git commit --no-verify -m x' > "$PWD/dd$nl/x.sh"
+    assert_refused "set -P; cd \"$PWD/dd$nl\"; bash x.sh"
+    assert_refused "set -P; cd \"$PWD/dd\"; cd \"$PWD/dd$nl\"; bash x.sh"
+}
+
+@test "#1199: a slash-less source reads the file bash finds on PATH first" {
+    mkdir -p bin
+    printf '%s\n' 'git commit --no-verify -m x' > bin/pathy.sh
+    printf '%s\n' 'echo clean' > pathy.sh
+    printf '%s\n' 'echo clean' > onlycwd.sh
+    export PATH="$TEST_TMP/bin:$PATH"
+    assert_refused 'source pathy.sh'
+    assert_refused '. pathy.sh'
+    assert_refused 'b=$(source pathy.sh)'
+    assert_allowed 'source ./pathy.sh'
+    assert_allowed 'source onlycwd.sh'
+    assert_allowed 'shopt -u sourcepath; source pathy.sh'
+}
+
+@test "#1199: a shebang that only contains the letters bash is not bash" {
+    printf '#!/bin/sh # bash\0\ngit commit --no-verify -m x\n' > nulsh
+    printf '#!/usr/bin/env bash\0\ngit commit --no-verify -m x\n' > nulbash
+    chmod +x nulsh nulbash
+    assert_refused './nulsh'
+    assert_allowed './nulbash'
+    assert_allowed '/usr/bin/true'
+}
+
+@test "#1199: a large text configure and a missing build output stay allowed" {
+    { echo '#!/bin/sh'; echo 'echo cfg'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > configure
+    chmod +x configure
+    assert_allowed './configure'
+    assert_allowed 'make && ./build/app'
+}
