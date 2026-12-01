@@ -1371,6 +1371,16 @@ phys_tree() {
     assert_allowed 'source <(cat clean.txt)'
 }
 
+@test "#1198: a <(cat FILE) operand is a cwd path, never a sourcepath lookup" {
+    mkdir -p pb
+    printf '%s\n' 'git commit --no-verify -m x' > payload.txt
+    printf '%s\n' 'echo clean' > pb/payload.txt
+    export PATH="$TEST_TMP/pb:$PATH"
+    assert_refused 'source <(cat payload.txt)'
+    assert_refused '. <(cat payload.txt)'
+    assert_allowed 'source payload.txt'
+}
+
 @test "#1198: build and install shapes stay allowed" {
     assert_allowed 'make'
     assert_allowed './configure && make install'

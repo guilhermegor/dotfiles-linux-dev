@@ -2253,7 +2253,8 @@ commit_expand_script() {
             path="${_XDIR:+$_XDIR/}$file"
             # A slash-less `.` / source name is looked up in $PATH first (bash's sourcepath), and the
             # tracked directory only when no PATH entry has it: that PATH file is the one that runs.
-            if [[ "$shape" == dot && "$file" != */* ]] && ((_XSRCPATH)); then
+            # a `<(cat FILE)` operand is cat's argument, a plain cwd path, never a sourcepath name
+            if [[ "$shape" == dot && "$file" != */* ]] && ((_XSRCPATH && !procsub)); then
                 _expand_sourcepath "$file" && path="$_XSRCFILE"
             fi
             _expand_alt_append "$file" "$path" "$shape"
