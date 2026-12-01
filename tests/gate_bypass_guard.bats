@@ -1472,6 +1472,62 @@ alt_dir_tree() {
     assert_allowed 'cd "$(echo sub)"; bash -c "ls *"'
 }
 
+@test "#1205: a quoted or escaped glob names the file literally" {
+    evil_script_tree
+    # dirty file literally named ev?l.sh next to a clean evil.sh
+    cp evil.sh 'ev?l.sh'
+    printf '%s\n' 'echo hi' > evil.sh
+    assert_refused "bash 'ev?l.sh'"
+    assert_refused 'bash "ev?l.sh"'
+    assert_refused 'bash ev\?l.sh'
+    assert_allowed 'bash evil.sh'
+    assert_allowed "bash 'nomatch?.sh'"
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1205: brace expansion in the script word reads the first alternative" {
+    evil_script_tree
+    assert_refused 'bash evil.{sh,x}'
+    assert_refused 'bash {evil,ok}.sh'
+    assert_refused 'bash ev{il,ol}.sh'
+    assert_allowed 'bash ok.{sh,x}'
+    assert_allowed 'bash {ok,evil}.sh'
+    assert_allowed 'echo {a,b}'
+}
+
+@test "#1205: a globbed interpreter path is read as the interpreter it names" {
+    evil_script_tree
+    assert_refused '/bin/ba?h evil.sh'
+    assert_refused '/b*/bash evil.sh'
+    assert_allowed '/bin/ba?h ok.sh'
+    assert_allowed '/bin/ls*'
+}
+
+@test "#1205: a case pattern paren does not close the subshell around it" {
+    alt_dir_tree
+    assert_allowed '(case x in a) true;; esac; bash ok.sh)'
+    assert_allowed '( case x in a) true;; b) true;; esac ) && bash ok.sh'
+    assert_allowed '(true; case x in (a) true;; esac); bash ok.sh'
+    assert_refused '(case x in a) true;; esac; bash evil.sh)'
+    assert_refused '(case x in a) true;; esac); bash evil.sh'
+    assert_refused '(case x in a) cd sub;; esac; bash evil.sh)'
+    assert_refused 'case x in a) cd sub;; esac; bash evil.sh'
+}
+
+@test "#1205: glob options set in the command or the hook environment do not hide a match" {
+    evil_script_tree
+    cp evil.sh .hid.sh
+    cp evil.sh Evil.sh
+    printf '%s\n' 'echo hi' > ok.sh
+    assert_refused 'shopt -s nocaseglob; bash EVIL*.sh'
+    assert_refused 'shopt -s dotglob; bash *hid.sh'
+    assert_refused 'GLOBIGNORE=evil.sh; bash ev*.sh'
+    assert_allowed 'bash *hid.sh'
+    assert_allowed 'shopt -s nocaseglob; bash ok.sh'
+    export GLOBIGNORE=evil.sh
+    assert_refused 'bash ev*.sh'
+}
+
 # --- #1202: a script behind a reserved word or a prefix word ---------------------------------
 
 @test "#1202: refuses a script behind a reserved word" {

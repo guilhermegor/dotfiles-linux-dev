@@ -2129,13 +2129,14 @@ _expand_frames_close() {
     ((_CMD_END & 16)) || return 0
     [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 ]] && return 0
     ((n)) || return 0
+    # a `)` ending a case pattern at the frame depth the case started in closes nothing
+    ((${#_XCASE[@]} && n == _XCASE[${#_XCASE[@]} - 1])) && return 0
     n=$((n - 1))
     _XDIR="${_XFR_DIR[n]}" _XDIR_OK="${_XFR_OK[n]}" _XDIR_CD="${_XFR_CD[n]}" _XALT_DIR="${_XFR_ALT[n]}"
     _XALT_OK="${_XFR_ALTOK[n]}" _XALT_CHAIN="${_XFR_CHAIN[n]}" _XPHYS="${_XFR_PHYS[n]}" _XFORK="${_XFR_FORK[n]}"
     _XLASTPIPE="${_XFR_PIPE[n]}" _XSRCPATH="${_XFR_SRC[n]}"
     IFS="$_US" read -r _XPEND _XPEND_OK _XPEND_CD _XPEND_DIR _XPEND_DEST <<< "${_XFR_PEND[n]}"
     unset "_XFR_DIR[n]" "_XFR_OK[n]" "_XFR_CD[n]" "_XFR_ALT[n]" "_XFR_ALTOK[n]" "_XFR_CHAIN[n]" "_XFR_PHYS[n]" "_XFR_FORK[n]" "_XFR_PIPE[n]" "_XFR_SRC[n]" "_XFR_PEND[n]"
-    ((_XCASE)) && _XDIR_OK=0
     return 0
 }
 
@@ -2164,19 +2165,26 @@ commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
     _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
-    _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
+    _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
     _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     # _glob_first DIR PATTERN: the first name PATTERN expands to in DIR, in the order bash itself
     # sorts a glob (compgen -G does not sort), empty when nothing matches; a newline in a name is kept.
+    # The glob options a fresh shell has are forced, so an inherited BASHOPTS or GLOBIGNORE of the hook
+    # does not change which file is first; ones the command sets itself are _XGLOBOPT (unresolved).
     _glob_first() {
-        (CDPATH='' cd -- "$1" 2>/dev/null && shopt -s nullglob && IFS='' && set -- $2 && printf '%s' "${1-}")
+        (CDPATH='' cd -- "$1" 2>/dev/null && shopt -u nocaseglob dotglob failglob && shopt -s nullglob \
+            && unset GLOBIGNORE && IFS='' && set -- $2 && printf '%s' "${1-}")
     }
-    # _expand_glob FILE: set _XGLOB to the first file the glob FILE names in the tracked directory,
-    # as `bash *.sh` runs it; FILE itself when it has no glob character or matches nothing.
+    # _expand_glob FILE [MODE]: set _XGLOB to the first file the glob FILE names in the tracked directory,
+    # as `bash *.sh` runs it; FILE itself when it has no glob character or matches nothing, or when MODE
+    # is a literal one (the word may have been quoted: the tokenizer has dropped the quotes).
     _expand_glob() {
         _XGLOB="$1" _XPAT="$1"
+        if [[ "${2:-0}" != 0 ]]; then _XPAT=''; return 0; fi
         [[ "$1" == *[*?[]* ]] || return 0
+        # a glob option set by the command itself is not modelled: the match is unknown
+        if ((_XGLOBOPT)); then _expand_unresolved; return 0; fi
         local hit=''
         if [[ "$1" == /* ]]; then
             hit="$(_glob_first . "$1")"
@@ -2184,6 +2192,28 @@ commit_expand_script() {
             hit="$(_glob_first "${_XDIR:-.}" "$1")"
         fi
         [[ -n "$hit" ]] && _XGLOB="$hit"
+        return 0
+    }
+    # _brace_first WORD: the first word bash's brace expansion makes of WORD (`a.{sh,x}` -> `a.sh`).
+    # Only a word of plain name characters is expanded, so the eval cannot run anything.
+    _brace_first() {
+        local safe='^[]A-Za-z0-9_./,{}+*?[-]+$'
+        [[ "$1" == *'{'*'}'* && "$1" =~ $safe ]] || return 1
+        (set -f; eval "set -- $1"; printf '%s' "${1-}")
+    }
+    # _expand_candidates WORD [literal]: the names WORD may stand for, in _XCANDS with a mode in _XCNG
+    # (0 expand as a glob, 1 a plain name, 2 the word read literally, kept only where that file exists):
+    # the word as written, its brace expansion, and, because a quoted or escaped glob is a plain name,
+    # the glob characters taken literally.
+    _expand_candidates() {
+        local b
+        _XCANDS=("$1") _XCNG=(0)
+        [[ "${2:-}" == literal ]] && { _XCNG=(1); return 0; }
+        [[ "$1" == *[*?[]* ]] && { _XCANDS+=("$1"); _XCNG+=(2); }
+        b="$(_brace_first "$1")" || return 0
+        [[ -n "$b" && "$b" != "$1" ]] || return 0
+        _XCANDS+=("$b") _XCNG+=(0)
+        [[ "$b" == *[*?[]* ]] && { _XCANDS+=("$b"); _XCNG+=(2); }
         return 0
     }
     # _expand_alt_append FILE PATH: a cd that may not have run leaves the directory before it a
@@ -2241,10 +2271,13 @@ commit_expand_script() {
         return "$rc"
     }
     _expand_one_body() {
-        local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0 cmode=0 procsub=0
+        local file='' w syntax_only=0 first shape='' interp=bash fn_rc=0 cmode=0 procsub=0 literal=''
         first="${_CMD_WORDS[0]:-}"
-        [[ "$first" == case ]] && _XCASE=1
-        [[ "$first" == "esac" ]] && _XCASE=0
+        [[ "$first" == case ]] && _XCASE+=("${#_XFR_DIR[@]}")
+        [[ "$first" == "esac" ]] && ((${#_XCASE[@]})) && unset "_XCASE[${#_XCASE[@]}-1]"
+        [[ " ${_CMD_WORDS[*]} " == *' shopt '* && " ${_CMD_WORDS[*]} " == *[Gg]lob* ]] && _XGLOBOPT=1
+        [[ " ${_CMD_WORDS[*]} " == *GLOBIGNORE=* || " ${_CMD_WORDS[*]} " == *' LC_ALL='* ]] && _XGLOBOPT=1
+        [[ " ${_CMD_WORDS[*]} " == *' LC_COLLATE='* || " ${_CMD_WORDS[*]} " == *' export GLOBIGNORE'* ]] && _XGLOBOPT=1
         _expand_function_cd || fn_rc=$?
         ((fn_rc == 2)) && return 0
         ((fn_rc == 1)) && _expand_dir_unknown
@@ -2298,12 +2331,19 @@ commit_expand_script() {
             cd | pushd | popd)
                 if ((_CMD_END & 96)); then return 0; fi
                 if ((_CMD_PREV & 32)); then ((_XLASTPIPE)) && { _XDIR_OK=0 _XDIR_CD=1; }; return 0; fi
+                # inside a case the branch may not run: a cd there leaves the directory unknown
+                if ((${#_XCASE[@]})); then _expand_dir_unknown; return 0; fi
                 local was_dir="$_XDIR" was_ok="$_XDIR_OK"
                 _expand_cd
                 _expand_alt_cd "$was_dir" "$was_ok" "${_CMD_WORDS[1]:-}"
                 return 0 ;;
         esac
         ((_XDIR_CD)) && _expand_substitution
+        # a globbed interpreter path (`/bin/ba?h`) runs the first file it names
+        if [[ "$first" == */* && "$first" == *[*?[]* ]]; then
+            _expand_glob "$first"
+            first="$_XGLOB"
+        fi
         if [[ "${first##*/}" == "bash" || "${first##*/}" == "sh" ]]; then
             shape=shell interp="${first##*/}"
             for w in "${_CMD_WORDS[@]:1}"; do
@@ -2317,25 +2357,43 @@ commit_expand_script() {
             done
             ((syntax_only)) && return 0
             _expand_procsub_file || return 0
-            _expand_glob "$file"; file="$_XGLOB"
-            if ((!procsub)) && [[ "$file" != *.sh ]]; then
-                # a glob that may name a `.sh` in a directory the guard cannot determine is unreadable
-                [[ "$_XPAT" == *[*?[]* && "$_XPAT" != /* ]] && ((!_XDIR_OK && !cmode)) && _expand_unresolved
-                return 0
-            fi
         elif [[ "$first" == . || "$first" == source ]]; then
             shape=dot file="${_CMD_WORDS[1]:-}"
             _expand_procsub_file || return 0
-            _expand_glob "$file"; file="$_XGLOB"
         elif [[ "$first" == */* ]]; then
             shape=direct file="$first"
-            _expand_glob "$file"; file="$_XGLOB"
         elif [[ "$first" == *.sh && "$first" != *[\$\`~]* ]] && ((_XDIR_OK)) && _expand_sourcepath "$first"; then
             # A bare `x.sh` runs the first $PATH match, never ./x.sh unless `.` is on PATH (#1198).
-            shape=direct file="$_XSRCFILE"
+            shape=direct file="$_XSRCFILE" literal=literal
         else
             return 0
         fi
+        # the word may be a glob, a brace expansion or a quoted glob: read every file it may stand for
+        local -a cands cmodes
+        local ci interp0="$interp" p
+        _expand_candidates "$file" "$literal"
+        cands=("${_XCANDS[@]}") cmodes=("${_XCNG[@]}")
+        for ((ci = 0; ci < ${#cands[@]}; ci++)); do
+            interp="$interp0" file="${cands[ci]}"
+            if ((cmodes[ci] == 2)); then   # the literal reading counts only where that file exists
+                p="$file"
+                [[ "$p" == /* ]] || { ((_XDIR_OK)) && p="${_XDIR:+$_XDIR/}$p" || continue; }
+                [[ -e "$p" ]] || continue
+            fi
+            _expand_glob "$file" "${cmodes[ci]}"; file="$_XGLOB"
+            if [[ "$shape" == shell ]] && ((!procsub)) && [[ "$file" != *.sh ]]; then
+                # a glob that may name a `.sh` in a directory the guard cannot determine is unreadable
+                [[ "$_XPAT" == *[*?[]* && "$_XPAT" != /* ]] && ((!_XDIR_OK && !cmode)) && _expand_unresolved
+                continue
+            fi
+            _expand_read_script
+        done
+        return 0
+    }
+    # _expand_read_script: append the script `file` names (shape, interp, procsub, cmode come from the
+    # _expand_one_body that calls this, by dynamic scope); an unreadable one ends in the \036 separator.
+    _expand_read_script() {
+        local path strict nulfirst
         [[ -n "$file" && "$file" != *'$'* && "$file" != *'`'* && "$file" != '~'* ]] || return 0
         path="$file"
         if [[ "$file" != /* ]]; then
