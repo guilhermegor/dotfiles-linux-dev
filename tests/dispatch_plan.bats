@@ -709,6 +709,15 @@ claim_path() {
     [ "$(field '[.excluded[] | select(.issue == 21) | .reason] | join("")')" = "surface held by #20" ]
 }
 
+@test "an own claim wins over a surface another issue holds (#1207)" {
+    stub_gh "[$(issue_json 20 held.sh), $(issue_json 21 held.sh b.sh)]"
+    claim_path 20 held.sh
+    claim_path 21 b.sh
+    run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '[.excluded[] | select(.issue == 21) | .reason] | join("")')" = "in flight: own claim held (live)" ]
+}
+
 @test "an expired own claim leaves the issue dispatchable (#1207)" {
     stub_gh "[$(issue_json 20 held.sh)]"
     printf '%s\t20\theld.sh\n' 1 >"$TEST_TMP/.git/dispatch-claims.tsv"
@@ -717,8 +726,10 @@ claim_path() {
     [ "$(field '[.dispatchable[].issue] | join(",")')" = "20" ]
     printf '%s\t20\theld.sh\n' "$(($(date +%s) - 3600))" >"$TEST_TMP/.git/dispatch-claims.tsv"
     run_planner
+    [ "$status" -eq 0 ]
     [ "$(field '.dispatchable | length')" -eq 0 ]
     DISPATCH_CLAIM_TTL=60 run_planner
+    [ "$status" -eq 0 ]
     [ "$(field '[.dispatchable[].issue] | join(",")')" = "20" ]
 }
 
