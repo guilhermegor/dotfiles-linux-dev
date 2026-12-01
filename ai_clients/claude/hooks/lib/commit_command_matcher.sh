@@ -1898,7 +1898,8 @@ _expand_wrapped_cd() {
 # `!` ...), `VAR=x` assignments and the prefix commands that run another command (`command`,
 # `builtin`, `env [opts]`, `time`, `exec`, `nohup`, `timeout [opts] N`, `sudo [opts]`, `eval set`),
 # so the script / `set -P` / cd checks see the word that really runs (#1202). A prefix is only
-# skipped to find that word, never refused. _XSTRIP: 0 nothing dropped, 1 something was.
+# skipped to find that word, never refused. _XSTRIP: 1 when a dropped word may keep the next one from
+# running in this shell (then, command, env, sudo ...), else 0.
 _expand_strip_prefix() {
     local -a w=("${_CMD_WORDS[@]}")
     local i=0 n=${#w[@]} a j c k split
@@ -1962,7 +1963,8 @@ _expand_strip_prefix() {
             *) break ;;
         esac
         i=$j
-        _XSTRIP=1
+        # these always run the next word in this shell (`{ cd d; }`, `! cd d`, `X=1 cd d`): nothing unknown
+        case "$a" in if | while | until | '{' | '!' | time | [A-Za-z_]*=*) ;; *) _XSTRIP=1 ;; esac
     done
     if ((_XCHDIR)); then _XDIR_OK=0; fi   # `env -C DIR` / `sudo -D DIR` run the command elsewhere: unknown
     ((i > n)) && i=$n

@@ -1533,6 +1533,17 @@ alt_dir_tree() {
     assert_allowed 'env -C sub make; bash x.sh'
 }
 
+@test "#1202: a cd behind { or ! always runs, so the directory stays known" {
+    mkdir sub
+    printf '%s\n' 'git commit --no-verify -m x' > x.sh
+    printf '%s\n' 'echo clean' > sub/x.sh
+    assert_allowed '{ cd sub; }; bash x.sh'
+    assert_allowed '! cd sub; bash x.sh'
+    assert_allowed 'X=1 cd sub; bash x.sh'
+    assert_refused 'bash x.sh'
+    assert_refused 'if false; then cd sub; fi; bash x.sh'
+}
+
 @test "#1202: set -P in a branch that may not run leaves the physical mode unknown" {
     mkdir -p real/deep
     ln -s real/deep lnk
