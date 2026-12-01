@@ -2127,10 +2127,28 @@ commit_expand_script() {
         fi
         _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
     }
+    # _expand_procsub_file: for `bash <(cmd)` / `. <(cmd)` the script is cmd's output. Only the
+    # single-file `<(cat FILE)` reads FILE (sets file, procsub); any other body is unresolved (#1198).
+    _expand_procsub_file() {
+        [[ "$file" == '<('* ]] || return 0
+        local i nxt name
+        for ((i = 1; i < ${#_CMD_WORDS[@]}; i++)); do [[ "${_CMD_WORDS[i]}" == "$file" ]] && break; done
+        # the `)` closing the body ends the command's words, so FILE must be the last word
+        nxt="${_CMD_WORDS[i + 1]:-}"
+        name="$nxt"
+        if [[ "$file" == '<(cat' && $((i + 2)) -eq ${#_CMD_WORDS[@]} && -n "$name" && "$name" != -* \
+            && "$name" != *[\<\>\(\)\;\&\|\$\`\"\'\\*?[]* ]]; then
+            file="$name" procsub=1
+            return 0
+        fi
+        _expand_unresolved
+        return 1
+    }
     # _expand_one: a `(` opens a frame holding the directory state and the `)` that ends a command
     # restores it, so a cd inside a subshell is followed there and forgotten after it (#1205).
     _expand_one() {
         local rc=0
+
         _expand_end_chain
         _ccw_peel   # `(bash x.sh)`: the subshell opener is no part of the command word
         _expand_frames_open "$_CCW_PEELED"
@@ -2139,7 +2157,7 @@ commit_expand_script() {
         return "$rc"
     }
     _expand_one_body() {
-        local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0 cmode=0
+        local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0 cmode=0 procsub=0
         first="${_CMD_WORDS[0]:-}"
         [[ "$first" == case ]] && _XCASE=1
         [[ "$first" == "esac" ]] && _XCASE=0
@@ -2208,18 +2226,23 @@ commit_expand_script() {
                 break
             done
             ((syntax_only)) && return 0
+            _expand_procsub_file || return 0
             _expand_glob "$file"; file="$_XGLOB"
-            if [[ "$file" != *.sh ]]; then
+            if ((!procsub)) && [[ "$file" != *.sh ]]; then
                 # a glob that may name a `.sh` in a directory the guard cannot determine is unreadable
                 [[ "$_XPAT" == *[*?[]* && "$_XPAT" != /* ]] && ((!_XDIR_OK && !cmode)) && _expand_unresolved
                 return 0
             fi
         elif [[ "$first" == . || "$first" == source ]]; then
             shape=dot file="${_CMD_WORDS[1]:-}"
+            _expand_procsub_file || return 0
             _expand_glob "$file"; file="$_XGLOB"
         elif [[ "$first" == */* ]]; then
             shape=direct file="$first"
             _expand_glob "$file"; file="$_XGLOB"
+        elif [[ "$first" == *.sh && "$first" != *[\$\`~]* ]] && ((_XDIR_OK)) && _expand_sourcepath "$first"; then
+            # A bare `x.sh` runs the first $PATH match, never ./x.sh unless `.` is on PATH (#1198).
+            shape=direct file="$_XSRCFILE"
         else
             return 0
         fi
@@ -2230,7 +2253,8 @@ commit_expand_script() {
             path="${_XDIR:+$_XDIR/}$file"
             # A slash-less `.` / source name is looked up in $PATH first (bash's sourcepath), and the
             # tracked directory only when no PATH entry has it: that PATH file is the one that runs.
-            if [[ "$shape" == dot && "$file" != */* ]] && ((_XSRCPATH)); then
+            # a `<(cat FILE)` operand is cat's argument, a plain cwd path, never a sourcepath name
+            if [[ "$shape" == dot && "$file" != */* ]] && ((_XSRCPATH && !procsub)); then
                 _expand_sourcepath "$file" && path="$_XSRCFILE"
             fi
             _expand_alt_append "$file" "$path" "$shape"
