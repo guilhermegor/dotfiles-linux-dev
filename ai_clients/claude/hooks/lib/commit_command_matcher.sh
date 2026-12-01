@@ -2140,7 +2140,7 @@ commit_expand_script() {
         local file='' path w syntax_only=0 strict nulfirst first shape='' interp=bash fn_rc=0 cmode=0
         first="${_CMD_WORDS[0]:-}"
         [[ "$first" == case ]] && _XCASE=1
-        [[ "$first" == esac ]] && _XCASE=0
+        [[ "$first" == "esac" ]] && _XCASE=0
         _expand_function_cd || fn_rc=$?
         ((fn_rc == 2)) && return 0
         ((fn_rc == 1)) && _expand_dir_unknown
