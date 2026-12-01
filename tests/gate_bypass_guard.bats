@@ -1503,6 +1503,14 @@ alt_dir_tree() {
     assert_refused 'time -p env nohup sudo bash evil.sh'
 }
 
+@test "#1202: a word with = that is no identifier is the command, not a prefix" {
+    evil_script_tree
+    assert_allowed 'a-b=c bash evil.sh'
+    assert_allowed 'x.y=1 bash evil.sh'
+    assert_refused 'FOO=1 bash evil.sh'
+    assert_refused 'FOO+=1 bash evil.sh'
+}
+
 @test "#1202: a prefix word alone is no reason to refuse" {
     evil_script_tree
     assert_allowed 'make'

@@ -1910,7 +1910,8 @@ _expand_strip_prefix() {
         case "$a" in
             then | else | elif | do) _XCOND=1 ;;   # the branch may not run: a `set -P` behind it is unknown
             if | while | until | '{' | '!') ;;
-            [A-Za-z_]*=*) [[ "$a" == *['$`(']* ]] && break ;;   # `b=$(cmd` is a substitution, not a prefix
+            # `b=$(cmd` is a substitution, not a prefix, and `a-b=c` is no assignment: bash runs it as the command
+            [A-Za-z_]*=*) [[ "$a" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break; [[ "$a" == *['$`(']* ]] && break ;;
             nohup) ;;
             command | builtin)
                 while [[ "${w[j]:-}" == -p || "${w[j]:-}" == -- ]]; do j=$((j + 1)); done
