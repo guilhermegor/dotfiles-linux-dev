@@ -857,6 +857,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Adding a new step to the orchestrator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#claude-hud-statusline-dotfiles-linux-dev1234" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        claude-hud statusLine (dotfiles-linux-dev#1234)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1694,6 +1711,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Adding a new step to the orchestrator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#claude-hud-statusline-dotfiles-linux-dev1234" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        claude-hud statusLine (dotfiles-linux-dev#1234)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -3183,7 +3217,8 @@ step, run from a terminal outside the checkout.</p>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>./ai_clients/claude/main.sh<span class="w"> </span>slash_commands<span class="w">   </span><span class="c1"># install only commands</span>
 <a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>./ai_clients/claude/main.sh<span class="w"> </span>skills<span class="w">           </span><span class="c1"># install only skills</span>
 <a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>./ai_clients/claude/main.sh<span class="w"> </span>agents<span class="w">           </span><span class="c1"># install only agents</span>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>./ai_clients/claude/main.sh<span class="w"> </span>all<span class="w">              </span><span class="c1"># install everything</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>./ai_clients/claude/main.sh<span class="w"> </span>statusline<span class="w">       </span><span class="c1"># claude-hud statusLine only</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>./ai_clients/claude/main.sh<span class="w"> </span>all<span class="w">              </span><span class="c1"># install everything</span>
 </code></pre></div>
 <h3 id="stale-checkout-guard-dotfiles-linux-dev643">Stale-checkout guard (dotfiles-linux-dev#643)<a class="headerlink" href="#stale-checkout-guard-dotfiles-linux-dev643" title="Permanent link">&para;</a></h3>
 <p><code>ai_clients/lib/upstream_guard.sh</code> → <code>ai_clients_upstream_guard</code> runs first in
@@ -3205,6 +3240,25 @@ when <code>HEAD..@{upstream}</code> is non-empty: a deploy from a stale <code>ma
 <li>Add <code>"key|Label"</code> to the <code>STEPS</code> array</li>
 <li>Add a <code>case</code> branch in <code>dispatch_step()</code></li>
 </ol>
+<p>⚠️ <strong><code>STEPS</code> order is execution order</strong> for menu <code>a</code> and <code>./main.sh all</code> (both
+call <code>run_all_steps</code>). A step that needs another step's output must sit after
+it. <code>tests/claude_statusline_order.bats</code> sources <code>main.sh</code> (the trailing
+<code>BASH_SOURCE</code> guard keeps <code>main</code> from running) and runs the real registry.</p>
+<h3 id="claude-hud-statusline-dotfiles-linux-dev1234">claude-hud <code>statusLine</code> (dotfiles-linux-dev#1234)<a class="headerlink" href="#claude-hud-statusline-dotfiles-linux-dev1234" title="Permanent link">&para;</a></h3>
+<p>The <code>statusLine</code> key (claude-hud: 5-hour session and weekly quota bars) needs
+the claude-hud plugin cache, and that cache is created by the <code>plugins</code> step.
+<code>settings</code> (step 1) used to be the only writer, so a fresh machine's first full
+run always skipped the status line. Now:</p>
+<ul>
+<li><code>settings</code> merges the base config, then calls <code>configure_statusline</code> only if
+  the cache already exists (otherwise an info line, no warning).</li>
+<li><code>statusline</code>, right after <code>plugins</code>, calls <code>configure_statusline</code>
+  (<code>lib/settings.sh</code>). It warns when the cache is still missing, which means
+  the claude-hud install in <code>plugins</code> failed.</li>
+<li>Every step still runs alone: <code>./ai_clients/claude/main.sh statusline</code>.
+  The base merge never removes <code>statusLine</code>, because the source
+  <code>settings.json</code> does not define it.</li>
+</ul>
 <h2 id="readme-layout-blueprintx-toolkit-archetype-dotfiles-linux-dev828">README layout (BlueprintX <code>toolkit</code> archetype, dotfiles-linux-dev#828)<a class="headerlink" href="#readme-layout-blueprintx-toolkit-archetype-dotfiles-linux-dev828" title="Permanent link">&para;</a></h2>
 <p>The root <code>README.md</code> follows the BlueprintX house layout, not a layout of its own: the
 spec is <code>docs/readme-layout.md</code> and the reference shape <code>templates/common/README.template.md</code>
