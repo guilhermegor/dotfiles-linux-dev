@@ -75,6 +75,11 @@
     <label class="md-overlay" for="__drawer"></label>
     <div data-md-component="skip">
       
+        
+        <a href="#gnome-custom-keybindings" class="md-skip">
+          Skip to content
+        </a>
+      
     </div>
     <div data-md-component="announce">
       
@@ -374,6 +379,24 @@
       
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shortcuts
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -390,6 +413,34 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#gnome-custom-keybindings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GNOME custom keybindings
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -659,6 +710,25 @@
   
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#gnome-custom-keybindings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GNOME custom keybindings
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -686,6 +756,72 @@
 - In any GUI text field, type :shortcuts and press Space</p>
 <p>Script:
 - shortcuts.sh lists each package, its description and triggers from package.yml</p>
+<h2 id="gnome-custom-keybindings">GNOME custom keybindings<a class="headerlink" href="#gnome-custom-keybindings" title="Permanent link">&para;</a></h2>
+<p><code>distro_config/set_custom_shortcuts.sh</code> binds these global GNOME shortcuts:</p>
+<table>
+<thead>
+<tr>
+<th>Shortcut</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Super+E</td>
+<td>Open the file manager (<code>nautilus --new-window</code>)</td>
+</tr>
+<tr>
+<td>Super+R</td>
+<td>Restart the PC</td>
+</tr>
+<tr>
+<td>Super+T</td>
+<td>Shut down the PC</td>
+</tr>
+<tr>
+<td>Super+Ctrl+S</td>
+<td>Open Settings</td>
+</tr>
+<tr>
+<td>Super+Shift+C</td>
+<td>Copy the selected file paths (<code>~/.local/bin/copy-path.sh</code>)</td>
+</tr>
+<tr>
+<td>Super+Shift+V</td>
+<td>Paste the last copied paths (<code>copy-path.sh --paste</code>)</td>
+</tr>
+<tr>
+<td>Ctrl+Shift+Esc</td>
+<td>Open Mission Center (task manager)</td>
+</tr>
+<tr>
+<td>Super+C</td>
+<td>Open GNOME Characters</td>
+</tr>
+<tr>
+<td>Super+Shift+B</td>
+<td>Back up AI state (<code>ai-state-sync push</code>)</td>
+</tr>
+<tr>
+<td>Super+J</td>
+<td>Show the shortcut cheat-sheet (rofi popup)</td>
+</tr>
+<tr>
+<td>Super+Alt+B</td>
+<td>Restore AI state (<code>ai-state-sync pull</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Copy-path used Ctrl+Shift+C/V until #1220. Those are the copy and paste keys of
+Ptyxis (the Ubuntu 25.10 terminal) and GNOME Terminal, and a global binding is
+grabbed by the shell before any app sees it, so terminal copy and paste stopped
+working. It now uses Super+Shift+C/V.</p>
+<p>Before it applies anything, the script can check for conflicts. It compares
+each shortcut with the GNOME media-keys defaults and with the installed terminal
+shortcut schemas (<code>org.gnome.Ptyxis.Shortcuts</code>,
+<code>org.gnome.Terminal.Legacy.Keybindings</code>). The comparison ignores case and
+modifier order, and treats <code>&lt;Control&gt;</code>/<code>&lt;Primary&gt;</code> as <code>&lt;Ctrl&gt;</code>. A schema that is
+not installed is skipped.</p>
 
 
 
