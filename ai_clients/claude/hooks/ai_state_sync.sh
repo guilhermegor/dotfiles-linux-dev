@@ -528,7 +528,9 @@ divergent_files() {
 # empty only when the branch is truly absent); non-zero = unreachable or timed out, which
 # says nothing about whether the branch exists.
 query_remote_branch() {
-    REMOTE_HEADS="$(net git ls-remote --heads "$AI_STATE_REMOTE" "refs/heads/$BRANCH" 2>/dev/null)"
+    local remote
+    remote="$(g remote get-url origin 2>/dev/null)" || remote="$AI_STATE_REMOTE"
+    REMOTE_HEADS="$(net git ls-remote --heads "$remote" "refs/heads/$BRANCH" 2>/dev/null)"
 }
 
 # True when this git dir has neither a local commit nor an origin/<branch> ref, yet the
