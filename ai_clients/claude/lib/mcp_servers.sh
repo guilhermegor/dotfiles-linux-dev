@@ -278,7 +278,7 @@ _build_notesnook() {
             npm pkg set 'dependencies.better-sqlite3=^13.2.0' &&
             npm install --no-fund --no-audit &&
             npm run build
-    ) >> "$LOG_FILE" 2>&1
+    ) >> "${LOG_FILE:-/dev/null}" 2>&1
 }
 
 _install_context7() {
