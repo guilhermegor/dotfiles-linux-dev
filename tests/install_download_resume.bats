@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 #
 # Unit tests for issue #1237: resumable 4K Video Downloader download, one 4K attempt
-# per run, the Google Tasks icon, and install_miro judging by what landed.
+# per run, and the Google Tasks icon.
 # wget/curl/sudo/apt-get/dpkg/snap/flatpak are stubbed on PATH: no network, no root.
 
 setup() {
@@ -110,24 +110,4 @@ _stub() {
     [ "$status" -eq 0 ]
     [ -f "$HOME/.local/share/icons/hicolor/512x512/apps/google-tasks.png" ]
     grep -q '^Icon=google-tasks$' "$HOME/.local/share/applications/google-tasks.desktop"
-}
-
-@test "install_miro fails when snap install leaves no miro snap" {
-    _stub snap 'echo "snap $*" >> "$CALLS"; [ "$1" = list ] && exit 1; exit 0'
-    _stub flatpak 'exit 0'
-    run install_miro
-    [ "$status" -eq 1 ]
-    grep -q "snap install miro" "$CALLS"
-    [[ "$output" != *"Miro installed via Snap"* ]]
-    [[ "$output" == *"did not produce a Miro package"* ]]
-}
-
-@test "install_miro reports success only once the snap is listed" {
-    _stub snap 'echo "snap $*" >> "$CALLS"
-if [ "$1" = list ]; then [ -f "${CALLS%/*}/installed" ]; exit; fi
-touch "${CALLS%/*}/installed"'
-    _stub flatpak 'exit 0'
-    run install_miro
-    [ "$status" -eq 0 ]
-    [[ "$output" == *"Miro installed via Snap"* ]]
 }

@@ -1380,8 +1380,6 @@ EOF
         'notion-calendar.desktop'
         'google-tasks.desktop'
         'linear.desktop'
-        'miro.desktop' 'com.miro.Miro.desktop' 'miro-app.desktop' 'RealtimeBoard.desktop'
-        'miro_miro.desktop' 'snap-miro_miro.desktop'
         'org.gnome.Calendar.desktop'
         'notion-snap-reborn_notion-snap-reborn.desktop'
     )
@@ -1392,53 +1390,12 @@ EOF
         fi
     done
 
-    # SPECIFIC Miro Snap package detection
-    print_status "info" "Adding Miro Snap package..."
-    if [ -f "/var/lib/snapd/desktop/applications/miro_miro.desktop" ]; then
-        if [[ ! " ${planning_apps[*]} " == *" 'miro_miro.desktop' "* ]]; then
-            planning_apps+=("'miro_miro.desktop'")
-            print_status "success" "✓ Added Miro Snap package: miro_miro.desktop"
-        else
-            print_status "info" "Miro Snap package already in list"
-        fi
-    else
-        print_status "warning" "Miro Snap package not found at expected location"
-    fi
-
-    # SPECIFIC Chrome App Miro detection - using the exact filename we found
-    print_status "info" "Adding Miro Chrome app..."
-    local miro_chrome_app="chrome-bfldocfmjhokladppcchgfolcnpjlnng-Default.desktop"
-    if [ -f "$HOME/.local/share/applications/$miro_chrome_app" ]; then
-        if [[ ! " ${planning_apps[*]} " == *" '$miro_chrome_app' "* ]]; then
-            planning_apps+=("'$miro_chrome_app'")
-            print_status "success" "✓ Added Miro Chrome app: $miro_chrome_app"
-        else
-            print_status "info" "Miro Chrome app already in list"
-        fi
-    else
-        print_status "warning" "Miro Chrome app not found at: $HOME/.local/share/applications/$miro_chrome_app"
-    fi
-
-    # Additional fallback search for any other Miro Chrome apps (in case there are multiple)
-    print_status "info" "Searching for additional Miro Chrome shortcuts..."
+    # miro.desktop comes from its INSTALL_REGISTRY entry below. This loop only adds a
+    # Miro shortcut the user created from Chrome itself (chrome-<app-id>-<profile>.desktop).
     shopt -s nullglob
     for desktop_file in "$HOME/.local/share/applications/chrome-"*.desktop; do
-        if [ -f "$desktop_file" ]; then
-            local basename
-            basename=$(basename "$desktop_file")
-            # Skip if it's already the one we specifically added
-            if [ "$basename" != "$miro_chrome_app" ]; then
-                # Check if it's Miro by examining the file content
-                if grep -q -i "Name.*=.*Miro" "$desktop_file" ||
-                grep -q -i "Exec.*=.*miro" "$desktop_file" ||
-                grep -q -i "miro" "$desktop_file" ||
-                grep -q -i "realtimeboard" "$desktop_file"; then
-                    if [[ ! " ${planning_apps[*]} " == *" '$basename' "* ]]; then
-                        planning_apps+=("'$basename'")
-                        print_status "success" "✓ Added additional Miro Chrome shortcut: $basename"
-                    fi
-                fi
-            fi
+        if grep -qiwE 'miro|realtimeboard' "$desktop_file"; then
+            planning_apps+=("'$(basename "$desktop_file")'")
         fi
     done
     shopt -u nullglob
