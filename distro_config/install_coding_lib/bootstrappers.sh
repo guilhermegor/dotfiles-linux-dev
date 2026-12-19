@@ -156,12 +156,71 @@ install_homebrew() {
     print_status "info" "Homebrew version: $(brew --version | head -n1)"
 }
 
+ASDF_SHIMS_LINE='export PATH="$PATH:${ASDF_DATA_DIR:-$HOME/.asdf}/shims"'
+ASDF_LEGACY_LINE='. $(brew --prefix asdf)/libexec/asdf.sh'
+
+# Print the asdf.sh an installed asdf still ships (before 0.16), or fail: the Go rewrite has none.
+_asdf_legacy_script() {
+    local script
+    for script in "$HOME/.asdf/asdf.sh" "$(brew --prefix asdf 2>/dev/null)/libexec/asdf.sh"; do
+        if [ -f "$script" ]; then
+            echo "$script"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Rewrite rc file $1 without the dead asdf.sh line this toolkit used to write, putting the shims
+# line in its place unless one is already there. Every other line is kept, in order. `cat >`
+# keeps a symlinked rc file a symlink.
+_asdf_replace_dead_line() {
+    local rc="$1" line has_shims=0 tmp
+    tmp="$(mktemp)"
+    grep -Eq 'asdf.*/shims' "$rc" && has_shims=1
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ "$line" != "$ASDF_LEGACY_LINE" ]; then
+            printf '%s\n' "$line" >> "$tmp"
+        elif [ "$has_shims" -eq 0 ]; then
+            printf '%s\n' "$ASDF_SHIMS_LINE" >> "$tmp"
+            has_shims=1
+        fi
+    done < "$rc"
+    cat "$tmp" > "$rc"
+    rm -f "$tmp"
+}
+
+# Make rc file $1 put asdf's tools on PATH, idempotently. The shims go at the END of PATH so an
+# nvm-managed Node (prepended by nvm.sh) is never shadowed by an asdf `node` shim. A legacy asdf
+# that still ships asdf.sh keeps being sourced; otherwise the dead line is repaired away.
+_asdf_configure_rc() {
+    local rc="$1"
+    [ -f "$rc" ] || touch "$rc"
+
+    if _asdf_legacy_script > /dev/null; then
+        grep -q "asdf.sh" "$rc" && return 0
+        printf '\n# asdf version manager\n%s\n' "$ASDF_LEGACY_LINE" >> "$rc"
+        print_status "success" "asdf added to $rc"
+        return 0
+    fi
+
+    if grep -Fxq "$ASDF_LEGACY_LINE" "$rc"; then
+        _asdf_replace_dead_line "$rc"
+        print_status "success" "asdf.sh line in $rc replaced by the shims PATH line"
+    elif ! grep -Eq 'asdf.*/shims' "$rc"; then
+        printf '\n# asdf version manager\n%s\n' "$ASDF_SHIMS_LINE" >> "$rc"
+        print_status "success" "asdf added to $rc"
+    fi
+}
+
 install_asdf() {
     print_status "section" "ASDF VERSION MANAGER"
 
     if command_exists asdf; then
         print_status "info" "asdf already installed"
         asdf --version >> "$LOG_FILE"
+        _asdf_configure_rc "$HOME/.bashrc"
+        _asdf_configure_rc "$HOME/.profile"
         return 0
     fi
 
@@ -174,24 +233,15 @@ install_asdf() {
     run_or_echo brew install asdf
 
     print_status "config" "Configuring asdf environment..."
+    _asdf_configure_rc "$HOME/.bashrc"
+    _asdf_configure_rc "$HOME/.profile"
 
-    if ! grep -q "asdf.sh" ~/.bashrc; then
-        echo "" >> ~/.bashrc
-        echo "# asdf version manager" >> ~/.bashrc
-        echo '. $(brew --prefix asdf)/libexec/asdf.sh' >> ~/.bashrc
-        print_status "success" "asdf added to ~/.bashrc"
+    local legacy_script
+    if legacy_script="$(_asdf_legacy_script)"; then
+        # shellcheck source=/dev/null
+        . "$legacy_script"
     fi
-
-    if ! grep -q "asdf.sh" ~/.profile; then
-        echo "" >> ~/.profile
-        echo "# asdf version manager" >> ~/.profile
-        echo '. $(brew --prefix asdf)/libexec/asdf.sh' >> ~/.profile
-        print_status "success" "asdf added to ~/.profile"
-    fi
-
-    if [ -f "$(brew --prefix asdf)/libexec/asdf.sh" ]; then
-        . "$(brew --prefix asdf)/libexec/asdf.sh"
-    fi
+    load_toolchain_env
 
     if command_exists asdf; then
         print_status "success" "asdf installed successfully"
