@@ -38,10 +38,10 @@ configure() {
 sources() { cat "$GS_DIR/org.gnome.desktop.input-sources.sources"; }
 keys() { cat "$GS_DIR/org.gnome.desktop.wm.keybindings.switch-input-source"; }
 
-@test "empty sources become us then br" {
+@test "empty sources become us+alt-intl then br" {
     run configure
     [ "$status" -eq 0 ]
-    [ "$(sources)" = "[('xkb', 'us'), ('xkb', 'br')]" ]
+    [ "$(sources)" = "[('xkb', 'us+alt-intl'), ('xkb', 'br')]" ]
 }
 
 @test "existing us+alt-intl stays first and br is appended" {
@@ -55,14 +55,14 @@ keys() { cat "$GS_DIR/org.gnome.desktop.wm.keybindings.switch-input-source"; }
     echo "[('xkb', 'br'), ('xkb', 'us')]" > "$GS_DIR/org.gnome.desktop.input-sources.sources"
     run configure
     [ "$status" -eq 0 ]
-    [ "$(sources)" = "[('xkb', 'us'), ('xkb', 'br')]" ]
+    [ "$(sources)" = "[('xkb', 'us+alt-intl'), ('xkb', 'br')]" ]
 }
 
 @test "user-added extra source survives" {
     echo "[('xkb', 'us'), ('xkb', 'de')]" > "$GS_DIR/org.gnome.desktop.input-sources.sources"
     run configure
     [ "$status" -eq 0 ]
-    [ "$(sources)" = "[('xkb', 'us'), ('xkb', 'de'), ('xkb', 'br')]" ]
+    [ "$(sources)" = "[('xkb', 'us+alt-intl'), ('xkb', 'de'), ('xkb', 'br')]" ]
 }
 
 @test "Super+space is added when missing, other keys kept" {
@@ -87,6 +87,35 @@ keys() { cat "$GS_DIR/org.gnome.desktop.wm.keybindings.switch-input-source"; }
 
 @test "duplicate existing sources collapse to one" {
     echo "[('xkb', 'br'), ('xkb', 'us+alt-intl'), ('xkb', 'br'), ('xkb', 'us+alt-intl')]" \
+        > "$GS_DIR/org.gnome.desktop.input-sources.sources"
+    run configure
+    [ "$status" -eq 0 ]
+    [ "$(sources)" = "[('xkb', 'us+alt-intl'), ('xkb', 'br')]" ]
+}
+
+@test "plain us (installer default) becomes us+alt-intl with br once" {
+    echo "[('xkb', 'us')]" > "$GS_DIR/org.gnome.desktop.input-sources.sources"
+    run configure
+    [ "$status" -eq 0 ]
+    [ "$(sources)" = "[('xkb', 'us+alt-intl'), ('xkb', 'br')]" ]
+}
+
+@test "us+intl chosen by the user is preserved" {
+    echo "[('xkb', 'us+intl')]" > "$GS_DIR/org.gnome.desktop.input-sources.sources"
+    run configure
+    [ "$status" -eq 0 ]
+    [ "$(sources)" = "[('xkb', 'us+intl'), ('xkb', 'br')]" ]
+}
+
+@test "us+dvorak chosen by the user is preserved" {
+    echo "[('xkb', 'br'), ('xkb', 'us+dvorak')]" > "$GS_DIR/org.gnome.desktop.input-sources.sources"
+    run configure
+    [ "$status" -eq 0 ]
+    [ "$(sources)" = "[('xkb', 'us+dvorak'), ('xkb', 'br')]" ]
+}
+
+@test "plain us beside us+alt-intl collapses to one entry" {
+    echo "[('xkb', 'us'), ('xkb', 'us+alt-intl'), ('xkb', 'br')]" \
         > "$GS_DIR/org.gnome.desktop.input-sources.sources"
     run configure
     [ "$status" -eq 0 ]
