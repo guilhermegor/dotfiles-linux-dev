@@ -121,3 +121,27 @@ keys() { cat "$GS_DIR/org.gnome.desktop.wm.keybindings.switch-input-source"; }
     [ "$status" -eq 0 ]
     [ "$(sources)" = "[('xkb', 'us+alt-intl'), ('xkb', 'br')]" ]
 }
+
+@test "configure_espanso_layout is a no-op when espanso is not installed" {
+    export ESPANSO_CONFIG_FILE="$TMP/espanso.yml"
+    run bash -c 'source "$1"; command_exists() { [ "$1" != espanso ] && command -v "$1" > /dev/null; }; configure_espanso_layout' _ "$SCRIPT"
+    [ "$status" -eq 0 ]
+    [ ! -e "$TMP/espanso.yml" ]
+}
+
+@test "configure_espanso_layout writes the split layout and restarts" {
+    export ESPANSO_CONFIG_FILE="$TMP/espanso.yml" ESPANSO_STABLE_SECS=0 XDG_SESSION_TYPE=wayland
+    cat > "$TMP/bin/espanso" << 'STUB'
+#!/bin/bash
+echo "$*" >> "$TMP_CALLS"
+[ "$1" = status ] && echo "espanso is running"
+exit 0
+STUB
+    chmod +x "$TMP/bin/espanso"
+    export TMP_CALLS="$TMP/calls"
+    echo "[('xkb', 'us+alt-intl')]" > "$GS_DIR/org.gnome.desktop.input-sources.sources"
+    run bash -c 'source "$1" && configure_espanso_layout' _ "$SCRIPT"
+    [ "$status" -eq 0 ]
+    grep -qx '  variant: alt-intl' "$TMP/espanso.yml"
+    grep -qx 'restart' "$TMP/calls"
+}

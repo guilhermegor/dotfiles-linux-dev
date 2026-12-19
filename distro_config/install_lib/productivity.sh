@@ -511,8 +511,9 @@ install_espanso() {
     print_status "section" "ESPANSO (Text Expander)"
 
     if command_exists espanso; then
-        print_status "success" "espanso is already installed: $(espanso --version 2>/dev/null || echo '')"
-        return 0
+        print_status "info" "espanso is already installed: $(espanso --version 2>/dev/null || echo '')"
+        _espanso_start_verified
+        return
     fi
 
     if ! check_internet; then
@@ -521,24 +522,8 @@ install_espanso() {
         return 1
     fi
 
-    print_status "info" "Installing espanso using the official installer..."
-
-    if command_exists curl; then
-        if curl -sS https://get.espanso.org/install.sh | sh; then
-            print_status "success" "espanso installer finished"
-        else
-            print_status "warning" "espanso installer script failed, attempting package fallback"
-        fi
-    else
-        print_status "info" "curl not found; installing curl and retrying installer"
-        install_package curl curl curl curl
-        if command_exists curl; then
-            curl -sS https://get.espanso.org/install.sh | sh || true
-        fi
-    fi
-
-    if ! command_exists espanso && [ "$PACKAGE_MANAGER" = "apt" ]; then
-        print_status "info" "Attempting Debian .deb installation as fallback (requires sudo)"
+    if [ "$PACKAGE_MANAGER" = "apt" ]; then
+        print_status "info" "Installing the espanso .deb from GitHub releases (requires sudo)"
         local session_type="${XDG_SESSION_TYPE:-}"
         session_type="${session_type,,}"
         if [ -z "$session_type" ]; then
@@ -580,23 +565,41 @@ install_espanso() {
         fi
     fi
 
-    if command_exists espanso; then
-        print_status "success" "espanso installed: $(espanso --version 2>/dev/null || echo '')"
-        if command_exists setcap && command_exists espanso; then
-            run_or_echo sudo setcap "cap_dac_override+p" "$(command -v espanso)" 2>/dev/null || true
-        fi
-        if command_exists espanso; then
-            espanso service register 2>/dev/null || true
-            espanso start 2>/dev/null || true
-        fi
-    else
+    if ! command_exists espanso; then
         print_status "warning" "espanso installation failed or binary not found in PATH"
         print_status "info" "Manual options:"
-        print_status "config" "  - Use official installer: curl -sS https://get.espanso.org/install.sh | sh"
         print_status "config" "  - Download .deb: wget https://github.com/espanso/espanso/releases/latest/download/espanso-debian-x11-amd64.deb && sudo apt install ./espanso-debian-x11-amd64.deb"
         print_status "config" "  - Or install the AppImage into ~/opt and run: ~/opt/Espanso.AppImage env-path register"
         return 1
     fi
+
+    print_status "info" "espanso binary installed: $(espanso --version 2>/dev/null || echo '')"
+    if command_exists setcap; then
+        run_or_echo sudo setcap "cap_dac_override+p" "$(command -v espanso)" 2>/dev/null || true
+    fi
+    _espanso_start_verified
+}
+
+# Write the Wayland layout override, start the service and require it to stay
+# up. The success line is printed only after that, never on the binary alone.
+_espanso_start_verified() {
+    local script_root
+    script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+    # shellcheck source=../../lib/espanso_layout.sh
+    source "$script_root/lib/espanso_layout.sh"
+
+    espanso_sync_layout || return 1
+    if _espanso_running && [ "${ESPANSO_LAYOUT_CHANGED:-0}" != "1" ]; then
+        print_status "success" "espanso is running: $(espanso --version 2>/dev/null || echo '')"
+        return 0
+    fi
+
+    espanso service register > /dev/null 2>&1 || true
+    if espanso_apply_and_verify; then
+        print_status "success" "espanso installed and running: $(espanso --version 2>/dev/null || echo '')"
+        return 0
+    fi
+    return 1
 }
 
 # ============================================================================

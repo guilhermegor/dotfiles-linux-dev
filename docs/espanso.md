@@ -36,3 +36,39 @@ for rc in ~/.profile ~/.bashrc ~/.zshrc; do [ -f "$rc" ] || continue; cp "$rc" "
 
 Open a new terminal afterwards. `$PATH` in shells that are already open still
 holds the repeated entries.
+
+## Keyboard layout on Wayland
+
+GNOME stores a layout and its variant as one string, `us+alt-intl`. On
+Wayland, Espanso reads that string as a layout name, xkbcommon cannot find
+`symbols/alt-intl`, and the service restarts every few seconds. The fix is
+Espanso's own `keyboard_layout` option, with `layout` and `variant` kept apart
+(dotfiles-linux-dev#1278):
+
+```yaml
+# us+alt-intl, split for Espanso on Wayland (dotfiles-linux-dev espanso layout fix)
+keyboard_layout:
+  layout: us
+  variant: alt-intl
+```
+
+`make run` (the Espanso install step) and `make setup_keyboard` write this block
+to `~/.config/espanso/config/default.yml` from the first GNOME input source, on
+Wayland only. A plain `us` source writes `layout: us` with no variant.
+
+- Every other line of the file is kept. Only the block that carries the comment
+  above is ever replaced.
+- A `keyboard_layout:` key without that comment is yours and is never changed.
+- `setup_keyboard.sh` restarts Espanso when it changed the block.
+
+After starting the service, the step checks that `espanso status` reports it
+running now and again a few seconds later. If not, the step fails and prints the
+last line of `espanso log`.
+
+## Installing Espanso
+
+On apt systems the `.deb` from the GitHub releases (Wayland or X11 build, by
+session type) is installed first; the X11 AppImage in `~/opt` is the fallback.
+The old `curl | sh` installer is gone: its host name no longer resolves, and
+piping a script from a name nobody owns into `sh` would run whatever its next
+owner publishes.
