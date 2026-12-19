@@ -447,6 +447,14 @@ load_toolchain_env() {
             *) eval "$("$pyenv_root/bin/pyenv" init - bash 2>/dev/null)" ;;
         esac
     fi
+
+    local asdf_shims="${ASDF_DATA_DIR:-$HOME/.asdf}/shims"
+    if [ -d "$asdf_shims" ]; then
+        case ":$PATH:" in
+            *":$asdf_shims:"*) ;;
+            *) export PATH="$PATH:$asdf_shims" ;;
+        esac
+    fi
     return 0
 }
 

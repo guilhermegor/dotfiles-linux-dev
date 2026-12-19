@@ -147,7 +147,9 @@ main() {
 
     detect_distro
 
-    # Best-effort: source asdf for the current session so toolchain installs work.
+    # Best-effort: put asdf on PATH for the current session so toolchain installs work. The shims
+    # directory comes from load_toolchain_env; asdf.sh only exists in asdf before 0.16.
+    load_toolchain_env
     if [ -f "$HOME/.asdf/asdf.sh" ]; then
         source "$HOME/.asdf/asdf.sh"
     elif [ -f "/opt/homebrew/opt/asdf/libexec/asdf.sh" ]; then
@@ -176,7 +178,7 @@ main() {
 
     echo ""
     print_status "info" "Current tool versions:"
-    source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
+    load_toolchain_env
 
     if command_exists node; then
         print_status "config" "  Node.js: $(node --version 2>/dev/null || echo 'Not available')"
