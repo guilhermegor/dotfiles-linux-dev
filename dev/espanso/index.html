@@ -487,6 +487,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#keyboard-layout-on-wayland" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keyboard layout on Wayland
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installing-espanso" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing Espanso
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -877,6 +899,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#keyboard-layout-on-wayland" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keyboard layout on Wayland
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#installing-espanso" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Installing Espanso
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1026,6 +1070,35 @@ only the first copy, run this once (it saves each file as <code>&lt;file&gt;.bak
 </code></pre></div>
 <p>Open a new terminal afterwards. <code>$PATH</code> in shells that are already open still
 holds the repeated entries.</p>
+<h2 id="keyboard-layout-on-wayland">Keyboard layout on Wayland<a class="headerlink" href="#keyboard-layout-on-wayland" title="Permanent link">&para;</a></h2>
+<p>GNOME stores a layout and its variant as one string, <code>us+alt-intl</code>. On
+Wayland, Espanso reads that string as a layout name, xkbcommon cannot find
+<code>symbols/alt-intl</code>, and the service restarts every few seconds. The fix is
+Espanso's own <code>keyboard_layout</code> option, with <code>layout</code> and <code>variant</code> kept apart
+(dotfiles-linux-dev#1278):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># us+alt-intl, split for Espanso on Wayland (dotfiles-linux-dev espanso layout fix)</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nt">keyboard_layout</span><span class="p">:</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">layout</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">us</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nt">variant</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">alt-intl</span>
+</code></pre></div>
+<p><code>make run</code> (the Espanso install step) and <code>make setup_keyboard</code> write this block
+to <code>~/.config/espanso/config/default.yml</code> from the first GNOME input source, on
+Wayland only. A plain <code>us</code> source writes <code>layout: us</code> with no variant.</p>
+<ul>
+<li>Every other line of the file is kept. Only the block that carries the comment
+  above is ever replaced.</li>
+<li>A <code>keyboard_layout:</code> key without that comment is yours and is never changed.</li>
+<li><code>setup_keyboard.sh</code> restarts Espanso when it changed the block.</li>
+</ul>
+<p>After starting the service, the step checks that <code>espanso status</code> reports it
+running now and again a few seconds later. If not, the step fails and prints the
+last line of <code>espanso log</code>.</p>
+<h2 id="installing-espanso">Installing Espanso<a class="headerlink" href="#installing-espanso" title="Permanent link">&para;</a></h2>
+<p>On apt systems the <code>.deb</code> from the GitHub releases (Wayland or X11 build, by
+session type) is installed first; the X11 AppImage in <code>~/opt</code> is the fallback.
+The old <code>curl | sh</code> installer is gone: its host name no longer resolves, and
+piping a script from a name nobody owns into <code>sh</code> would run whatever its next
+owner publishes.</p>
 
 
 
