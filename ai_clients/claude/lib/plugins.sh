@@ -2,13 +2,59 @@
 # Promotes installed plugins from project scope to user scope.
 # Ensures plugins load globally across all projects.
 
-# Installs a plugin from a standalone GitHub repo (marketplace = single repo),
-# then promotes it to user scope. Safe to re-run: skips clone when cache exists.
+# True when `claude plugin list` shows the plugin with no load error.
+_plugin_loads_cleanly() {
+    local plugin_key="$1"
+    local listing
+    listing=$(claude plugin list < /dev/null 2>&1) || return 1
+    awk -v key="$plugin_key" '
+        index($0, key) { seen = 1; inblock = 1; next }
+        inblock && /^[[:space:]]*$/ { inblock = 0 }
+        inblock && /failed to load/ { bad = 1 }
+        END { exit (seen && !bad) ? 0 : 1 }
+    ' <<< "$listing"
+}
+
+# Installs a plugin through the claude CLI; success is reported only once
+# `claude plugin list` shows it without a load error.
+_bootstrap_plugin_via_cli() {
+    local plugin_key="$1"
+    local marketplace_id="$2"
+    local github_repo="$3"
+
+    register_marketplace "$marketplace_id" "$github_repo" || return 1
+
+    print_status "info" "Installing $plugin_key via claude CLI ..."
+    if ! claude plugin install "$plugin_key" --scope user < /dev/null \
+            >> "${LOG_FILE:-/dev/null}" 2>&1; then
+        print_status "error" "claude plugin install failed for $plugin_key"
+        return 1
+    fi
+    if ! _plugin_loads_cleanly "$plugin_key"; then
+        print_status "error" "$plugin_key installed but fails to load (see: claude plugin list)"
+        return 1
+    fi
+    print_status "success" "Installed: $plugin_key"
+}
+
+# Installs a plugin from a standalone GitHub repo (marketplace = single repo)
+# and promotes it to user scope. Safe to re-run: a healthy plugin is left
+# alone, a broken one is repaired. Without the claude CLI it falls back to
+# cloning into the plugin cache by hand.
 bootstrap_plugin() {
     local plugin_key="$1"      # e.g. context-mode@context-mode
     local plugin_name="$2"     # e.g. context-mode
     local marketplace_id="$3"  # e.g. context-mode
     local github_repo="$4"     # e.g. mksglu/context-mode
+
+    if command -v claude > /dev/null 2>&1; then
+        if _plugin_loads_cleanly "$plugin_key"; then
+            promote_plugin_to_user_scope "$plugin_key" "$plugin_name" "$marketplace_id"
+            return 0
+        fi
+        _bootstrap_plugin_via_cli "$plugin_key" "$marketplace_id" "$github_repo"
+        return $?
+    fi
 
     local cache_dir="$CLAUDE_DIR/plugins/cache/$marketplace_id/$plugin_name"
     local installed_file="$CLAUDE_DIR/plugins/installed_plugins.json"
