@@ -23,12 +23,25 @@
 # truly silent, or a passthrough JSON rewrite via updatedInput); it never blocks (exit 2) — a
 # false negative here just costs the normal token-saving rewrite, never a broken command. Fails
 # open to the normal `rtk hook claude` call on anything it cannot resolve (no jq, unparsable
-# payload, cwd not reported).
+# payload, cwd not reported). rtk itself is optional: resolved from PATH, then the Homebrew
+# prefixes (a session may lack `brew shellenv`); when absent the command passes through silently
+# (dotfiles-linux-dev#1285). RTK_BREW_PREFIXES overrides the prefix list (tests).
 set -u
+
+rtk_bin="$(command -v rtk 2>/dev/null || true)"
+if [ -z "$rtk_bin" ]; then
+	for prefix in ${RTK_BREW_PREFIXES:-/home/linuxbrew/.linuxbrew /opt/homebrew /usr/local ${HOME:+"$HOME/.linuxbrew"}}; do
+		if [ -x "$prefix/bin/rtk" ]; then
+			rtk_bin="$prefix/bin/rtk"
+			break
+		fi
+	done
+fi
+[ -n "$rtk_bin" ] || exit 0
 
 # jq parses the hook payload; without it we cannot classify the command, so fail open to the
 # normal rewrite path. Checked BEFORE reading stdin so `exec` hands rtk an untouched pipe.
-command -v jq >/dev/null 2>&1 || exec rtk hook claude
+command -v jq >/dev/null 2>&1 || exec "$rtk_bin" hook claude
 
 payload="$(cat)"
 cwd="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
@@ -49,4 +62,4 @@ if [[ "$cwd" =~ /\.claude/worktrees/agent-[^/]+(/|$) ]]; then
 	fi
 fi
 
-printf '%s' "$payload" | rtk hook claude
+printf '%s' "$payload" | "$rtk_bin" hook claude

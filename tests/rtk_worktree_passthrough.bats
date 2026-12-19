@@ -78,3 +78,42 @@ run_hook() {
     [ "$status" -eq 0 ]
     [[ "$output" == *FAKE_RTK_CALLED* ]]
 }
+
+# --- rtk absent from PATH (dotfiles-linux-dev#1285) ---------------------------------------------
+
+minimal_path() {
+    mkdir -p "$BATS_TEST_TMPDIR/minpath"
+    for t in bash cat jq sed; do ln -sf "$(command -v "$t")" "$BATS_TEST_TMPDIR/minpath/$t"; done
+}
+
+@test "no rtk anywhere passes the command through silently" {
+    minimal_path
+    run bash -c "PATH='$BATS_TEST_TMPDIR/minpath' RTK_BREW_PREFIXES='$BATS_TEST_TMPDIR/none' bash '$HOOK' 2>'$BATS_TEST_TMPDIR/err'" <<<"$(payload /x 'npm test')"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ ! -s "$BATS_TEST_TMPDIR/err" ]
+}
+
+@test "rtk under a Homebrew prefix is used when absent from PATH" {
+    mkdir -p "$BATS_TEST_TMPDIR/brew/bin"
+    cp "$FAKE_BIN/rtk" "$BATS_TEST_TMPDIR/brew/bin/rtk"
+    minimal_path
+    run bash -c "PATH='$BATS_TEST_TMPDIR/minpath' RTK_BREW_PREFIXES='$BATS_TEST_TMPDIR/brew' bash '$HOOK'" <<<"$(payload /x 'npm test')"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *FAKE_RTK_CALLED* ]]
+}
+
+@test "no rtk and no jq passes through silently" {
+    mkdir -p "$BATS_TEST_TMPDIR/nojq"
+    ln -s "$(command -v bash)" "$BATS_TEST_TMPDIR/nojq/bash"
+    run "$BATS_TEST_TMPDIR/nojq/bash" -c "PATH='$BATS_TEST_TMPDIR/nojq' RTK_BREW_PREFIXES='$BATS_TEST_TMPDIR/none' '$BATS_TEST_TMPDIR/nojq/bash' '$HOOK'" <<<"x"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "unset HOME with no rtk still passes through silently" {
+    minimal_path
+    run bash -c "unset HOME; PATH='$BATS_TEST_TMPDIR/minpath' bash '$HOOK' 2>&1" <<<"$(payload /x 'npm test')"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
