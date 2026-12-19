@@ -14,7 +14,7 @@
 <!-- slug: overview -->
 ## Overview
 
-**dotfiles-linux-dev** is a comprehensive initialization and configuration toolkit for Linux distributions. It provides automated setup scripts for system configuration, driver installation, storage management, and development environment setup.
+**dotfiles-linux-dev** is a comprehensive initialization and configuration toolkit for Linux distributions. It provides automated setup scripts for system configuration, driver installation, storage management, and development environment setup, and it deploys the configuration of the AI coding clients it installs (Claude Code above all; see [AI Clients](#ai-clients)).
 
 **Features a powerful Makefile** for easy command execution and workflow automation - no need to remember complex script paths!
 
@@ -25,11 +25,13 @@
 
 #### **Distribution Setup**
 - [Install Programs](distro_config/install_programs.sh) - Automated installation of essential programs (`make install_programs`)
-- [Ubuntu Workspace Setup](distro_config/ubuntu_workspace.sh) - Ubuntu-specific workspace configuration (`make ubuntu_workspace`)
+- [Ubuntu Workspace Setup](distro_config/ubuntu_workspace.sh) - Ubuntu-specific workspace configuration (`make ubuntu_workspace`): themes the terminal that is actually installed (Ptyxis on Ubuntu 25.10, GNOME Terminal otherwise; neither prints a warning, never a false success), sorts the app grid into alphabetical folders, and pins the dock without Ubuntu's stock installer, App Center and Help entries
+- [Coding Environment](distro_config/install_coding.sh) - Languages, editors, databases and AI CLIs from a registry-driven menu (`make install_coding`)
+- [Machine Environment](distro_config/setup_env.sh) - Creates the project `.env` from `.env.example` and derives `~/.claude/.env` from it (`make setup_env`; see [Machine Secrets](#machine-secrets-never-in-this-public-repo))
 - [Custom Shortcuts](distro_config/set_custom_shortcuts.sh) - Custom keyboard and application shortcuts (`make set_shortcuts`)
 - [IRPF Download Utility](distro_config/irpf_download.sh) - Brazilian tax software downloader (`make irpf_download`)
 - [Bash Profile Loader](code_editors/bash_profile_snippet.sh) - Ensure login shells load `~/.bashrc` (`make bash_profile`)
-- [Starship + Bash Setup](code_editors/setup_starship_bash.sh) - Installs Starship with plain-text symbols, Bash integration, autocomplete, and rollback targets (`make starship_setup`)
+- [Starship + Bash Setup](code_editors/setup_starship_bash.sh) - Installs Starship with plain-text symbols, Bash integration, autocomplete, and rollback targets (`make starship_setup`; `make starship_menu` for the interactive menu, `make starship_undo_previous` / `make starship_undo_original` to roll back)
 - [Free Download Manager](distro_config/install_lib/sharing.sh) - Installs the IDM-like download manager from the vendor's official amd64 `.deb` (apt distros only; skipped if already installed), placed in the Sharing GNOME folder
 - [rclone On-Demand Cloud Mount](distro_config/install_lib/sharing.sh) - Installs `rclone`, writes the `rclone.conf` skeleton and a systemd user mount unit (creating the mount point, default `~/OneDrive`, never running the interactive `rclone config` wizard; `make rclone_mount` enables and verifies the mount, and the installer runs it unattended — re-runs on an already-mounted machine are a no-op), replacing Insync (no longer installed; `uninstall_insync` remains the migration path) and its full local mirror — remote name, region, account kind, and mount point are asked in Custom Installation only, defaulted silently otherwise — see [docs/rclone-mount-migration-360.md](docs/rclone-mount-migration-360.md) for the operator runbook
 - [OpenWhispr Voice Dictation](distro_config/install_lib/media.sh) - Installs the open-source dictation app from the latest upstream amd64 `.deb` (apt distros only; `uninstall_openwhispr` reverses it), listed in the Media app folder. The `.deb` depends on `ydotool`, which apt pulls in and which provides auto-paste on Wayland; log out and in once after install so the `input` group applies
@@ -41,6 +43,7 @@
 - [Keyboard Configuration](drivers/setup_keyboard.sh) - English (US) + Portuguese (Brazil, ABNT2) layouts switchable with Super+Space, plus cedilla fix (`make setup_keyboard`). A plain `us` source (the installer default, no dead keys) becomes `us+alt-intl` so accents and `' + c` = ç work; any other `us+<variant>` you chose is kept
 - [Mouse Configuration](drivers/mouse.sh) - Mouse driver and sensitivity settings (`make setup_mouse`)
 - [Battery Charge Threshold](drivers/battery_threshold.sh) - Caps laptop charging via the kernel's `charge_control_*_threshold` files (IdeaPad: `conservation_mode`), re-applied on boot by a systemd unit; a no-op on desktops (`make setup_battery`). Thresholds come from `.env` (`BATTERY_START_THRESHOLD`/`BATTERY_END_THRESHOLD`, default 75/80) — edit and re-run to change them; `make battery_full_charge` lifts the cap to 100%
+- [YubiKey](drivers/yubikey.sh) - YubiKey software: `ykman`, `pcscd`, Yubico Authenticator, GPG/SSH and PAM (`make setup_yubikey`); not part of `setup_all_drivers`
 - [WiFi Adapter](drivers/tplink_wifi_adapter.sh) - TP-Link WiFi adapter driver installation (`make setup_wifi`) — machine-specific: skips when no TP-Link USB adapter is plugged in
 
 **Quick setup:** Run `make setup_all_drivers` to configure every driver that is safe on any PC (Bluetooth, keyboard, mouse, battery). `make setup_wifi` is not part of it — run it only on the machine that has the adapter.
@@ -53,6 +56,7 @@
 - [Hard Format](storage/format_hard.sh) - Complete drive formatting (`make format_hard`)
 - [Neat Format](storage/format_neat.sh) - Quick and clean formatting (`make format_neat`)
 - [Vault Management](storage/vault.sh) - Secure storage vault setup (`make vault_setup`)
+- [Auto-mount](storage/mount_disks.sh) - Mounts unmounted non-NTFS partitions under `/mnt/auto/` (`make mount_disks`)
 
 **Quick setup:** Run `make storage_setup` for complete storage configuration.
 
@@ -68,21 +72,51 @@
 #### **Storage Analysis**
 - [Storage Hiato](storage/storage_hiato.sh) - Storage gap analysis and monitoring (`make storage_analysis`)
 
-<!-- slug: documentation -->
-## Documentation
+### AI Clients
 
-The docs are a MkDocs Material site versioned with mike (`dev`, alias `latest`),
-single-sourced from this README and the area `CLAUDE.md` files. The site lives at
-https://guilhermegor.github.io/dotfiles-linux-dev/.
+`make ai_clients` (also part of `make run`) deploys the AI-client configuration kept in
+[`ai_clients/`](ai_clients/). It refuses to deploy from a checkout that is behind
+`origin/master`, so a stale clone cannot overwrite a newer `~/.claude/`.
 
-```bash
-make docs_serve    # live preview on :8000
-make docs_build    # strict build, same as CI
-make enable_pages  # once, AFTER the first deploy created gh-pages (no-op before)
-```
+- **Claude Code** ([`ai_clients/claude/`](ai_clients/claude/)) is the largest subsystem.
+  Its menu runs each step alone or all of them in order: `settings.json` (permissions,
+  hooks, plugins), 37 hook scripts (guards for protected branches, PR and issue
+  templates, commit secrets and titles, review threads, kanban lifecycle, the AI-state
+  sync), 7 slash commands (including `/issue`), 63 skills (such as `dev-loop`,
+  `intake`, the `py-*` and `design-*` families), 9 subagents, language rules, the
+  global `CLAUDE.md`, plugin marketplaces and plugins, the claude-hud status line
+  (5-hour and weekly quota bars, configured after the plugins step so a fresh machine
+  gets it on the first run), MCP servers, the `claude-profile` session launcher,
+  LSP servers for the enabled `*-lsp` plugins, and a prune step for orphaned files.
+- **Codex, GitHub Copilot CLI, Qwen Code and Kimi** ([`ai_clients/codex/`](ai_clients/codex/),
+  `copilot/`, `qwen/`, `kimi/`) receive the shared, agent-agnostic
+  [`ai_clients/shared/AGENTS.md`](ai_clients/shared/AGENTS.md); Codex also gets its own config.
+- **State sync**: authored Claude Code state travels between machines through a
+  private repo; see [AI State Across Machines](#ai-state-across-machines-private-repo).
 
-First-deploy order: merge to `master` → the `docs` workflow creates `gh-pages` →
-run `make enable_pages` to serve Pages from that branch.
+How each step, guard and artifact type works is documented in
+[`ai_clients/CLAUDE.md`](ai_clients/CLAUDE.md), published as the
+[AI clients](docs/ai-clients.md) docs page. After a fresh clone,
+`make lessons_mirror` regenerates this repo's git-ignored `.specs/_lessons/` mirrors
+from the global lesson stores.
+
+### GNOME Top Bar
+
+`make install_programs` offers these top-bar extensions:
+
+- **claudestatus monitor**: `make install_coding` installs the
+  [`@howells/claudestatus`](https://www.npmjs.com/package/@howells/claudestatus) CLI
+  (`make set_shortcuts` adds the aliases `cs`, `cs-quick`, `cs-add`), and the `claudestatus-bar` extension
+  ([`ai_clients/claude/claudestatus_bar/`](ai_clients/claude/claudestatus_bar/README.md))
+  shows the active account's 5-hour session and weekly plan usage, with a popover per
+  account. It finds an nvm-installed `node` even though GNOME Shell's PATH lacks nvm.
+  `make patch_claudestatus` re-applies the billing-table patch after an npm update.
+  A planned move replaces the vendored patches with `timeglass` from npm
+  ([#762](https://github.com/guilhermegor/dotfiles-linux-dev/issues/762)).
+- **Vitals**: CPU, memory, temperature and network readings, configured by
+  `make ubuntu_workspace`.
+- **GSConnect**: phone integration (KDE Connect protocol); apt distros only.
+- **Dim Completed Calendar Events**: greys out past events in the calendar menu.
 
 <!-- slug: getting-started -->
 ## Getting Started
@@ -126,19 +160,21 @@ During the setup process, you will be prompted to enter your system password mul
 
 **💡 Setup Tips**
 
-- Ensure you have a **stable internet connection** before starting
+- Ensure you have a **stable internet connection** before starting. Installers probe it
+  first: any HTTP answer from `CONNECTIVITY_PROBE_URL` (default `http://archive.ubuntu.com`)
+  counts as online, and only no response at all counts as offline
 - The initial setup may take **10-20 minutes** depending on your system
 - It's recommended to **close unnecessary applications** during installation
 - If prompted to restart any services, choose **Yes** to ensure proper configuration
 
 **🔄 What to Expect**
 
-The `make run` command will:
-- ✅ Set executable permissions for all scripts
-- ✅ Install essential programs
-- ✅ Download IRPF (Brazilian tax software)
-- ✅ Configure custom shortcuts
-- ✅ Set up Ubuntu workspace
+The `make run` command runs these targets in order (`lib/run_chain.sh`); a failing step
+is recorded and the chain continues, with a summary at the end:
+- ✅ `banner`, `permissions`, `setup_env`, `bash_profile`, `set_shortcuts`
+- ✅ `install_programs`, `install_espanso_packages`, `install_coding`
+- ✅ `ai_clients`, `starship_setup`, `vscode_setup`
+- ✅ `irpf_download`, then `ubuntu_workspace` last (it places the apps installed above)
 
 
 After `make run` completes, you can optionally run:
@@ -212,7 +248,7 @@ make storage_analysis
 # System setup
 make ubuntu_workspace
 make install_programs
-make install_toolchains
+make install_coding
 make starship_setup
 make vscode_setup
 make install_espanso_packages
@@ -339,7 +375,7 @@ fails with the `av` version pip resolves today.
    make vm_setup
 ```
 
-## Machine Secrets (never in this public repo)
+### Machine Secrets (never in this public repo)
 
 This repo is **public**, so no credential value ever lives in it — only the
 *mechanism* to reproduce one on a fresh machine. The project-root `.env`
@@ -377,7 +413,7 @@ not restored):
    `gh secret set GH_REVIEW_TRIGGER_PAT --body "$GH_REVIEW_TRIGGER_PAT"` on
    the target repo succeeds.
 
-## AI State Across Machines (private repo)
+### AI State Across Machines (private repo)
 
 Authored Claude Code state (`~/.claude/memory`, `projects/*/memory`, `tasks`, `specs`,
 `plans`, `issue-trackers.conf`) syncs through a **private** GitHub repo
@@ -410,7 +446,8 @@ dotfiles-linux-dev/
 │
 ├── 📁 distro_config/             # Distribution configuration
 │   ├── 📦 install_programs.sh    # Program installation script
-│   ├── 🧰 install_toolchains.sh  # Toolchains installation script
+│   ├── 🧰 install_coding.sh      # Coding environment (languages, editors, AI CLIs)
+│   ├── 🔑 setup_env.sh           # .env bootstrap and ~/.claude/.env derivation
 │   ├── 📥 irpf_download.sh       # Tax software downloader
 │   ├── ⌨️ set_custom_shortcuts.sh # Custom shortcuts configuration
 │   └── 🖥️ ubuntu_workspace.sh    # Ubuntu workspace setup
@@ -418,7 +455,6 @@ dotfiles-linux-dev/
 ├── 📁 code_editors/              # Code editors setup
 │   ├── 🧩 vscode.sh               # VS Code setup
 │   ├── ♻️ vscode_restore.sh       # VS Code restore
-│   ├── 🤖 claude_setup.sh         # Claude Code global settings and plugins
 │   ├── 🐚 bash_profile_snippet.sh # Ensure ~/.bash_profile loads ~/.bashrc
 │   └── ⭐ setup_starship_bash.sh  # Starship prompt + Bash integration
 │
@@ -427,7 +463,14 @@ dotfiles-linux-dev/
 │   ├── 📡 bluetooth_adapter.sh   # Bluetooth setup
 │   ├── ⌨️ setup_keyboard.sh      # Keyboard configuration
 │   ├── 🖱️ mouse.sh               # Mouse settings
-│   └── 📶 tplink_wifi_adapter.sh # WiFi adapter setup
+│   ├── 📶 tplink_wifi_adapter.sh # WiFi adapter setup
+│   └── 🔐 yubikey.sh             # YubiKey software
+│
+├── 📁 ai_clients/                # AI-client configuration (make ai_clients)
+│   ├── 🤖 claude/                # Claude Code: settings, hooks, skills, commands, agents
+│   ├── 🧠 codex/                 # Codex config
+│   ├── 📄 shared/                # Agent-agnostic AGENTS.md for every client
+│   └── 📖 CLAUDE.md              # How the AI-client layer works
 │
 ├── 📁 espanso/                   # Espanso packages
 │   ├── 📦 datetime/              # Date/time shortcuts
@@ -451,10 +494,18 @@ dotfiles-linux-dev/
 │   ├── 🔒 vault.sh               # Secure vault management
 │   └── 📊 storage_hiato.sh       # Storage capacity analysis
 │
-├── 📁 bin/                       # README structure gate (vendored from BlueprintX)
-│   ├── ✅ check_readme_structure.sh # Fails when README.md leaves the house layout
+├── 📁 lib/                       # Shared shell helpers
+│   ├── 🧰 common.sh              # print_status, check_internet, ...
+│   └── ⛓️ run_chain.sh           # The make run target chain
+│
+├── 📁 bin/                       # Repo tools
+│   ├── ✅ check_readme_structure.sh # README structure gate (vendored from BlueprintX)
 │   ├── 🎙️ transcribe.sh          # Local voice-note transcription (ffmpeg + faster-whisper)
+│   ├── 🔀 rename_checkout.sh     # Rename this checkout and fix references to its path
 │   └── 📚 lib/md_structure.sh    # Markdown heading parser the gate sources
+│
+├── 📁 docs/                      # MkDocs site sources
+├── 📁 tests/                     # bats unit suite
 │
 ├── 📁 assets/                    # Committed images
 │   └── 🐧 logo.png               # README logo
@@ -493,6 +544,20 @@ bash bin/check_readme_structure.sh README.md
 `bin/check_readme_structure.sh` and `bin/lib/md_structure.sh` are vendored from
 [BlueprintX](https://github.com/guilhermegor/BlueprintX) (`templates/common/bin/`).
 Never edit them in place: fix the gate in BlueprintX and re-sync.
+### Documentation Site
+
+The docs are a MkDocs Material site versioned with mike (`dev`, alias `latest`),
+single-sourced from this README and the area `CLAUDE.md` files. The site lives at
+https://guilhermegor.github.io/dotfiles-linux-dev/.
+
+```bash
+make docs_serve    # live preview on :8000
+make docs_build    # strict build, same as CI
+make enable_pages  # once, AFTER the first deploy created gh-pages (no-op before)
+```
+
+First-deploy order: merge to `master` → the `docs` workflow creates `gh-pages` →
+run `make enable_pages` to serve Pages from that branch.
 
 <!-- slug: commands -->
 ## Commands
@@ -504,13 +569,28 @@ Run `make help` to see all available commands, or check these common recipes:
 
 ### System Setup
 - `make install_programs` - Install essential programs
-- `make install_toolchains` - Install development toolchains
+- `make setup_env` - Create `.env` from `.env.example` and derive `~/.claude/.env`
+- `make install_coding` - Install the coding environment (languages, editors, databases, AI CLIs)
+- `make rclone_mount` - Enable and start the rclone mount unit written by `install_programs`
+- `make totp_enroll` - Enroll the current user in TOTP 2FA (refuses if already enrolled)
 - `make ubuntu_workspace` - Configure Ubuntu workspace
 - `make set_shortcuts` - Set custom keyboard shortcuts
 - `make irpf_download` - Download Brazilian tax software
 - `make vscode_setup` - Configure VS Code (also pins the editor/terminal divider at 113 px when VS Code is closed; override with `PANEL_DIVIDER_PX`)
 - `make vscode_restore` - Restore VS Code configuration
 - `make install_espanso_packages` - Install Espanso packages
+
+### Shell and Prompt
+- `make bash_profile` - Make login shells load `~/.bashrc`
+- `make starship_setup` - Install Starship with plain-text symbols and Bash integration
+- `make starship_menu` - Interactive Starship / Bash setup menu
+- `make starship_undo_previous` - Roll back the Starship/Bash setup to the previous backup
+- `make starship_undo_original` - Roll back the Starship/Bash setup to the original config
+
+### AI Clients
+- `make ai_clients` - Configure every AI client (interactive menu; see [AI Clients](#ai-clients))
+- `make patch_claudestatus` - Re-apply the claudestatus billing-table patch after an npm update
+- `make lessons_mirror` - Regenerate this repo's `.specs/_lessons/` mirrors from the global stores
 
 ### Hardware Drivers
 - `make setup_all_drivers` - Setup every driver safe on any PC (excludes `setup_wifi`)
@@ -520,6 +600,7 @@ Run `make help` to see all available commands, or check these common recipes:
 - `make setup_keyboard` - Configure keyboard
 - `make setup_mouse` - Configure mouse
 - `make setup_wifi` - Setup TP-Link WiFi adapter
+- `make setup_yubikey` - Install YubiKey software (ykman, pcscd, Authenticator, GPG/SSH, PAM)
 
 ### Storage Management
 - `make storage_setup` - Complete storage setup
@@ -528,6 +609,7 @@ Run `make help` to see all available commands, or check these common recipes:
 - `make format_hard` - Complete drive formatting
 - `make format_neat` - Quick formatting
 - `make vault_setup` - Setup secure vault
+- `make mount_disks` - Auto-mount external drives under `/mnt/auto/`
 - `make storage_analysis` - Storage monitoring
 
 ### OS Management
@@ -537,11 +619,11 @@ Run `make help` to see all available commands, or check these common recipes:
 - `make launch_vm` - Launch virtual machine
 
 ### Batch Operations
-- `make full_setup` - Complete system setup (programs + drivers)
+- `make full_setup` - Complete system setup (programs + coding + VS Code + drivers)
 - `make hardware_setup` - Setup all hardware drivers
 - `make storage_setup` - Complete storage configuration
 - `make vm_setup` - Setup virtual machine environment
-- `make editors_setup` - Setup code editors
+- `make editors_setup` - Setup code editors and AI clients
 
 ### Utilities
 - `make permissions` - Make all scripts executable
@@ -549,6 +631,10 @@ Run `make help` to see all available commands, or check these common recipes:
 - `make list_scripts` - List all available bash scripts
 - `make clean` - Clean temporary files
 - `make test` - Run the bats unit test suite
+- `make git_hooks` - Enable the local git hooks (gitlint, structure gates)
+- `make docs_serve` / `make docs_build` - Serve the docs site locally / strict build as in CI
+- `make enable_pages` - Serve GitHub Pages from `gh-pages` (once, after the first deploy)
+- `make banner` - Print the DOTFILES-DEV ASCII banner
 - `make help` - Show all available commands
 
 <!-- slug: contributing -->
