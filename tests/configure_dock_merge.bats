@@ -208,3 +208,52 @@ PY
     [ "${#declared[@]}" -eq 2 ]
     [[ "${declared[*]}" != *"soundcloud.desktop"* ]]
 }
+
+# --- #1223: Ubuntu 25.10 stock pins and the Ptyxis terminal ------------------
+#
+# A fresh Ubuntu 25.10 dock carries the installer, App Center and Help pins;
+# the merge would keep them forever unless DOCK_UNPINNED names them. The
+# terminal candidates must include Ptyxis, the release's default terminal.
+
+real_dock_unpinned() {
+    sed -n '/local -a DOCK_UNPINNED=(/,/^    )/p' \
+        "$REPO_ROOT/distro_config/ubuntu_workspace.sh" \
+        | grep -oE "'[A-Za-z0-9_.-]+\.desktop'"
+}
+
+@test "the real DOCK_UNPINNED drops Ubuntu's stock installer/store/help pins (#1223)" {
+    local -a real_unpinned
+    mapfile -t real_unpinned < <(real_dock_unpinned)
+
+    local -a declared=("'firefox_firefox.desktop'")
+    local existing_str="['ubuntu-desktop-bootstrap_ubuntu-desktop-bootstrap.desktop', 'firefox_firefox.desktop', 'snap-store_snap-store.desktop', 'org.gnome.Yelp.desktop', 'custom-app.desktop']"
+
+    _merge_dock_favorites declared "$existing_str" real_unpinned
+
+    [ "${#declared[@]}" -eq 2 ]
+    [ "${declared[0]}" = "'firefox_firefox.desktop'" ]
+    [ "${declared[1]}" = "'custom-app.desktop'" ]
+}
+
+@test "configure_dock pins org.gnome.Ptyxis.desktop as the terminal (#1223)" {
+    HOME="$(mktemp -d)"
+    export HOME
+    trap 'rm -rf "$HOME"' RETURN
+    mkdir -p "$HOME/.local/share/applications"
+    : > "$HOME/.local/share/applications/org.gnome.Ptyxis.desktop"
+    export DRY_RUN=1
+
+    gsettings() {
+        case "$1" in
+            list-schemas) echo "org.gnome.shell.extensions.dash-to-dock" ;;
+            get) echo "@as []" ;;
+        esac
+        return 0
+    }
+
+    run configure_dock
+    [ "$status" -eq 0 ]
+    local fav_line
+    fav_line=$(printf '%s\n' "$output" | grep -F "[dry-run] gsettings set org.gnome.shell favorite-apps")
+    [[ "$fav_line" == *"'org.gnome.Ptyxis.desktop'"* ]]
+}
