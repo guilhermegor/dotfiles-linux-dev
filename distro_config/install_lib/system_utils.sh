@@ -11,28 +11,22 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     exit 1
 fi
 
+# shellcheck source=../../lib/gnome_extensions.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/gnome_extensions.sh"
+
 # ============================================================================
 # VITALS GNOME EXTENSION (+ helpers)
 # ============================================================================
 
+VITALS_UUID="Vitals@CoreCoding.com"
+
 install_vitals() {
     print_status "section" "VITALS SYSTEM MONITOR"
 
-    if gnome-extensions list 2>/dev/null | grep -q "Vitals@CoreCoding.com"; then
+    if gnome_extension_installed "$VITALS_UUID"; then
         print_status "info" "Vitals extension already installed"
-
-        if gnome-extensions info "Vitals@CoreCoding.com" 2>/dev/null | grep -q "ENABLED"; then
-            print_status "success" "Vitals extension is already enabled"
-        else
-            print_status "info" "Enabling Vitals extension..."
-            if gnome-extensions enable "Vitals@CoreCoding.com" 2>&1 | tee -a "$LOG_FILE"; then
-                print_status "success" "Vitals extension enabled"
-            else
-                print_status "warning" "Could not enable Vitals extension"
-                print_status "info" "You may need to log out and log back in"
-            fi
-        fi
-        return 0
+        gnome_extension_enable "$VITALS_UUID" "Vitals extension"
+        return
     fi
 
     print_status "info" "Installing Vitals system monitor extension..."
@@ -57,76 +51,17 @@ install_vitals() {
     verify_vitals_installation
 }
 
+# Detects the install by its directory: on Wayland the running shell does not
+# list an extension installed in the same session until the next login.
 verify_vitals_installation() {
     print_status "info" "Verifying Vitals installation..."
 
-    local max_attempts=3
-    local attempt=1
-    local vitals_installed=false
-
-    while [ $attempt -le $max_attempts ]; do
-        print_status "info" "Verification attempt $attempt/$max_attempts..."
-
-        if gnome-extensions list 2>/dev/null | grep -q "Vitals@CoreCoding.com"; then
-            vitals_installed=true
-            print_status "success" "Vitals detected in extension list"
-            break
-        fi
-
-        print_status "info" "Refreshing extension list..."
-
-        if command_exists dbus-send; then
-            dbus-send --session --type=method_call \
-                --dest=org.gnome.Shell \
-                /org/gnome/Shell \
-                org.gnome.Shell.Extensions.ReloadExtensionInfo \
-                string:"Vitals@CoreCoding.com" 2>/dev/null || true
-        fi
-
-        if command_exists gdbus; then
-            gdbus call --session --dest org.gnome.Shell \
-                --object-path /org/gnome/Shell \
-                --method org.gnome.Shell.Extensions.ReloadExtensionInfo \
-                "Vitals@CoreCoding.com" 2>/dev/null || true
-        fi
-
-        sleep 3
-        attempt=$((attempt + 1))
-    done
-
-    if [ "$vitals_installed" = true ]; then
-        print_status "info" "Enabling Vitals extension..."
-
-        if gnome-extensions enable "Vitals@CoreCoding.com" 2>&1 | tee -a "$LOG_FILE"; then
-            print_status "success" "Vitals extension enabled successfully"
-
-            sleep 2
-            if gnome-extensions info "Vitals@CoreCoding.com" 2>/dev/null | grep -q "ENABLED"; then
-                print_status "success" "Vitals extension is active and running"
-            else
-                print_status "warning" "Vitals enabled but may not be active"
-            fi
-        else
-            print_status "warning" "Could not enable Vitals extension automatically"
-            print_status "info" "You may need to enable it manually"
-        fi
-    else
-        print_status "warning" "Vitals installation could not be verified automatically"
-
-        local extensions_dir="$HOME/.local/share/gnome-shell/extensions"
-        local vitals_dir="$extensions_dir/Vitals@CoreCoding.com"
-
-        if [ -d "$vitals_dir" ]; then
-            print_status "info" "Vitals files are present at: $vitals_dir"
-            print_status "info" "The extension will be available after you:"
-            print_status "config" "1. Log out and log back in, OR"
-            print_status "config" "2. Restart GNOME Shell: Alt+F2, type 'r', press Enter"
-        else
-            print_status "error" "Vitals files not found"
-            print_status "info" "You may need to install it manually from extensions.gnome.org"
-        fi
+    if [ "${DRY_RUN:-0}" != "1" ] && ! gnome_extension_installed "$VITALS_UUID"; then
+        print_status "error" "Vitals files not found"
+        print_status "info" "You may need to install it manually from extensions.gnome.org"
         return 1
     fi
+    gnome_extension_enable "$VITALS_UUID" "Vitals extension"
 }
 
 install_vitals_debian() {
@@ -282,27 +217,18 @@ EOF
 # DIM COMPLETED CALENDAR EVENTS (GNOME EXTENSION)
 # ============================================================================
 
+DIM_CALENDAR_UUID="dim-completed-calendar-events@marcinjahn.com"
+
 install_dim_calendar_events() {
     print_status "section" "DIM COMPLETED CALENDAR EVENTS"
 
-    local EXT_UUID="dim-completed-calendar-events@marcinjahn.com"
+    local EXT_UUID="$DIM_CALENDAR_UUID"
     local EXT_PK=5979
 
-    if gnome-extensions list 2>/dev/null | grep -q "$EXT_UUID"; then
+    if gnome_extension_installed "$EXT_UUID"; then
         print_status "info" "Dim Completed Calendar Events already installed"
-
-        if gnome-extensions info "$EXT_UUID" 2>/dev/null | grep -q "ENABLED"; then
-            print_status "success" "Dim Completed Calendar Events is already enabled"
-        else
-            print_status "info" "Enabling Dim Completed Calendar Events..."
-            if gnome-extensions enable "$EXT_UUID" 2>&1 | tee -a "$LOG_FILE"; then
-                print_status "success" "Dim Completed Calendar Events enabled"
-            else
-                print_status "warning" "Could not enable extension"
-                print_status "info" "You may need to log out and log back in"
-            fi
-        fi
-        return 0
+        gnome_extension_enable "$EXT_UUID" "Dim Completed Calendar Events"
+        return
     fi
 
     print_status "info" "Installing Dim Completed Calendar Events extension..."
@@ -387,70 +313,17 @@ install_dim_calendar_events() {
     verify_dim_calendar_events
 }
 
+# Detects the install by its directory: on Wayland the running shell does not
+# list an extension installed in the same session until the next login.
 verify_dim_calendar_events() {
     print_status "info" "Verifying Dim Completed Calendar Events installation..."
 
-    local EXT_UUID="dim-completed-calendar-events@marcinjahn.com"
-    local max_attempts=3
-    local attempt=1
-    local ext_installed=false
-
-    while [ $attempt -le $max_attempts ]; do
-        print_status "info" "Verification attempt $attempt/$max_attempts..."
-
-        if gnome-extensions list 2>/dev/null | grep -q "$EXT_UUID"; then
-            ext_installed=true
-            print_status "success" "Extension detected in extension list"
-            break
-        fi
-
-        print_status "info" "Refreshing extension list..."
-        if command_exists dbus-send; then
-            dbus-send --session --type=method_call \
-                --dest=org.gnome.Shell \
-                /org/gnome/Shell \
-                org.gnome.Shell.Extensions.ReloadExtensionInfo \
-                string:"$EXT_UUID" 2>/dev/null || true
-        fi
-        if command_exists gdbus; then
-            gdbus call --session --dest org.gnome.Shell \
-                --object-path /org/gnome/Shell \
-                --method org.gnome.Shell.Extensions.ReloadExtensionInfo \
-                "$EXT_UUID" 2>/dev/null || true
-        fi
-
-        sleep 3
-        attempt=$((attempt + 1))
-    done
-
-    if [ "$ext_installed" = true ]; then
-        print_status "info" "Enabling extension..."
-        if gnome-extensions enable "$EXT_UUID" 2>&1 | tee -a "$LOG_FILE"; then
-            print_status "success" "Extension enabled successfully"
-            sleep 2
-            if gnome-extensions info "$EXT_UUID" 2>/dev/null | grep -q "ENABLED"; then
-                print_status "success" "Extension is active and running"
-            else
-                print_status "warning" "Extension enabled but may not be active until next login"
-            fi
-        else
-            print_status "warning" "Could not enable extension automatically"
-            print_status "info" "You may need to enable it manually via Extensions app"
-        fi
-    else
-        print_status "warning" "Installation could not be verified automatically"
-        local ext_dir="$HOME/.local/share/gnome-shell/extensions/$EXT_UUID"
-        if [ -d "$ext_dir" ]; then
-            print_status "info" "Extension files are present at: $ext_dir"
-            print_status "info" "The extension will be available after you:"
-            print_status "config" "1. Log out and log back in, OR"
-            print_status "config" "2. Restart GNOME Shell: Alt+F2, type 'r', press Enter"
-        else
-            print_status "error" "Extension files not found"
-            print_status "info" "Install manually from: https://extensions.gnome.org/extension/5979/"
-        fi
+    if [ "${DRY_RUN:-0}" != "1" ] && ! gnome_extension_installed "$DIM_CALENDAR_UUID"; then
+        print_status "error" "Extension files not found"
+        print_status "info" "Install manually from: https://extensions.gnome.org/extension/5979/"
         return 1
     fi
+    gnome_extension_enable "$DIM_CALENDAR_UUID" "Dim Completed Calendar Events"
 }
 
 uninstall_dim_calendar_events() {
@@ -615,14 +488,14 @@ configure_gsconnect() {
         package_landed "$pkg" || install_package "$pkg" || return 1
     done
 
-    if [ "${DRY_RUN:-0}" != "1" ] && ! gnome-extensions list | grep -q gsconnect; then
-        print_status "warning" "GSConnect installed but not visible to GNOME Shell yet — log out and back in, then re-run"
+    # The package lands the files; the running shell may not list them until the next login.
+    if [ "${DRY_RUN:-0}" != "1" ] && ! gnome_extension_installed gsconnect@andyholmes.github.io; then
+        print_status "error" "GSConnect package installed but its extension files are missing; reinstall gnome-shell-extension-gsconnect"
         return 1
     fi
 
     print_status "info" "Enabling GSConnect..."
-    run_or_echo gnome-extensions enable gsconnect@andyholmes.github.io || return 1
-    print_status "success" "GSConnect enabled"
+    gnome_extension_enable gsconnect@andyholmes.github.io "GSConnect"
 }
 
 # ============================================================================
@@ -1454,13 +1327,11 @@ install_claudestatus_bar() {
     run_or_echo rm -rf "$ext_dir" || return 1
     run_or_echo cp -a "$src/claudestatus_bar/gnome-extension" "$ext_dir" || return 1
 
-    if gnome-extensions info "$CLAUDESTATUS_BAR_UUID" 2>/dev/null | grep -q "ENABLED"; then
-        print_status "success" "claudestatus top-bar already enabled; files refreshed."
-    else
-        run_or_echo gnome-extensions enable "$CLAUDESTATUS_BAR_UUID" \
-            || print_status "info" "Enable it after the restart: gnome-extensions enable $CLAUDESTATUS_BAR_UUID"
+    gnome_extension_enable "$CLAUDESTATUS_BAR_UUID" "claudestatus top-bar" || return 1
+    # A shell that already runs the old copy needs a restart to load the refreshed files.
+    if [ "${DRY_RUN:-0}" != "1" ] && gnome_extension_known_to_shell "$CLAUDESTATUS_BAR_UUID"; then
+        print_status "config" "Restart GNOME Shell to load the refreshed files: Alt+F2, 'r', Enter (X11) or log out and in (Wayland)."
     fi
-    print_status "config" "Restart GNOME Shell to load it: Alt+F2, 'r', Enter (X11) or log out and in (Wayland)."
 }
 
 uninstall_claudestatus_bar() {

@@ -41,6 +41,8 @@
 _uw_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../lib/common.sh
 source "$_uw_script_dir/../lib/common.sh"
+# shellcheck source=../lib/gnome_extensions.sh
+source "$_uw_script_dir/../lib/gnome_extensions.sh"
 
 # ----------------------------------------------------------------------------
 # Populate INSTALL_REGISTRY from install_lib + install_coding_lib.
@@ -1677,30 +1679,16 @@ EOF
 configure_vitals() {
     print_status "info" "Configuring Vitals system monitor..."
     
-    # First check if Vitals extension is installed
-    local vitals_installed=false
-    
-    # Check for Vitals extension in different locations
-    if [ -d "$HOME/.local/share/gnome-shell/extensions/vitals@CoreCoding.com" ] || \
-       [ -d "/usr/share/gnome-shell/extensions/vitals@CoreCoding.com" ]; then
-        vitals_installed=true
-    fi
-    
-    # Also check via extensions list
-    if command -v gnome-extensions &> /dev/null; then
-        if gnome-extensions list 2>/dev/null | grep -q "vitals@CoreCoding.com"; then
-            vitals_installed=true
-        fi
-    fi
-    
-    if [ "$vitals_installed" = false ]; then
+    # Detected by its directory: on Wayland the shell lists it only after the next login.
+    if ! gnome_extension_installed "Vitals@CoreCoding.com"; then
         print_status "warning" "Vitals extension is not installed"
         print_status "info" "You can install it from: https://extensions.gnome.org/extension/1460/vitals/"
-        print_status "info" "Or run: gnome-extensions install vitals@CoreCoding.com"
+        print_status "info" "Or run: make install_programs (select Vitals System Monitor)"
         return 1
     fi
     
     print_status "success" "Vitals extension found, configuring..."
+    gnome_extension_enable "Vitals@CoreCoding.com" "Vitals extension" || return 1
     
     # ==================== GENERAL SETTINGS ====================
     print_status "config" "Setting general preferences..."
@@ -1807,55 +1795,21 @@ configure_vitals() {
     print_status "success" "Vitals configuration complete!"
     print_status "config" "  Update interval: $refresh_time seconds"
     print_status "config" "  Sensor order: $sensors_order"
-    
-    # Restart GNOME Shell to apply changes
-    print_status "info" "Restarting GNOME Shell to apply Vitals changes..."
-    
-    if command -v busctl &> /dev/null; then
-        busctl --user call org.gnome.Shell /org/gnome/Shell org.gnome.Shell Eval s 'Meta.restart("Restarting GNOME Shell for Vitals...")'
-        print_status "success" "GNOME Shell restart initiated"
-        print_status "info" "Please wait a few seconds for the restart to complete"
-    else
-        print_status "warning" "Could not restart GNOME Shell automatically"
-        print_status "info" "Please log out and log back in to see Vitals changes"
-    fi
 }
 
 configure_dim_calendar_events() {
     print_status "info" "Configuring Dim Completed Calendar Events..."
 
     local EXT_UUID="dim-completed-calendar-events@marcinjahn.com"
-    local ext_installed=false
 
-    if [ -d "$HOME/.local/share/gnome-shell/extensions/$EXT_UUID" ] || \
-       [ -d "/usr/share/gnome-shell/extensions/$EXT_UUID" ]; then
-        ext_installed=true
-    fi
-
-    if command -v gnome-extensions &> /dev/null; then
-        if gnome-extensions list 2>/dev/null | grep -q "$EXT_UUID"; then
-            ext_installed=true
-        fi
-    fi
-
-    if [ "$ext_installed" = false ]; then
+    if ! gnome_extension_installed "$EXT_UUID"; then
         print_status "warning" "Dim Completed Calendar Events not installed"
         print_status "info" "Install it from: https://extensions.gnome.org/extension/5979/"
         print_status "info" "Or run: make install_programs (select Calendar Events Enhancement)"
         return 1
     fi
 
-    print_status "success" "Dim Completed Calendar Events found"
-
-    # Ensure the extension is enabled
-    if command -v gnome-extensions &> /dev/null; then
-        if ! gnome-extensions info "$EXT_UUID" 2>/dev/null | grep -q "ENABLED"; then
-            print_status "info" "Enabling Dim Completed Calendar Events..."
-            run_or_echo gnome-extensions enable "$EXT_UUID" 2>/dev/null || true
-        fi
-    fi
-
-    print_status "success" "Calendar events extension configured"
+    gnome_extension_enable "$EXT_UUID" "Dim Completed Calendar Events" || return 1
     print_status "info" "Past events will appear dimmed, ongoing events highlighted"
     print_status "info" "Click the clock in the top bar to see your schedule"
 }

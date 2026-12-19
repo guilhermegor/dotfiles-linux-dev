@@ -81,6 +81,7 @@ _fake_install_that_fails() {
 @test "configure_gsconnect returns non-zero when the extension is not found" {
     gnome-extensions() { echo ""; }
     export -f gnome-extensions
+    export GNOME_EXTENSIONS_SYSTEM_DIR="$HOME/no-system-extensions"
     run configure_gsconnect
     [ "$status" -ne 0 ]
 }

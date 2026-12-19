@@ -25,7 +25,16 @@ echo "gnome-extensions $*" >> "$CALLS"
 [ "$1" = list ] && printf '%s\n' "${EXT_LIST:-}"
 exit 0
 STUB
+    # gsettings keeps keys under $TMP: the real dconf is never touched.
+    cat > "$TMP/bin/gsettings" <<'STUB'
+#!/bin/bash
+echo "gsettings $*" >> "$CALLS"
+[ "$1" = get ] && echo "@as []"
+exit 0
+STUB
     chmod +x "$TMP/bin/"*
+    export GNOME_EXTENSIONS_USER_DIR="$TMP/user-ext" GNOME_EXTENSIONS_SYSTEM_DIR="$TMP/system-ext"
+    mkdir -p "$GNOME_EXTENSIONS_USER_DIR" "$GNOME_EXTENSIONS_SYSTEM_DIR/gsconnect@andyholmes.github.io"
     export PATH="$TMP/bin:$PATH"
 
     # shellcheck source=../distro_config/install_lib/_common.sh
@@ -71,10 +80,19 @@ refute_call() {
     refute_call 'gnome-extensions enable'
 }
 
-@test "warns and fails when the extension is not visible to GNOME Shell yet" {
+@test "not yet visible to GNOME Shell: enabled through gsettings, success plus a log-out note" {
+    EXT_LIST="" run configure_gsconnect
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Log out and back in"* ]]
+    grep -q "gsettings set org.gnome.shell enabled-extensions \['gsconnect@andyholmes.github.io'\]" "$CALLS"
+    refute_call 'gnome-extensions enable'
+}
+
+@test "fails without enabling when the package landed but the extension files are missing" {
+    rmdir "$GNOME_EXTENSIONS_SYSTEM_DIR/gsconnect@andyholmes.github.io"
     EXT_LIST="" run configure_gsconnect
     [ "$status" -ne 0 ]
-    [[ "$output" == *"log out"* ]]
+    refute_call 'gsettings set'
     refute_call 'gnome-extensions enable'
 }
 
