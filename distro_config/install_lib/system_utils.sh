@@ -946,6 +946,22 @@ verify_openlogi() {
 # install_4k_video_downloader lives in media.sh; it'll be available at call time
 # because all install_lib/*.sh are sourced before any install runs.
 
+# copy-path (#1262) and the espanso ssh helpers copy with wl-copy on Wayland and xclip on X11.
+# Both are installed, because the session type is only known at login. Idempotent: a package
+# already in the database is left alone.
+_install_clipboard_tools() {
+    local tool
+    for tool in wl-clipboard xclip; do
+        if package_landed "$tool"; then
+            print_status "info" "$tool already installed"
+        else
+            print_status "info" "Installing $tool..."
+            install_package "$tool" "$tool" "$tool" "$tool" \
+                || print_status "warning" "$tool installation failed (copy-path needs it)"
+        fi
+    done
+}
+
 install_utilities() {
     print_status "section" "SYSTEM UTILITIES"
 
@@ -972,6 +988,8 @@ install_utilities() {
             install_package "$display" "$debian" "$fedora" "$arch" || print_status "warning" "$display installation failed"
         fi
     done
+
+    _install_clipboard_tools
 
     install_4k_video_downloader || print_status "warning" "4K Video Downloader Plus installation failed — continuing with system utilities"
 

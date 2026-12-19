@@ -936,7 +936,12 @@ install_flutter() {
     install_package "curl" "curl" "curl" "curl"
     install_package "git" "git" "git" "git"
     install_package "unzip" "unzip" "unzip" "unzip"
-    install_package "xz-utils" "xz" "xz" "xz"
+    # install_package reuses the Debian name on zypper, and openSUSE calls the package "xz".
+    if [ "$PACKAGE_MANAGER" = "zypper" ]; then
+        install_package "xz" "xz" "xz" "xz"
+    else
+        install_package "xz-utils" "xz-utils" "xz" "xz"
+    fi
     install_package "zip" "zip" "zip" "zip"
     install_package "libglu1-mesa" "libglu1-mesa" "mesa-libGLU" "glu"
 

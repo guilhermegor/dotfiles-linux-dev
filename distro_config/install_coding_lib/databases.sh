@@ -45,6 +45,20 @@ _create_adminpack() {
     fi
 }
 
+# _install_postgres_server SERVER_PKG [PKG...] — install, then succeed only when SERVER_PKG
+# (always the first argument) is in the package database. The manager's exit code alone lies in
+# both directions (#632), so the database has the last word, as for pgAdmin4 and DBeaver (#1253).
+_install_postgres_server() {
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        $INSTALL_CMD "$@"
+        return 0
+    fi
+    if ! install_packages_verified "$@" || ! package_landed "$1"; then
+        print_status "error" "PostgreSQL was not installed ($1 is missing)"
+        return 1
+    fi
+}
+
 install_postgresql() {
     print_status "section" "POSTGRESQL"
 
@@ -70,11 +84,11 @@ install_postgresql() {
 
             print_status "info" "Installing PostgreSQL..."
             sudo apt update
-            $INSTALL_CMD postgresql postgresql-contrib
+            _install_postgres_server postgresql postgresql-contrib || return 1
             ;;
         dnf|yum)
             print_status "info" "Installing PostgreSQL..."
-            $INSTALL_CMD postgresql-server postgresql-contrib
+            _install_postgres_server postgresql-server postgresql-contrib || return 1
 
             if [ ! -d "/var/lib/pgsql/data/base" ]; then
                 print_status "info" "Initializing PostgreSQL database..."
@@ -86,7 +100,7 @@ install_postgresql() {
             ;;
         pacman)
             print_status "info" "Installing PostgreSQL..."
-            $INSTALL_CMD postgresql
+            _install_postgres_server postgresql || return 1
 
             if [ ! -d "/var/lib/postgres/data" ]; then
                 print_status "info" "Initializing PostgreSQL database..."
@@ -98,7 +112,7 @@ install_postgresql() {
             ;;
         zypper)
             print_status "info" "Installing PostgreSQL..."
-            $INSTALL_CMD postgresql-server postgresql-contrib
+            _install_postgres_server postgresql-server postgresql-contrib || return 1
 
             run_or_echo sudo systemctl enable postgresql
             run_or_echo sudo systemctl start postgresql
