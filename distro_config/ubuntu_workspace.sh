@@ -1673,9 +1673,31 @@ EOF
     print_status "info" "Application organization complete"
 }
 
+# Directory holding the Vitals schema: the extension ships it, the global
+# schema dir does not, so plain `gsettings` cannot see it (#1300).
+_vitals_schema_dir() {
+    local dir
+    for dir in "$(_gnome_ext_user_dir)" "$(_gnome_ext_system_dir)"; do
+        if [ -f "$dir/Vitals@CoreCoding.com/schemas/gschemas.compiled" ]; then
+            printf '%s\n' "$dir/Vitals@CoreCoding.com/schemas"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Write one Vitals key and read it back; fails when the value did not stick.
+_vitals_set() {
+    local key="$1" value="$2" live
+    run_or_echo gsettings --schemadir "$_VITALS_DIR" set org.gnome.shell.extensions.vitals "$key" "$value" || return 1
+    [ "${DRY_RUN:-0}" = "1" ] && return 0
+    live=$(gsettings --schemadir "$_VITALS_DIR" get org.gnome.shell.extensions.vitals "$key") || return 1
+    [ "$live" = "$value" ]
+}
+
 configure_vitals() {
     print_status "info" "Configuring Vitals system monitor..."
-    
+
     # Detected by its directory: on Wayland the shell lists it only after the next login.
     if ! gnome_extension_installed "Vitals@CoreCoding.com"; then
         print_status "warning" "Vitals extension is not installed"
@@ -1683,115 +1705,54 @@ configure_vitals() {
         print_status "info" "Or run: make install_programs (select Vitals System Monitor)"
         return 1
     fi
-    
+
     print_status "success" "Vitals extension found, configuring..."
     gnome_extension_enable "Vitals@CoreCoding.com" "Vitals extension" || return 1
-    
-    # ==================== GENERAL SETTINGS ====================
-    print_status "config" "Setting general preferences..."
-    
-    # Seconds between updates: 60
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals refresh-time 60
-    
-    # Position in panel: Left
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals position 0
-    
-    # Use greater precision
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals use-custom-decimals true
-    
-    # Alphabetize sensors
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals alphabetical true
-    
-    # Hide zero values
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals hide-zeros true
-    
-    # Use fixed widths
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals fixed-widths false
-    
-    # Hide icons in top bar
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals hide-icons true
-    
-    # Menu always centered
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals center-values true
-    
-    # Icon style: Original
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals icons-type 0
-    
-    # ==================== SENSORS ====================
-    print_status "config" "Configuring sensors..."
-    
-    # Enable all sensors
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-temperature true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-voltage true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-fan true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-memory true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-processor true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-system true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-network true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-storage true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-battery true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-graphics true
-    
-    # ==================== ADDITIONAL CONFIGURATION ====================
-    print_status "config" "Setting additional Vitals preferences..."
-    
-    # Set temperature unit to Celsius
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals temperature-unit 0
-    
-    # Set network unit to KB/s
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals network-unit 1
-    
-    # Set storage unit to GB
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals storage-unit 2
-    
-    # Show storage in used/total format
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals storage-style 1
-    
-    # Show memory in percentage
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals memory-style 0
-    
-    # Show CPU in percentage
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals processor-style 0
-    
-    # Show battery in watts
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals battery-style 2
-    
-    # Show GPU in percentage
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals graphics-style 0
-    
-    # Show fan in RPM
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals fan-style 0
-    
-    # Show voltage in volts
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals voltage-style 0
-    
-    # ==================== SENSOR ORDER ====================
-    print_status "config" "Setting sensor order..."
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals order "['temperature','voltage','fan','memory','processor','system','network','storage','battery','graphics']"
-    
-    # ==================== HOT SENSORS ====================
-    print_status "config" "Configuring hot sensors (thresholds)..."
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals temperature-warning 80
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals temperature-critical 90
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals memory-warning 90
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals processor-warning 90
-    
-    # ==================== DISPLAY OPTIONS ====================
-    print_status "config" "Setting display options..."
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals show-in-panel true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals compact true
-    run_or_echo gsettings set org.gnome.shell.extensions.vitals decoration false
-    
-    # ==================== VERIFY CONFIGURATION ====================
-    print_status "info" "Verifying Vitals configuration..."
-    local refresh_time
-    refresh_time=$(gsettings get org.gnome.shell.extensions.vitals refresh-time)
-    local sensors_order
-    sensors_order=$(gsettings get org.gnome.shell.extensions.vitals order)
-    
+
+    _VITALS_DIR=$(_vitals_schema_dir) || {
+        print_status "warning" "Vitals schema directory not found; settings not applied"
+        return 1
+    }
+
+    # key=value pairs; every key exists in the extension's own schema.
+    local -a settings=(
+        "update-time=60"
+        "position-in-panel=0"
+        "use-higher-precision=true"
+        "alphabetize=true"
+        "hide-zeros=true"
+        "fixed-widths=false"
+        "hide-icons=true"
+        "menu-centered=true"
+        "icon-style=0"
+        "unit=0"
+        "show-temperature=true"
+        "show-voltage=true"
+        "show-fan=true"
+        "show-memory=true"
+        "show-processor=true"
+        "show-system=true"
+        "show-network=true"
+        "show-storage=true"
+        "show-battery=true"
+        "show-gpu=true"
+    )
+    local pair failed=0
+    print_status "config" "Setting Vitals preferences..."
+    for pair in "${settings[@]}"; do
+        _vitals_set "${pair%%=*}" "${pair#*=}" || {
+            print_status "warning" "Vitals key '${pair%%=*}' was not applied"
+            failed=1
+        }
+    done
+
+    if [ "$failed" -ne 0 ]; then
+        print_status "warning" "Vitals configuration incomplete"
+        return 1
+    fi
+
     print_status "success" "Vitals configuration complete!"
-    print_status "config" "  Update interval: $refresh_time seconds"
-    print_status "config" "  Sensor order: $sensors_order"
+    print_status "config" "  Update interval: 60 seconds"
 }
 
 configure_dim_calendar_events() {
@@ -1856,7 +1817,7 @@ main() {
     configure_power_settings
     organize_app_folders
     install_app_folder_watcher || print_status "warning" "App-folder watcher skipped; continuing"
-    configure_vitals
+    configure_vitals || print_status "warning" "Vitals not configured; continuing"
     configure_dim_calendar_events
 
     echo -e "${MAGENTA}========================================${NC}"
