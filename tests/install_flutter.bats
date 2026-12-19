@@ -270,6 +270,42 @@ STUB
     grep -qxF "zip" "$INSTALL_LOG"
 }
 
+@test "install_flutter asks apt for xz-utils, not the nonexistent xz" {
+    _seed_installed_flutter_sdk
+    _write_fvm_stub
+
+    run install_flutter
+
+    [ "$status" -eq 0 ]
+    grep -qxF "xz-utils" "$INSTALL_LOG"
+    run grep -qxF "xz" "$INSTALL_LOG"
+    [ "$status" -ne 0 ]
+}
+
+@test "install_flutter asks zypper for xz, which is what openSUSE calls it" {
+    _seed_installed_flutter_sdk
+    _write_fvm_stub
+    PACKAGE_MANAGER="zypper"
+
+    run install_flutter
+
+    [ "$status" -eq 0 ]
+    grep -qxF "xz" "$INSTALL_LOG"
+    run grep -qxF "xz-utils" "$INSTALL_LOG"
+    [ "$status" -ne 0 ]
+}
+
+@test "install_flutter asks dnf for xz" {
+    _seed_installed_flutter_sdk
+    _write_fvm_stub
+    PACKAGE_MANAGER="dnf"
+
+    run install_flutter
+
+    [ "$status" -eq 0 ]
+    grep -qxF "xz" "$INSTALL_LOG"
+}
+
 # --- idempotent PATH append --------------------------------------------------
 
 @test "install_flutter appends the Flutter bin dir to ~/.bashrc only once" {

@@ -195,3 +195,39 @@ teardown() {
     [ "$status" -eq 0 ]
     [ ! -s "$TMP/sudo.log" ]
 }
+
+# --- install_postgresql (#1275) ---------------------------------------------------------------
+
+_pg_setup() {
+    command_exists() { [ "$1" != psql ] && command -v "$1" &>/dev/null; }
+    _create_adminpack() { :; }
+    INSTALL_CMD="sudo apt-get install -y"
+}
+
+@test "postgresql: success only when the server package is installed afterwards" {
+    _pg_setup
+    run install_postgresql
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"PostgreSQL installed"* ]]
+}
+
+@test "postgresql: a failed install is not reported as success" {
+    _pg_setup
+    INSTALL_LANDS=0 INSTALL_RC=100 run install_postgresql
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"PostgreSQL was not installed"* ]]
+    [[ "$output" != *"PostgreSQL installed"* ]]
+}
+
+@test "postgresql: exit 0 without the package is not success either" {
+    _pg_setup
+    INSTALL_LANDS=0 run install_postgresql
+    [ "$status" -ne 0 ]
+    [[ "$output" != *"PostgreSQL installed"* ]]
+}
+
+@test "postgresql: a failed step reaches the failure summary" {
+    _pg_setup
+    INSTALL_LANDS=0 INSTALL_RC=100 run_install install_postgresql PostgreSQL
+    [ "${INSTALL_FAILURES[*]}" = PostgreSQL ]
+}

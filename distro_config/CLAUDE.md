@@ -81,6 +81,15 @@ release it uses the first reachable entry of `PGADMIN_UBUNTU_SUITES` / `PGADMIN_
 writes nothing and fails. The source is rewritten on every run, which repairs a dead one (#1253,
 `tests/install_databases.bats`).
 
+### PostgreSQL and the clipboard tools (#1275)
+
+`install_postgresql` installs through `_install_postgres_server SERVER_PKG [PKG...]`, which returns
+0 only when `SERVER_PKG` is in the package database afterwards (`tests/install_databases.bats`).
+`install_utilities` calls `_install_clipboard_tools`, which installs `wl-clipboard` (Wayland) and
+`xclip` (X11) for `copy-path` unless `package_landed` already lists them
+(`tests/install_clipboard_tools.bats`). `install_flutter` passes `xz-utils` to apt and `xz` to
+zypper, because `install_package` reuses the Debian name on zypper (`tests/install_flutter.bats`).
+
 ### Registry validation
 
 Before any install runs, `validate_registry` (from `_common.sh`) checks that every function named in `INSTALL_REGISTRY` is actually defined. A typo or a missing source file fails loudly at startup, not mid-run.
