@@ -621,5 +621,5 @@ INSTALL_REGISTRY+=(
     "install_figma:Figma (via figma-linux snap, unofficial):Design:figma-linux_figma-linux.desktop"
     "install_mousam:Mousam Weather App:Utilitarios:io.github.amit9838.mousam.desktop"
     "install_mailviewer:MailViewer (.eml/.msg viewer):Utilitarios:io.github.alescdb.mailviewer.desktop"
-    "install_espanso:Espanso (Text Expander)::"
+    "install_espanso:Espanso (Text Expander):Utilitarios:espanso.desktop"
 )

@@ -611,20 +611,63 @@ install_fastfetch() {
     fi
 }
 
+FLAMESHOT_PORTAL_APP_ID="org.flameshot.Flameshot"
+
+_flameshot_portal_needed() {
+    [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || return 1
+    case "${XDG_CURRENT_DESKTOP:-}" in
+        *GNOME*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+_flameshot_portal_granted() {
+    flatpak permissions screenshot 2>/dev/null \
+        | awk -v app="$FLAMESHOT_PORTAL_APP_ID" \
+            '$1 == "screenshot" && $2 == "screenshot" && $3 == app && $4 == "yes" { found = 1 }
+             END { exit !found }'
+}
+
+grant_flameshot_portal_permission() {
+    _flameshot_portal_needed || return 0
+
+    local manual="flatpak permission-set screenshot screenshot $FLAMESHOT_PORTAL_APP_ID yes"
+
+    if ! command_exists flatpak; then
+        print_status "warning" "flatpak not found; grant Flameshot screenshot access manually: $manual"
+        return 0
+    fi
+
+    if _flameshot_portal_granted; then
+        print_status "info" "Flameshot screenshot portal permission already granted"
+        return 0
+    fi
+
+    flatpak permission-set screenshot screenshot "$FLAMESHOT_PORTAL_APP_ID" yes >/dev/null 2>&1
+
+    if _flameshot_portal_granted; then
+        print_status "success" "Granted Flameshot the GNOME screenshot portal permission"
+    else
+        print_status "warning" "Could not grant the portal permission; run manually: $manual"
+    fi
+    return 0
+}
+
 install_flameshot() {
     print_status "section" "FLAMESHOT SCREENSHOT TOOL"
 
     if command_exists flameshot; then
         print_status "info" "Flameshot already installed"
-        return 0
+    else
+        print_status "info" "Installing Flameshot..."
+        install_package "flameshot" "flameshot" "flameshot" "flameshot"
+
+        print_status "success" "Flameshot installed"
+        print_status "info" "Usage: flameshot gui (for interactive screenshot tool)"
+        print_status "info" "You can set up keyboard shortcuts for quick access"
     fi
 
-    print_status "info" "Installing Flameshot..."
-    install_package "flameshot" "flameshot" "flameshot" "flameshot"
-
-    print_status "success" "Flameshot installed"
-    print_status "info" "Usage: flameshot gui (for interactive screenshot tool)"
-    print_status "info" "You can set up keyboard shortcuts for quick access"
+    grant_flameshot_portal_permission
 }
 
 install_rofi() {

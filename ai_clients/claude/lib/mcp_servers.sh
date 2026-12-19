@@ -111,22 +111,43 @@ _install_tavily() {
     local tavily_key
     tavily_key=$(grep -E '^TAVILY_API_KEY=' "$env_file" | head -1 | cut -d'=' -f2-)
 
-    if [ -z "$tavily_key" ]; then
-        print_status "warning" "TAVILY_API_KEY not found in .env — skipping tavily"
+    if ! _mcp_key_usable "$tavily_key"; then
+        print_status "warning" "TAVILY_API_KEY missing or still the placeholder in .env — skipping tavily"
         return 0
     fi
 
-    if claude mcp list 2>/dev/null | grep -q '^tavily'; then
-        print_status "info" "tavily MCP already registered — skipping"
-        return 0
-    fi
-
-    claude mcp add --scope user \
+    _sync_keyed_mcp tavily "$tavily_key" \
         --transport http \
         tavily \
         "https://mcp.tavily.com/mcp/?tavilyApiKey=${tavily_key}"
+}
 
-    print_status "success" "tavily MCP registered (HTTP transport, user scope)"
+# True when the value is a real key: not empty and not the .env.example
+# placeholder.
+_mcp_key_usable() {
+    [ -n "$1" ] && [ "$1" != "KEY-GOES-HERE" ]
+}
+
+# Registers a keyed server, or re-registers it when the stored config no
+# longer carries the key from .env. Usage: name key <claude mcp add args...>.
+# The key is only ever compared (grep -q), never printed.
+_sync_keyed_mcp() {
+    local name="$1" key="$2"
+    shift 2
+
+    if mcp_registered "$name"; then
+        if claude mcp get "$name" 2>/dev/null | grep -qF -- "$key"; then
+            print_status "info" "$name MCP already registered with the current key — skipping"
+            return 0
+        fi
+        claude mcp remove --scope user "$name" >/dev/null 2>&1
+        claude mcp add --scope user "$@" >/dev/null 2>&1
+        print_status "success" "$name MCP re-registered with the key from .env (user scope)"
+        return 0
+    fi
+
+    claude mcp add --scope user "$@" >/dev/null 2>&1
+    print_status "success" "$name MCP registered (user scope)"
 }
 
 mcp_registered() {
@@ -287,21 +308,14 @@ _install_context7() {
     local context7_key
     context7_key=$(grep -E '^CONTEXT7_API_KEY=' "$env_file" | head -1 | cut -d'=' -f2-)
 
-    if [ -z "$context7_key" ]; then
-        print_status "warning" "CONTEXT7_API_KEY not found in .env — skipping context7"
+    if ! _mcp_key_usable "$context7_key"; then
+        print_status "warning" "CONTEXT7_API_KEY missing or still the placeholder in .env — skipping context7"
         return 0
     fi
 
-    if claude mcp list 2>/dev/null | grep -q '^context7'; then
-        print_status "info" "context7 MCP already registered — skipping"
-        return 0
-    fi
-
-    claude mcp add --scope user \
+    _sync_keyed_mcp context7 "$context7_key" \
         --transport http \
         context7 \
         https://mcp.context7.com/mcp \
         --header "CONTEXT7_API_KEY: $context7_key"
-
-    print_status "success" "context7 MCP registered (HTTP transport, user scope)"
 }
