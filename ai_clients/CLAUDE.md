@@ -1295,6 +1295,7 @@ make ai_clients        # interactive menu (choose steps individually)
 ./ai_clients/claude/main.sh slash_commands   # install only commands
 ./ai_clients/claude/main.sh skills           # install only skills
 ./ai_clients/claude/main.sh agents           # install only agents
+./ai_clients/claude/main.sh statusline       # claude-hud statusLine only
 ./ai_clients/claude/main.sh all              # install everything
 ```
 
@@ -1318,6 +1319,27 @@ when `HEAD..@{upstream}` is non-empty: a deploy from a stale `master` once rewro
 2. Source it in `ai_clients/claude/main.sh`
 3. Add `"key|Label"` to the `STEPS` array
 4. Add a `case` branch in `dispatch_step()`
+
+⚠️ **`STEPS` order is execution order** for menu `a` and `./main.sh all` (both
+call `run_all_steps`). A step that needs another step's output must sit after
+it. `tests/claude_statusline_order.bats` sources `main.sh` (the trailing
+`BASH_SOURCE` guard keeps `main` from running) and runs the real registry.
+
+### claude-hud `statusLine` (dotfiles-linux-dev#1234)
+
+The `statusLine` key (claude-hud: 5-hour session and weekly quota bars) needs
+the claude-hud plugin cache, and that cache is created by the `plugins` step.
+`settings` (step 1) used to be the only writer, so a fresh machine's first full
+run always skipped the status line. Now:
+
+- `settings` merges the base config, then calls `configure_statusline` only if
+  the cache already exists (otherwise an info line, no warning).
+- `statusline`, right after `plugins`, calls `configure_statusline`
+  (`lib/settings.sh`). It warns when the cache is still missing, which means
+  the claude-hud install in `plugins` failed.
+- Every step still runs alone: `./ai_clients/claude/main.sh statusline`.
+  The base merge never removes `statusLine`, because the source
+  `settings.json` does not define it.
 
 ## README layout (BlueprintX `toolkit` archetype, dotfiles-linux-dev#828)
 
