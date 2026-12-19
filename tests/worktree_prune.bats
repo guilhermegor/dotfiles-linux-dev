@@ -421,6 +421,15 @@ dead_pid() {
     [ ! -d "$BATS_TEST_TMPDIR/wt-b1" ]
 }
 
+@test "a lock whose reason only embeds pid inside another word is kept" {
+    make_branch b1 f1.txt
+    land_on_master f1.txt
+    git -C "$work" worktree lock --reason "rapid $(dead_pid)" "$BATS_TEST_TMPDIR/wt-b1"
+    run_prune 1
+    [[ "$output" == *"KEEP $BATS_TEST_TMPDIR/wt-b1: locked"* ]]
+    [ -d "$BATS_TEST_TMPDIR/wt-b1" ]
+}
+
 @test "a lock held by a live pid is kept" {
     make_branch b1 f1.txt
     land_on_master f1.txt

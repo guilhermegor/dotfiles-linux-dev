@@ -182,19 +182,20 @@ prune_pid_start() {
 # without a readable pid, or whose owner may be alive, returns 1: kept, as before (#1217).
 prune_lock_is_stale() {
 	local reason="$1" pid start ticks epoch
-	[[ "$reason" =~ pid[[:space:]]+([0-9]+) ]] || return 1
-	pid="${BASH_REMATCH[1]}"
+	[[ "$reason" =~ (^|[^[:alnum:]_])pid[[:space:]]+([0-9]+)($|[^[:alnum:]_]) ]] || return 1
+	pid="${BASH_REMATCH[2]}"
 	if ! kill -0 "$pid" 2>/dev/null; then
 		# kill -0 also fails with EPERM for a live process of another user: look in /proc too.
 		[ -d "/proc/$pid" ] && return 1
 		echo "$pid"
 		return 0
 	fi
-	[[ "$reason" =~ start[[:space:]]+([0-9]+) ]] || return 1
-	start="${BASH_REMATCH[1]}"
+	[[ "$reason" =~ (^|[^[:alnum:]_])start[[:space:]]+([0-9]+)($|[^[:alnum:]_]) ]] || return 1
+	start="${BASH_REMATCH[2]}"
 	read -r ticks epoch < <(prune_pid_start "$pid") || return 1
 	[ "$start" = "$ticks" ] && return 1
-	if [ "$epoch" != -1 ] && [ $((start - epoch)) -ge -2 ] && [ $((start - epoch)) -le 2 ]; then return 1; fi
+	[ "$epoch" = -1 ] && return 1
+	if [ $((start - epoch)) -ge -2 ] && [ $((start - epoch)) -le 2 ]; then return 1; fi
 	echo "$pid"
 }
 
@@ -285,7 +286,7 @@ prune_git_remote() {
 # Removes worktree, local branch, then origin branch; each step only if the one before succeeded.
 # $4 is HEAD read just before prune_classify ran: a commit landing since then was never classified.
 prune_apply_one() {
-	local cwd="$1" path="$2" branch="$3" classified="$4" sha remote
+	local cwd="$1" path="$2" branch="$3" classified="$4" stalepid="${5:-}" sha remote forceflags="--force"
 	local why
 	sha="$classified"
 	# Probe origin before anything destructive: an unreadable or moved remote leaves everything in place.
@@ -306,7 +307,9 @@ prune_apply_one() {
 		|| { echo "HEAD moved since classification, nothing pruned"; return 1; }
 	why="$(prune_tree_is_noise_only "$path")" || { echo "$why, nothing pruned"; return 1; }
 	# --force is needed for the untracked noise (twice: a stale lock is still a lock); ignored/secret-shaped files were screened out.
-	git -C "$cwd" worktree remove --force --force "$path" 2>/dev/null || { echo "worktree remove failed"; return 1; }
+	[ -z "$stalepid" ] || forceflags="--force --force"
+	# shellcheck disable=SC2086
+	git -C "$cwd" worktree remove $forceflags "$path" 2>/dev/null || { echo "worktree remove failed"; return 1; }
 	[ -n "$branch" ] || return 0
 	git -C "$cwd" branch -D "$branch" >/dev/null 2>&1 || { echo "branch -D failed"; return 1; }
 	if [ -n "$remote" ]; then
@@ -351,7 +354,7 @@ prune_worktrees() {
 					printf 'KEEP %s: HEAD unreadable%s\n' "$path" "$note"
 					kept=$((kept + 1))
 				elif why="$(prune_classify "$cwd" "$path" "$branch" "$db" "$min_age")"; then
-					if [ "$apply" = 1 ] && ! why="$(prune_apply_one "$cwd" "$path" "$branch" "$head")"; then
+					if [ "$apply" = 1 ] && ! why="$(prune_apply_one "$cwd" "$path" "$branch" "$head" "$stalepid")"; then
 						# Past the probes the worktree may already be gone: say so, never "KEEP".
 						case "$why" in
 						*"nothing pruned") printf 'KEEP %s: %s%s\n' "$path" "$why" "$note"; kept=$((kept + 1)) ;;
