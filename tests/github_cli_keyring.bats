@@ -87,3 +87,10 @@ gh_stubs() {
     [ "$status" -eq 1 ]
     [ ! -s "$GITHUB_CLI_LIST" ]
 }
+
+@test "an existing gh on a host without apt is left alone" {
+    gh_stubs
+    PATH="$TMP/bin:/nonexistent" run /bin/bash -c "source '$REPO_ROOT/distro_config/install_lib/_common.sh'; source '$REPO_ROOT/distro_config/install_coding_lib/vcs.sh'; command_exists() { [ \"\$1\" != apt ] && command -v \"\$1\" >/dev/null; }; install_github_cli"
+    [ "$status" -eq 0 ]
+    [ ! -e "$SUDO_LOG" ]
+}

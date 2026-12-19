@@ -25,6 +25,10 @@ install_github_cli() {
 
     # Only a gh installed from the official apt source reads that keyring. An archive gh (Ubuntu's
     # is years behind, no `gh pr update-branch`) has no source, so fall through and replace it.
+    if command_exists gh && ! command_exists apt; then
+        print_status "info" "GitHub CLI already installed"
+        return 0
+    fi
     if command_exists gh && [ -f "$list" ]; then
         print_status "info" "GitHub CLI already installed"
         refresh_github_cli_keyring || return 1
