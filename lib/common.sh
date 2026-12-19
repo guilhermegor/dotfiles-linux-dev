@@ -103,18 +103,29 @@ command_exists() {
 #
 # The host is a package mirror rather than a generic site: reaching the
 # repository is the capability the callers actually need.
+#
+# Any HTTP status proves the network is up; only a transport error (DNS,
+# refused connection, timeout) means offline (#1219). The mirror has answered
+# 403 to a machine that was online, and with `curl -f` that read as "no
+# internet" and failed `install_coding` plus the two targets behind it.
 CONNECTIVITY_PROBE_URL="${CONNECTIVITY_PROBE_URL:-http://archive.ubuntu.com}"
 
 check_internet() {
     print_status "info" "Checking internet connectivity..."
 
+    local http_code="" rc=0
     if command_exists curl; then
-        if curl -fsS --max-time 5 -o /dev/null "$CONNECTIVITY_PROBE_URL" 2>/dev/null; then
+        # curl prints 000 when no response arrived at all.
+        http_code=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' \
+            "$CONNECTIVITY_PROBE_URL" 2>/dev/null) || rc=$?
+        if [ "$rc" -eq 0 ] || { [ -n "$http_code" ] && [ "$http_code" != "000" ]; }; then
             print_status "success" "Internet connection verified"
             return 0
         fi
     elif command_exists wget; then
-        if wget -q --spider --timeout=5 --tries=1 "$CONNECTIVITY_PROBE_URL" 2>/dev/null; then
+        # wget exit 8 = the server answered with an error status: still online.
+        wget -q --spider --timeout=5 --tries=1 "$CONNECTIVITY_PROBE_URL" 2>/dev/null || rc=$?
+        if [ "$rc" -eq 0 ] || [ "$rc" -eq 8 ]; then
             print_status "success" "Internet connection verified"
             return 0
         fi

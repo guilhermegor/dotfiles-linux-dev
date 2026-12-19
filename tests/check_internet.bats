@@ -72,8 +72,56 @@ setup() {
 
 @test "the probe URL is overridable without editing the function" {
     CONNECTIVITY_PROBE_URL="http://example.invalid"
-    seen=""
-    curl() { seen="$*"; return 0; }
+    # The probe runs inside $(...), so the stub records to a file, not a var.
+    curl() { printf '%s' "$*" > "$BATS_TEST_TMPDIR/curl_args"; printf '200'; }
     check_internet >/dev/null
-    [[ "$seen" == *"http://example.invalid"* ]]
+    [[ "$(cat "$BATS_TEST_TMPDIR/curl_args")" == *"http://example.invalid"* ]]
+}
+
+# --- #1219: any HTTP status means online --------------------------------------
+# The mirror answered 403 to an online machine; `curl -f` read that as offline.
+
+@test "an HTTP 403 from the probe counts as online (the #1219 regression)" {
+    curl() { printf '403'; return 0; }
+    run check_internet
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Internet connection verified"* ]]
+}
+
+@test "the curl probe no longer passes -f" {
+    curl() { printf '%s' "$*" > "$BATS_TEST_TMPDIR/curl_args"; printf '200'; }
+    check_internet >/dev/null
+    seen="$(cat "$BATS_TEST_TMPDIR/curl_args")"
+    [[ "$seen" == *"%{http_code}"* ]]
+    [[ " $seen " != *" -f"* ]]
+}
+
+@test "a curl transport error with code 000 counts as offline" {
+    curl() { printf '000'; return 6; }   # 6 = could not resolve host
+    run check_internet
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"No internet connection detected"* ]]
+}
+
+@test "a status line before a later curl error still counts as online" {
+    curl() { printf '200'; return 28; }   # 28 = timeout while reading the body
+    run check_internet
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Internet connection verified"* ]]
+}
+
+@test "wget exit 8 (server error response) counts as online" {
+    command_exists() { [ "$1" = "wget" ]; }
+    wget() { return 8; }
+    run check_internet
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Internet connection verified"* ]]
+}
+
+@test "wget exit 4 (network failure) counts as offline" {
+    command_exists() { [ "$1" = "wget" ]; }
+    wget() { return 4; }
+    run check_internet
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"No internet connection detected"* ]]
 }
