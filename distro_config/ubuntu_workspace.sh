@@ -1678,7 +1678,7 @@ EOF
 _vitals_schema_dir() {
     local dir
     for dir in "$(_gnome_ext_user_dir)" "$(_gnome_ext_system_dir)"; do
-        if [ -d "$dir/Vitals@CoreCoding.com/schemas" ]; then
+        if [ -f "$dir/Vitals@CoreCoding.com/schemas/gschemas.compiled" ]; then
             printf '%s\n' "$dir/Vitals@CoreCoding.com/schemas"
             return 0
         fi

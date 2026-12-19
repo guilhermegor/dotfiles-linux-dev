@@ -48,7 +48,7 @@ S
 teardown() { rm -rf "$STUBS"; }
 
 make_ext_dir() {
-    mkdir -p "$1/Vitals@CoreCoding.com/schemas"
+    mkdir -p "$1/Vitals@CoreCoding.com/schemas" && : > "$1/Vitals@CoreCoding.com/schemas/gschemas.compiled"
 }
 
 @test "user-dir install: settings are written with that --schemadir" {
@@ -93,4 +93,12 @@ make_ext_dir() {
     run configure_vitals
     [ "$status" -ne 0 ]
     [ ! -s "$GS_LOG" ]
+}
+
+@test "an incomplete user dir (no gschemas.compiled) falls back to the system schema" {
+    mkdir -p "$GNOME_EXTENSIONS_USER_DIR/Vitals@CoreCoding.com/schemas"
+    make_ext_dir "$GNOME_EXTENSIONS_SYSTEM_DIR"
+    run configure_vitals
+    [ "$status" -eq 0 ]
+    grep -qF "$GNOME_EXTENSIONS_SYSTEM_DIR/Vitals@CoreCoding.com/schemas set" "$GS_LOG"
 }
