@@ -85,3 +85,12 @@ esac'
     [ "$status" -ne 0 ]
     [ ! -e "$HOME/curl.calls" ]
 }
+
+@test "install_glow on a non-apt system uses install_package whatever the architecture" {
+    PACKAGE_MANAGER="dnf"
+    stub dpkg 'echo riscv64'
+    install_package() { echo "pkg $*" > "$HOME/pkg.calls"; }
+    run install_glow
+    [ "$status" -eq 0 ]
+    grep -q "^pkg glow" "$HOME/pkg.calls"
+}

@@ -658,7 +658,16 @@ grant_flameshot_portal_permission() {
 _GLOW_RELEASES_URL="https://github.com/charmbracelet/glow/releases"
 
 _glow_install_deb() {
-    local arch="$1" tmp_dir tag ver asset expected actual rc=1
+    local arch tmp_dir tag ver asset expected actual rc=1
+
+    case "$(dpkg --print-architecture 2>/dev/null || uname -m)" in
+        amd64|x86_64)  arch="amd64" ;;
+        arm64|aarch64) arch="arm64" ;;
+        *)
+            print_status "warning" "glow has no prebuilt .deb for this architecture"
+            return 1
+            ;;
+    esac
 
     if [ "${DRY_RUN:-0}" = "1" ]; then
         print_status "info" "[dry-run] would download, verify and install the glow ${arch} .deb from $_GLOW_RELEASES_URL"
@@ -698,20 +707,9 @@ install_glow() {
         return 0
     fi
 
-    local arch download_arch
-    arch=$(dpkg --print-architecture 2>/dev/null || uname -m)
-    case "$arch" in
-        amd64|x86_64)  download_arch="amd64" ;;
-        arm64|aarch64) download_arch="arm64" ;;
-        *)
-            print_status "warning" "glow has no prebuilt .deb for architecture: $arch"
-            return 1
-            ;;
-    esac
-
     case "$PACKAGE_MANAGER" in
         apt)
-            _glow_install_deb "$download_arch" || return 1
+            _glow_install_deb || return 1
             ;;
         *)
             install_package "glow" "glow" "glow" "glow" || return 1
