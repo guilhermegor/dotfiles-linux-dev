@@ -86,3 +86,19 @@ STUB
     [[ "$output" == *"Failed extensions: dead.ext"* ]]
     [ "$(wc -l < "$STUB_COUNT_FILE")" -eq 3 ]
 }
+
+@test "a malformed attempt count falls back to 3 attempts instead of looping forever" {
+    export STUB_COUNT_FILE="$BATS_TEST_TMPDIR/count" EXTENSION_INSTALL_RETRY_DELAY=0 EXTENSION_INSTALL_ATTEMPTS=3x
+    cat > "$BATS_TEST_TMPDIR/bin/code" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+    --list-extensions) ;;
+    --install-extension) echo x >> "$STUB_COUNT_FILE"; exit 1 ;;
+esac
+STUB
+    printf 'vscode:dead.ext\n' > "$BATS_TEST_TMPDIR/.vscode/extensions.txt"
+    run timeout 20 bash -c 'print_status() { echo "[$1] $2"; }
+        source "$1"; install_extensions' _ "$BATS_TEST_TMPDIR/code_editors/fn.sh"
+    [ "$status" -ne 124 ]
+    [ "$(wc -l < "$STUB_COUNT_FILE")" -eq 3 ]
+}
