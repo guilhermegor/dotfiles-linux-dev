@@ -458,11 +458,17 @@ review_dispatch_running() {
 # cache too (#1115). A failure means the cache cannot be proven current, so the caller runs with
 # no cache at all.
 open_pr_heads() {
-	local out slug
+	local out slug base_ref base_sha bases=""
 	slug="$(repo_origin_slug "$1")" || return 1
 	out="$(timeout 20 gh api --paginate "repos/$slug/pulls?state=open&per_page=100" \
-		--jq '.[] | "\(.number):\(.head.sha):\(.updated_at)"' 2>/dev/null)" || return 1
-	printf '%s\n' "$out" | sort | cksum | cut -d' ' -f1
+		--jq '.[] | "\(.number):\(.head.sha):\(.updated_at)", "@\(.base.ref)"' 2>/dev/null)" || return 1
+	# A merge into a base turns the other PRs DIRTY without moving their heads (#1218): the key
+	# carries each base's own tip, read live (a PR's recorded base.sha goes stale).
+	while IFS= read -r base_ref; do
+		base_sha="$(timeout 20 gh api "repos/$slug/git/ref/heads/${base_ref#@}" --jq '.object.sha' 2>/dev/null)" || return 1
+		bases="$bases$base_ref:$base_sha"$'\n'
+	done < <(printf '%s\n' "$out" | grep '^@' | sort -u)
+	printf '%s\n%s' "$out" "$bases" | sort | cksum | cut -d' ' -f1
 }
 
 # drop_closed_pr_failures CWD
@@ -845,6 +851,13 @@ main() {
 	covered="$(jq -cn '$ARGS.positional | map(tonumber)' --args $REVIEW_PRS_IN_FLIGHT)"
 	plan="$(printf '%s' "$plan" | jq -c --argjson covered "$covered" \
 		'.dispatchable |= map(select(.pr as $p | $covered | index($p) | not))')"
+	# A review-pr-<N> agent on a DIRTY queue head (resolving its conflict, then reviewing) is the
+	# review under way: the serial drain waits for it instead of naming the next PR (#1218).
+	plan="$(printf '%s' "$plan" | jq -c --argjson covered "$covered" '
+		if (.serial // false) and (.drain // false) then
+			([.excluded[]? | select((.dirty // false) and (.pr as $p | $covered | index($p)))]) as $held
+			| .dispatchable |= map(select(. as $d | $held | all(.base != $d.base or .pr > $d.pr)))
+		else . end')"
 	dispatchable="$(printf '%s' "$plan" | jq -r '
 		.dispatchable[]?
 		| "  #\(.pr)  head \((.head // "")[0:8])"
