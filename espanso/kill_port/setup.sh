@@ -58,24 +58,17 @@ chmod +x "$BIN_DIR/:kp"
 
 echo "✅ Created wrappers at $BIN_DIR/:killport and $BIN_DIR/:kp"
 
-# Check if ~/bin is in PATH
-if [[ ":$PATH:" != *":$HOME/bin:"* ]]; then
-  echo "⚠️  $HOME/bin is not in PATH"
-  echo "Adding to ~/.profile and ~/.bashrc..."
-  
-  for rcfile in "$HOME/.profile" "$HOME/.bashrc"; do
-    if [ -f "$rcfile" ]; then
-      if ! grep -q 'export PATH="$HOME/bin:$PATH"' "$rcfile"; then
-        echo '' >> "$rcfile"
-        echo '# Add ~/bin to PATH' >> "$rcfile"
-        echo 'export PATH="$HOME/bin:$PATH"' >> "$rcfile"
-        echo "✅ Added to $rcfile"
-      fi
+# Add ~/bin to PATH in common shell rc files if not already there
+for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+  if [ -f "$rc" ] || [ "$rc" = "$HOME/.profile" ]; then
+    if ! grep -qF 'export PATH="$HOME/bin:$PATH"' "$rc" 2>/dev/null; then
+      echo 'export PATH="$HOME/bin:$PATH"' >> "$rc"
+      echo "✅ Added \$HOME/bin to PATH in $rc"
+    else
+      echo "ℹ️  \$HOME/bin is already in PATH ($rc)"
     fi
-  done
-else
-  echo "ℹ️  $HOME/bin is already in PATH"
-fi
+  fi
+done
 
 echo ""
 echo "════════════════════════════════════════════"

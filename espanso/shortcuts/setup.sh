@@ -23,7 +23,7 @@ echo "✅ Created wrapper at $BIN_DIR/$WRAPPER_NAME"
 # Add ~/bin to PATH in common shell rc files if not already there
 for rc in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
   if [ -f "$rc" ] || [ "$rc" = "$HOME/.profile" ]; then
-    if ! grep -q "export PATH=.*\$HOME/bin" "$rc" 2>/dev/null; then
+    if ! grep -qF 'export PATH="$HOME/bin:$PATH"' "$rc" 2>/dev/null; then
       echo 'export PATH="$HOME/bin:$PATH"' >> "$rc"
       echo "✅ Added \$HOME/bin to PATH in $rc"
     else
