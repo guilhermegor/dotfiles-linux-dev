@@ -122,12 +122,51 @@ dispatch_step() {
     esac
 }
 
+STEP_FAILURES=()
+
+# Runs one step in a subshell so a failure cannot abort the steps after it.
+# The subshell keeps `set -e`; it must not be an `if`/`||` condition, where
+# bash silently turns errexit off inside it. Failures land in STEP_FAILURES.
+run_step_isolated() {
+    local key="$1" rc=0
+    set +e
+    ( set -e; dispatch_step "$key" )
+    rc=$?
+    set -e
+    if [ "$rc" -ne 0 ]; then
+        STEP_FAILURES+=("$key")
+        print_status "warning" "Step failed: $key (exit code $rc) — continuing"
+    fi
+    return 0
+}
+
+# Runs the given step keys in order, isolating each one.
+run_steps() {
+    local key
+    for key in "$@"; do
+        run_step_isolated "$key"
+    done
+}
+
+report_step_failures() {
+    [ ${#STEP_FAILURES[@]} -eq 0 ] && return 0
+    print_status "section" "STEP FAILURES"
+    print_status "warning" "${#STEP_FAILURES[@]} step(s) failed:"
+    local f
+    for f in "${STEP_FAILURES[@]}"; do
+        print_status "error" "  - $f"
+    done
+    print_status "info" "See log file for details: $LOG_FILE"
+    return 1
+}
+
 # Runs every STEPS entry in registry order (menu "a" and "./main.sh all").
 run_all_steps() {
-    local entry
+    local entry keys=()
     for entry in "${STEPS[@]}"; do
-        dispatch_step "${entry%%|*}"
+        keys+=("${entry%%|*}")
     done
+    run_steps "${keys[@]}"
 }
 
 # ── Interactive menu ───────────────────────────────────────────────────────────
@@ -178,9 +217,7 @@ interactive_menu() {
     done
 
     echo ""
-    for key in "${selected[@]}"; do
-        dispatch_step "$key"
-    done
+    run_steps "${selected[@]}"
 }
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -198,9 +235,12 @@ main() {
     elif [ "$1" = "all" ]; then
         run_all_steps
     else
-        for key in "$@"; do
-            dispatch_step "$key"
-        done
+        run_steps "$@"
+    fi
+
+    if ! report_step_failures; then
+        print_status "error" "Claude Code configuration finished with failures"
+        exit 1
     fi
 
     print_status "section" "DONE"
