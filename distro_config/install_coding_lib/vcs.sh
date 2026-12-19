@@ -21,18 +21,24 @@ refresh_github_cli_keyring() {
 install_github_cli() {
     print_status "section" "GITHUB CLI"
 
-    if command_exists gh; then
+    local list="${GITHUB_CLI_LIST:-/etc/apt/sources.list.d/github-cli.list}"
+
+    # Only a gh installed from the official apt source reads that keyring. An archive gh (Ubuntu's
+    # is years behind, no `gh pr update-branch`) has no source, so fall through and replace it.
+    if command_exists gh && ! command_exists apt; then
         print_status "info" "GitHub CLI already installed"
-        # Only a gh installed from the apt repo reads that keyring.
-        if [ -f /etc/apt/sources.list.d/github-cli.list ]; then
-            refresh_github_cli_keyring || return 1
-        fi
         return 0
     fi
+    if command_exists gh && [ -f "$list" ]; then
+        print_status "info" "GitHub CLI already installed"
+        refresh_github_cli_keyring || return 1
+        return 0
+    fi
+    command_exists gh && print_status "info" "gh is from the distro archive; switching to cli.github.com"
 
     print_status "info" "Adding GitHub CLI repository..."
     if ! { refresh_github_cli_keyring \
-        && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | run_or_echo sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null \
+        && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | run_or_echo sudo tee "$list" > /dev/null \
         && run_or_echo sudo apt update \
         && run_or_echo sudo apt install -y gh; }; then
         print_status "error" "GitHub CLI install failed — check $LOG_FILE"
