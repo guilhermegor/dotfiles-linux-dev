@@ -318,64 +318,13 @@ EOF
 # COLLABORATION
 # ============================================================================
 
-_miro_installed() {
-    snap list miro >/dev/null 2>&1 || flatpak list 2>/dev/null | grep -q 'com\.miro\.Miro' \
-        || command_exists miro
-}
-
 install_miro() {
-    print_status "section" "MIRO"
+    print_status "section" "MIRO (PWA)"
 
-    if _miro_installed; then
-        print_status "info" "Miro already installed"
-        return 0
-    fi
-
-    local method
-    case "$PACKAGE_MANAGER" in
-        apt|dnf|yum|zypper)
-            if command_exists snap; then
-                method="Snap"
-                print_status "info" "Installing Miro via Snap..."
-                run_or_echo sudo snap install miro || true
-            elif command_exists flatpak; then
-                method="Flatpak"
-                print_status "warning" "Snap not available. Installing Miro via Flatpak..."
-                run_or_echo flatpak install -y flathub com.miro.Miro || true
-            else
-                print_status "error" "Neither Snap nor Flatpak available. Please install one first."
-                return 1
-            fi
-            ;;
-        pacman)
-            if command_exists flatpak; then
-                method="Flatpak"
-                print_status "info" "Installing Miro via Flatpak..."
-                run_or_echo flatpak install -y flathub com.miro.Miro || true
-            elif command_exists yay; then
-                method="AUR"
-                print_status "info" "Installing Miro from AUR..."
-                run_or_echo yay -S --noconfirm miro-bin || run_or_echo yay -S --noconfirm miro || true
-            else
-                print_status "warning" "Please install Miro manually from AUR or via Flatpak"
-                return 1
-            fi
-            ;;
-        *)
-            print_status "error" "Miro: unsupported package manager '$PACKAGE_MANAGER'"
-            return 1
-            ;;
-    esac
-
-    # Judge by what landed, not by the installer's exit code or by having called it:
-    # "Miro installed via Snap" used to print even when no 'miro' snap exists (#1237).
-    [ "${DRY_RUN:-0}" = "1" ] && return 0
-    if _miro_installed; then
-        print_status "success" "Miro installed via $method"
-        return 0
-    fi
-    print_status "error" "Miro install via $method did not produce a Miro package"
-    return 1
+    # Miro ships no Linux package: no snap, and Flathub has no com.miro.Miro (#1256).
+    # The icon is the one miro.com links as its favicon, which is 128px.
+    install_chrome_pwa "Miro" "https://miro.com/app/" "miro" \
+        "miro_app.png" "Office;ProjectManagement;" 128
 }
 
 # ============================================================================
@@ -665,7 +614,7 @@ INSTALL_REGISTRY+=(
     "install_instapaper:Instapaper (PWA):Reading:instapaper.desktop"
     "install_valor_digital:Valor Digital (Valor Econômico):Reading:valor-digital.desktop"
     "install_linear:Linear (Project Management):Planning:linear.desktop"
-    "install_miro:Miro Collaboration Tool:Planning:miro_miro.desktop"
+    "install_miro:Miro:Planning:miro.desktop"
     "install_figma:Figma (via figma-linux snap, unofficial):Design:figma-linux_figma-linux.desktop"
     "install_mousam:Mousam Weather App:Utilitarios:io.github.amit9838.mousam.desktop"
     "install_mailviewer:MailViewer (.eml/.msg viewer):Utilitarios:io.github.alescdb.mailviewer.desktop"
