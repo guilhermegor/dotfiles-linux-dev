@@ -64,6 +64,14 @@ about the leftover broken state; any missing = the original failure. A pre-exist
 (e.g. a kernel-module postinst) otherwise fails every install that runs after it (#632). Use these
 instead of a bare `$INSTALL_CMD` for package-manager installs; `tests/install_package_verify.bats`.
 
+### Vendor `.deb` installs must not prompt
+
+The VS Code and Cursor packages ask a full-screen debconf question in their postinst ("add our apt
+repository?"), which stops an unattended run (#1254). `_install_editor_deb DEB PKG QUESTION` in
+`install_coding_lib/editors.sh` preseeds the answer with `debconf-set-selections`, installs with
+`sudo env DEBIAN_FRONTEND=noninteractive`, and returns 0 only when `package_landed PKG`.
+`tests/install_editors_unattended.bats`.
+
 ### Registry validation
 
 Before any install runs, `validate_registry` (from `_common.sh`) checks that every function named in `INSTALL_REGISTRY` is actually defined. A typo or a missing source file fails loudly at startup, not mid-run.

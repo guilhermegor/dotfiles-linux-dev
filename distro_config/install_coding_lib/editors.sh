@@ -9,6 +9,35 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     exit 1
 fi
 
+# _editor_logged CMD...: run CMD through run_or_echo, copy its output to LOG_FILE and
+# return CMD's own exit code (a bare `CMD | tee` returns tee's, hiding every failure).
+_editor_logged() {
+    ( set -o pipefail; run_or_echo "$@" 2>&1 | tee -a "$LOG_FILE" )
+}
+
+# _install_editor_deb DEB PKG QUESTION: install DEB without ever prompting; 0 only when PKG landed.
+#
+# The VS Code and Cursor postinst scripts ask the debconf question QUESTION ("add our apt
+# repository?") full-screen at high priority, which stops an unattended run (#1254).
+# The answer is preseeded, and the noninteractive frontend covers any other question.
+_install_editor_deb() {
+    local deb="$1" pkg="$2" question="$3"
+
+    if ! echo "$pkg $question boolean true" | run_or_echo sudo debconf-set-selections; then
+        print_status "warning" "Could not preseed $question; its package default will apply"
+    fi
+
+    if ! _editor_logged sudo env DEBIAN_FRONTEND=noninteractive dpkg -i "$deb"; then
+        print_status "warning" "dpkg reported errors for $pkg, fixing dependencies..."
+        _editor_logged sudo env DEBIAN_FRONTEND=noninteractive apt-get install -f -y \
+            || print_status "warning" "apt-get install -f reported errors"
+    fi
+
+    [ "${DRY_RUN:-0}" = "1" ] && return 0
+    # Judge by the package database: `apt-get install -f` may exit 0 by REMOVING the package.
+    package_landed "$pkg"
+}
+
 install_vscode() {
     print_status "section" "VISUAL STUDIO CODE"
 
@@ -19,14 +48,18 @@ install_vscode() {
 
     case "$PACKAGE_MANAGER" in
         apt)
-            cd "$DOWNLOADS_DIR" || return 1
+            local vscode_deb="$DOWNLOADS_DIR/code_amd64.deb"
             print_status "info" "Downloading VS Code..."
-            run_or_echo wget -O code_amd64.deb "https://go.microsoft.com/fwlink/?LinkID=760868"
+            if ! run_or_echo wget -O "$vscode_deb" "https://go.microsoft.com/fwlink/?LinkID=760868"; then
+                print_status "error" "Failed to download VS Code"
+                return 1
+            fi
 
             print_status "info" "Installing VS Code..."
-            run_or_echo sudo dpkg -i code_amd64.deb
-            run_or_echo sudo apt-get install -f -y
-            cd - > /dev/null || return 1
+            if ! _install_editor_deb "$vscode_deb" code code/add-microsoft-repo; then
+                print_status "error" "Failed to install the VS Code package"
+                return 1
+            fi
             ;;
         dnf|yum)
             print_status "info" "Adding VS Code repository..."
@@ -53,7 +86,55 @@ install_vscode() {
             ;;
     esac
 
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        print_status "info" "[dry-run] VS Code was not installed"
+        return 0
+    fi
+
+    if ! command_exists code; then
+        print_status "error" "VS Code was not installed: no 'code' command found"
+        return 1
+    fi
+
     print_status "success" "VS Code installed"
+}
+
+_install_cursor_deb() {
+    local cursor_deb="$DOWNLOADS_DIR/cursor_latest.deb"
+    local cursor_deb_url="https://api2.cursor.sh/updates/download/golden/linux-x64-deb/cursor/2.2"
+
+    print_status "info" "Downloading Cursor IDE from the official Cursor API..."
+    print_status "warning" "This may take a few minutes (large file ~150MB)..."
+
+    if ! _editor_logged wget --timeout=120 --tries=3 \
+        --user-agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36" \
+        -O "$cursor_deb" "$cursor_deb_url"; then
+        print_status "error" "Failed to download Cursor"
+        print_status "info" "Manual installation options:"
+        print_status "config" "1. Visit https://cursor.com to download directly"
+        print_status "config" "2. Or try: sudo snap install cursor"
+        print_status "config" "3. Or download with: wget -O cursor.deb $cursor_deb_url"
+        return 1
+    fi
+
+    if [ "${DRY_RUN:-0}" != "1" ] && ! file "$cursor_deb" | grep -q "Debian"; then
+        print_status "error" "Downloaded file is not a valid .deb package"
+        rm -f "$cursor_deb"
+        return 1
+    fi
+
+    print_status "info" "Installing Cursor IDE..."
+    if ! _install_editor_deb "$cursor_deb" cursor cursor/add-cursor-repo; then
+        print_status "error" "Failed to install Cursor package"
+        return 1
+    fi
+
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        print_status "info" "[dry-run] Cursor was not installed"
+        return 0
+    fi
+
+    print_status "success" "Cursor IDE installed (version: $(dpkg-query -W -f='${Version}' cursor))"
 }
 
 install_cursor() {
@@ -64,79 +145,14 @@ install_cursor() {
         return 0
     fi
 
+    if [ "$PACKAGE_MANAGER" = "apt" ]; then
+        _install_cursor_deb
+        return
+    fi
+
     cd "$DOWNLOADS_DIR" || return 1
 
     case "$PACKAGE_MANAGER" in
-        apt)
-            print_status "info" "Downloading Cursor IDE..."
-            print_status "warning" "This may take a few minutes (large file ~150MB)..."
-
-            local cursor_deb_url="https://api2.cursor.sh/updates/download/golden/linux-x64-deb/cursor/2.2"
-
-            print_status "info" "Downloading from official Cursor API..."
-
-            if run_or_echo wget --timeout=120 --tries=3 \
-                --user-agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36" \
-                -O cursor_latest.deb "$cursor_deb_url" 2>&1 | tee -a "$LOG_FILE"; then
-
-                if [ -f "cursor_latest.deb" ] && [ -s "cursor_latest.deb" ]; then
-                    if file cursor_latest.deb | grep -q "Debian"; then
-                        print_status "success" "Downloaded Cursor .deb package"
-
-                        print_status "info" "Installing Cursor IDE..."
-                        if run_or_echo sudo dpkg -i cursor_latest.deb 2>&1 | tee -a "$LOG_FILE"; then
-                            print_status "success" "Cursor installed successfully"
-                        else
-                            print_status "warning" "dpkg installation had issues, fixing dependencies..."
-                            run_or_echo sudo apt-get install -f -y
-
-                            if run_or_echo sudo dpkg -i cursor_latest.deb; then
-                                print_status "success" "Cursor installed after fixing dependencies"
-                            else
-                                print_status "error" "Failed to install Cursor package"
-                                cd - > /dev/null || return 1
-                                return 1
-                            fi
-                        fi
-
-                        if command_exists cursor || dpkg -l | grep -q cursor; then
-                            print_status "success" "Cursor IDE installation verified"
-
-                            if dpkg -l | grep -q cursor; then
-                                local version
-                                version=$(dpkg -l | grep cursor | awk '{print $3}')
-                                print_status "info" "Installed version: $version"
-                                echo "Cursor version: $version" >> "$LOG_FILE"
-                            fi
-
-                            cd - > /dev/null || return 1
-                            return 0
-                        else
-                            print_status "error" "Installation verification failed"
-                            cd - > /dev/null || return 1
-                            return 1
-                        fi
-                    else
-                        print_status "error" "Downloaded file is not a valid .deb package"
-                        rm -f cursor_latest.deb
-                        cd - > /dev/null || return 1
-                        return 1
-                    fi
-                else
-                    print_status "error" "Download failed or file is empty"
-                    cd - > /dev/null || return 1
-                    return 1
-                fi
-            else
-                print_status "error" "Failed to download Cursor"
-                print_status "info" "Manual installation options:"
-                print_status "config" "1. Visit https://cursor.com to download directly"
-                print_status "config" "2. Or try: sudo snap install cursor"
-                print_status "config" "3. Or download with: wget -O cursor.deb https://api2.cursor.sh/updates/download/golden/linux-x64-deb/cursor/2.2"
-                cd - > /dev/null || return 1
-                return 1
-            fi
-            ;;
         dnf|yum|zypper)
             print_status "info" "Installing Cursor for RPM-based / openSUSE system..."
 
