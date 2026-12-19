@@ -11,14 +11,52 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
+import {NODE_NOT_FOUND, resolveNodeBin} from './node_resolve.js';
 
 // install_claudestatus_bar copies model.mjs, refresh.mjs and labels.mjs here (not beside the extension,
 // which is copied to ~/.local/share/gnome-shell/extensions/).
 const HELPER_DIR = `${GLib.get_user_data_dir()}/claudestatus-bar/claudestatus_bar`;
 
-// done(stdout) on success; done(null, message) when node cannot run or exits non-zero.
+// GLib-backed io for resolveNodeBin (#1238): missing files and dirs read as null / [].
+const nodeIo = {
+    which: name => GLib.find_program_in_path(name),
+    readText: path => {
+        try {
+            const [ok, bytes] = GLib.file_get_contents(path);
+            return ok ? new TextDecoder().decode(bytes) : null;
+        } catch {
+            return null;
+        }
+    },
+    listDir: path => {
+        const names = [];
+        try {
+            const dir = GLib.Dir.open(path, 0);
+            for (let n = dir.read_name(); n !== null; n = dir.read_name())
+                names.push(n);
+            dir.close();
+        } catch {
+            // missing dir: no versions
+        }
+        return names;
+    },
+    isExecutable: path => GLib.file_test(path, GLib.FileTest.IS_EXECUTABLE),
+};
+
+// Resolved on every call, so a node installed after the shell started is picked up.
+function findNode() {
+    const home = GLib.get_home_dir();
+    return resolveNodeBin(home, GLib.getenv('NVM_DIR') || `${home}/.nvm`, nodeIo);
+}
+
+// done(stdout) on success; done(null, message) when node cannot run or exits non-zero;
+// done(null, NODE_NOT_FOUND) when no node binary exists at all.
 function node(helperPath, script, args, done) {
-    const nodeBin = GLib.find_program_in_path('node') ?? `${GLib.get_home_dir()}/.asdf/shims/node`;
+    const nodeBin = findNode();
+    if (!nodeBin) {
+        done(null, NODE_NOT_FOUND);
+        return;
+    }
     const proc = Gio.Subprocess.new(
         [nodeBin, `${helperPath}/${script}`, ...args],
         Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
@@ -142,15 +180,21 @@ class Indicator extends PanelMenu.Button {
     }
 
     _reload(refreshError = null) {
-        node(this._dir, 'model.mjs', [], out => {
+        node(this._dir, 'model.mjs', [], (out, err) => {
             if (this._destroyed)
                 return;
             this._blocks.removeAll();
+            if (err === NODE_NOT_FOUND) {
+                this._label.text = 'no node';
+                this._blocks.addMenuItem(new PopupMenu.PopupMenuItem(`✗ ${NODE_NOT_FOUND}`, {reactive: false}));
+                this._blocks.addMenuItem(new PopupMenu.PopupMenuItem('Install node with nvm, then reopen this menu', {reactive: false}));
+                return;
+            }
             if (refreshError)
                 this._blocks.addMenuItem(new PopupMenu.PopupMenuItem(`✗ ${refreshError}`, {reactive: false}));
             if (!out) {
                 this._label.text = '—';
-                this._blocks.addMenuItem(new PopupMenu.PopupMenuItem('model.mjs failed (is node on PATH?)', {reactive: false}));
+                this._blocks.addMenuItem(new PopupMenu.PopupMenuItem(`model.mjs failed: ${err}`, {reactive: false}));
                 return;
             }
             const model = JSON.parse(out);
