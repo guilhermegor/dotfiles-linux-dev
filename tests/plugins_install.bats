@@ -115,3 +115,67 @@ STUB
     [ "$(wc -l < "$TMP/calls")" -eq 1 ]
     [[ "$output" == *"Cache missing"* ]]
 }
+
+# bootstrap_plugin (dotfiles-linux-dev#1268): installs through the CLI and
+# reports success only when `claude plugin list` shows no load error.
+# $1 = list status line for foo@mkt, $2 = install exit code.
+stub_claude_listing() {
+    cat > "$TMP/bin/claude" <<STUB
+#!/bin/bash
+echo "\$*" >> "$TMP/calls"
+case "\$1 \$2" in
+    "plugin list")
+        printf 'Installed plugins:\n\n  > foo@mkt\n    Version: 1\n    Status: %s\n\n' "$1"
+        ;;
+    "plugin install") exit $2 ;;
+esac
+exit 0
+STUB
+    chmod +x "$TMP/bin/claude"
+}
+
+mark_marketplace_present() {
+    mkdir -p "$CLAUDE_DIR/plugins/marketplaces/mkt"
+    echo '{"mkt":{"installLocation":"'"$CLAUDE_DIR"'/plugins/marketplaces/mkt"}}' \
+        > "$CLAUDE_DIR/plugins/known_marketplaces.json"
+    # shellcheck source=../ai_clients/claude/lib/marketplaces.sh
+    source "$REPO_ROOT/ai_clients/claude/lib/marketplaces.sh"
+}
+
+@test "bootstrap: healthy plugin is left alone, no install call" {
+    stub_claude_listing "enabled" 0
+    mark_marketplace_present
+    echo '{"plugins":{"foo@mkt":[{"scope":"user"}]}}' > "$CLAUDE_DIR/plugins/installed_plugins.json"
+    run bootstrap_plugin "foo@mkt" foo mkt owner/repo
+    [ "$status" -eq 0 ]
+    run grep -c "plugin install" "$TMP/calls"
+    [ "$output" = 0 ]
+    run grep -c "marketplace" "$TMP/calls"
+    [ "$output" = 0 ]
+}
+
+@test "bootstrap: load error triggers a marketplace fetch and a CLI install" {
+    stub_claude_listing "failed to load: cache-miss" 0
+    # shellcheck source=../ai_clients/claude/lib/marketplaces.sh
+    source "$REPO_ROOT/ai_clients/claude/lib/marketplaces.sh"
+    run bootstrap_plugin "foo@mkt" foo mkt owner/repo
+    grep -q "plugin marketplace add owner/repo" "$TMP/calls"
+    grep -q "plugin install foo@mkt --scope user" "$TMP/calls"
+}
+
+@test "bootstrap: a plugin that still fails to load is reported as a failure" {
+    stub_claude_listing "failed to load: cache-miss" 0
+    mark_marketplace_present
+    run bootstrap_plugin "foo@mkt" foo mkt owner/repo
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"fails to load"* ]]
+    [[ "$output" != *"success"* ]]
+}
+
+@test "bootstrap: a failed CLI install is reported as a failure" {
+    stub_claude_listing "failed to load: cache-miss" 1
+    mark_marketplace_present
+    run bootstrap_plugin "foo@mkt" foo mkt owner/repo
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"install failed"* ]]
+}
