@@ -407,6 +407,74 @@ JSON
     [ -d "$BATS_TEST_TMPDIR/wt-b1" ]
 }
 
+dead_pid() {
+    bash -c 'echo $$'
+}
+
+@test "a lock held by a dead pid is stale and the shipped worktree is pruned" {
+    make_branch b1 f1.txt
+    land_on_master f1.txt
+    git -C "$work" worktree lock --reason "claude agent a1 (pid $(dead_pid) start 1)" "$BATS_TEST_TMPDIR/wt-b1"
+    run_prune 1
+    [[ "$output" == *"PRUNED $BATS_TEST_TMPDIR/wt-b1"* ]]
+    [[ "$output" == *"stale lock (pid "*" dead)"* ]]
+    [ ! -d "$BATS_TEST_TMPDIR/wt-b1" ]
+}
+
+@test "a lock whose reason only embeds pid inside another word is kept" {
+    make_branch b1 f1.txt
+    land_on_master f1.txt
+    git -C "$work" worktree lock --reason "rapid $(dead_pid)" "$BATS_TEST_TMPDIR/wt-b1"
+    run_prune 1
+    [[ "$output" == *"KEEP $BATS_TEST_TMPDIR/wt-b1: locked"* ]]
+    [ -d "$BATS_TEST_TMPDIR/wt-b1" ]
+}
+
+@test "a lock held by a live pid is kept" {
+    make_branch b1 f1.txt
+    land_on_master f1.txt
+    git -C "$work" worktree lock --reason "claude agent a1 (pid $$)" "$BATS_TEST_TMPDIR/wt-b1"
+    run_prune 1
+    [[ "$output" == *"KEEP $BATS_TEST_TMPDIR/wt-b1: locked"* ]]
+    [ -d "$BATS_TEST_TMPDIR/wt-b1" ]
+}
+
+@test "a lock with a reason but no pid is kept" {
+    make_branch b1 f1.txt
+    land_on_master f1.txt
+    git -C "$work" worktree lock --reason "on a usb stick" "$BATS_TEST_TMPDIR/wt-b1"
+    run_prune 1
+    [[ "$output" == *"KEEP $BATS_TEST_TMPDIR/wt-b1: locked"* ]]
+    [ -d "$BATS_TEST_TMPDIR/wt-b1" ]
+}
+
+@test "a live pid whose start time differs (reused pid) is a stale lock" {
+    make_branch b1 f1.txt
+    land_on_master f1.txt
+    prune_pid_start() { echo "5000 1700000000"; }
+    git -C "$work" worktree lock --reason "claude agent a1 (pid $$ start 42)" "$BATS_TEST_TMPDIR/wt-b1"
+    run_prune 0
+    [[ "$output" == *"WOULD-PRUNE $BATS_TEST_TMPDIR/wt-b1"* ]]
+    [[ "$output" == *"stale lock (pid $$ dead)"* ]]
+}
+
+@test "a live pid whose start time matches keeps the lock" {
+    make_branch b1 f1.txt
+    land_on_master f1.txt
+    prune_pid_start() { echo "5000 1700000000"; }
+    git -C "$work" worktree lock --reason "claude agent a1 (pid $$ start 5000)" "$BATS_TEST_TMPDIR/wt-b1"
+    run_prune 0
+    [[ "$output" == *"KEEP $BATS_TEST_TMPDIR/wt-b1: locked"* ]]
+}
+
+@test "a dead-pid lock on an unshipped worktree is kept with the stale note" {
+    make_branch b1 f1.txt
+    git -C "$work" worktree lock --reason "claude agent a1 (pid $(dead_pid))" "$BATS_TEST_TMPDIR/wt-b1"
+    run_prune 1
+    [[ "$output" == *"KEEP $BATS_TEST_TMPDIR/wt-b1: "*"stale lock (pid "*" dead)"* ]]
+    [ -d "$BATS_TEST_TMPDIR/wt-b1" ]
+}
+
 @test "an ignored .env is kept but an ignored build dir is not" {
     make_branch b1 f1.txt
     land_on_master f1.txt

@@ -163,6 +163,42 @@ prune_recently_touched() {
 	[ -n "$hit" ]
 }
 
+# Start time of <pid> as "<clock ticks since boot> <epoch seconds>"; rc 1 = unreadable. Overridden by tests.
+prune_pid_start() {
+	local pid="$1" stat rest ticks btime hz _f
+	stat="$(cat "/proc/$pid/stat" 2>/dev/null)" || return 1
+	rest="${stat##*) }"
+	read -r -a _f <<<"$rest"
+	ticks="${_f[19]:-}"
+	[[ "$ticks" =~ ^[0-9]+$ ]] || return 1
+	btime="$(awk '$1=="btime"{print $2}' /proc/stat 2>/dev/null)"
+	hz="$(getconf CLK_TCK 2>/dev/null || echo 100)"
+	[[ "$btime" =~ ^[0-9]+$ ]] || { printf '%s -1\n' "$ticks"; return 0; }
+	printf '%s %s\n' "$ticks" "$((btime + ticks / hz))"
+}
+
+# Prints the dead pid (rc 0) when a lock reason names `pid <N>` and that process is gone, or alive
+# with a `start <T>` that matches neither its tick nor its epoch start (a reused pid). Any lock
+# without a readable pid, or whose owner may be alive, returns 1: kept, as before (#1217).
+prune_lock_is_stale() {
+	local reason="$1" pid start ticks epoch
+	[[ "$reason" =~ (^|[^[:alnum:]_])pid[[:space:]]+([0-9]+)($|[^[:alnum:]_]) ]] || return 1
+	pid="${BASH_REMATCH[2]}"
+	if ! kill -0 "$pid" 2>/dev/null; then
+		# kill -0 also fails with EPERM for a live process of another user: look in /proc too.
+		[ -d "/proc/$pid" ] && return 1
+		echo "$pid"
+		return 0
+	fi
+	[[ "$reason" =~ (^|[^[:alnum:]_])start[[:space:]]+([0-9]+)($|[^[:alnum:]_]) ]] || return 1
+	start="${BASH_REMATCH[2]}"
+	read -r ticks epoch < <(prune_pid_start "$pid") || return 1
+	[ "$start" = "$ticks" ] && return 1
+	[ "$epoch" = -1 ] && return 1
+	if [ $((start - epoch)) -ge -2 ] && [ $((start - epoch)) -le 2 ]; then return 1; fi
+	echo "$pid"
+}
+
 # Prints "PRUNE|KEEP<TAB>reason" for one worktree; rc 0 = prunable.
 prune_classify() {
 	local cwd="$1" path="$2" branch="$3" db="$4" min_age="$5" why state remote local_sha base at tip
@@ -250,7 +286,7 @@ prune_git_remote() {
 # Removes worktree, local branch, then origin branch; each step only if the one before succeeded.
 # $4 is HEAD read just before prune_classify ran: a commit landing since then was never classified.
 prune_apply_one() {
-	local cwd="$1" path="$2" branch="$3" classified="$4" sha remote
+	local cwd="$1" path="$2" branch="$3" classified="$4" stalepid="${5:-}" sha remote forceflags="--force"
 	local why
 	sha="$classified"
 	# Probe origin before anything destructive: an unreadable or moved remote leaves everything in place.
@@ -270,8 +306,15 @@ prune_apply_one() {
 	[ "$(git -C "$path" rev-parse HEAD 2>/dev/null)" = "$classified" ] \
 		|| { echo "HEAD moved since classification, nothing pruned"; return 1; }
 	why="$(prune_tree_is_noise_only "$path")" || { echo "$why, nothing pruned"; return 1; }
-	# --force is needed for the untracked noise; ignored/secret-shaped files were screened out.
-	git -C "$cwd" worktree remove --force "$path" 2>/dev/null || { echo "worktree remove failed"; return 1; }
+	# --force is needed for the untracked noise (twice: a stale lock is still a lock); ignored/secret-shaped files were screened out.
+	if [ -n "$stalepid" ]; then
+		local cur
+		cur="$(git -C "$cwd" worktree list --porcelain | awk -v p="$path" '$0=="worktree " p{f=1;next} f&&/^locked/{sub(/^locked ?/,"");print;exit} f&&/^$/{exit}')"
+		[ "$(prune_lock_is_stale "$cur")" = "$stalepid" ] || { echo "lock changed since classification, nothing pruned"; return 1; }
+		forceflags="--force --force"
+	fi
+	# shellcheck disable=SC2086
+	git -C "$cwd" worktree remove $forceflags "$path" 2>/dev/null || { echo "worktree remove failed"; return 1; }
 	[ -n "$branch" ] || return 0
 	git -C "$cwd" branch -D "$branch" >/dev/null 2>&1 || { echo "branch -D failed"; return 1; }
 	if [ -n "$remote" ]; then
@@ -283,7 +326,7 @@ prune_apply_one() {
 }
 
 prune_worktrees() {
-	local cwd="$1" apply="$2" db self main="" path="" branch="" line why head locked=0 failed=0 rpath rmain
+	local cwd="$1" apply="$2" db self main="" path="" branch="" line why head locked=0 lockwhy="" stalepid="" note failed=0 rpath rmain
 	local min_age="${WORKTREE_PRUNE_MIN_AGE:-900}" pruned=0 kept=0 verb="WOULD-PRUNE"
 	[ "$apply" = 1 ] && verb="PRUNED"
 
@@ -297,36 +340,37 @@ prune_worktrees() {
 
 	while IFS= read -r line; do
 		case "$line" in
-		"worktree "*) path="${line#worktree }"; branch=""; locked=0; [ -n "$main" ] || main="$path" ;;
+		"worktree "*) path="${line#worktree }"; branch=""; locked=0; lockwhy=""; stalepid=""; [ -n "$main" ] || main="$path" ;;
 		"branch "*) branch="${line#branch refs/heads/}" ;;
-		"locked"*) locked=1 ;;
+		"locked"*) locked=1; lockwhy="${line#locked}" ;;
 		"")
 			if [ -n "$path" ]; then
+				note=""
 				rpath="$(realpath "$path" 2>/dev/null)" || rpath="$path"
 				rmain="$(realpath "$main" 2>/dev/null)" || rmain="$main"
 				if [ "$rpath" = "$rmain" ] || [ "$rpath" = "$self" ] || [ "$branch" = "$db" ]; then
 					:
 				elif [ ! -d "$path" ]; then
 					:
-				elif [ "$locked" = 1 ]; then
+				elif [ "$locked" = 1 ] && ! stalepid="$(prune_lock_is_stale "$lockwhy")"; then
 					printf 'KEEP %s: locked\n' "$path"
 					kept=$((kept + 1))
-				elif ! head="$(git -C "$path" rev-parse HEAD 2>/dev/null)"; then
-					printf 'KEEP %s: HEAD unreadable\n' "$path"
+				elif note="${stalepid:+ - stale lock (pid $stalepid dead)}"; ! head="$(git -C "$path" rev-parse HEAD 2>/dev/null)"; then
+					printf 'KEEP %s: HEAD unreadable%s\n' "$path" "$note"
 					kept=$((kept + 1))
 				elif why="$(prune_classify "$cwd" "$path" "$branch" "$db" "$min_age")"; then
-					if [ "$apply" = 1 ] && ! why="$(prune_apply_one "$cwd" "$path" "$branch" "$head")"; then
+					if [ "$apply" = 1 ] && ! why="$(prune_apply_one "$cwd" "$path" "$branch" "$head" "$stalepid")"; then
 						# Past the probes the worktree may already be gone: say so, never "KEEP".
 						case "$why" in
-						*"nothing pruned") printf 'KEEP %s: %s\n' "$path" "$why"; kept=$((kept + 1)) ;;
-						*) printf 'PARTIAL %s: %s\n' "$path" "$why"; failed=$((failed + 1)) ;;
+						*"nothing pruned") printf 'KEEP %s: %s%s\n' "$path" "$why" "$note"; kept=$((kept + 1)) ;;
+						*) printf 'PARTIAL %s: %s%s\n' "$path" "$why" "$note"; failed=$((failed + 1)) ;;
 						esac
 					else
-						printf '%s %s [%s]\n' "$verb" "$path" "${branch:-detached}"
+						printf '%s %s [%s]%s\n' "$verb" "$path" "${branch:-detached}" "$note"
 						pruned=$((pruned + 1))
 					fi
 				else
-					printf 'KEEP %s: %s\n' "$path" "$why"
+					printf 'KEEP %s: %s%s\n' "$path" "$why" "$note"
 					kept=$((kept + 1))
 				fi
 			fi
