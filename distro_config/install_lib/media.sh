@@ -15,7 +15,57 @@ fi
 # INSTALL FUNCTIONS
 # ============================================================================
 
+# _download_resumable <url> <dest> — fetch a large file over a flaky link. Each attempt
+# runs wget -c, then curl -C - on the same file, so a dropped connection resumes from
+# the bytes already on disk instead of restarting (#1237: a 337 MB .deb died at 175 MB
+# after wget's 20 in-place retries). The partial file is never deleted here: the caller
+# owns the temp dir and removes it on success or after the final failure.
+#   DOWNLOAD_ATTEMPTS   outer attempts (default 3)
+#   DOWNLOAD_RETRY_WAIT seconds between retries, also wget/curl's own wait (default 10)
+_download_resumable() {
+    local url="$1" dest="$2"
+    local attempts="${DOWNLOAD_ATTEMPTS:-3}" wait_s="${DOWNLOAD_RETRY_WAIT:-10}" n
+
+    for (( n = 1; n <= attempts; n++ )); do
+        if run_or_echo wget -c --tries=5 --retry-connrefused --waitretry="$wait_s" \
+                --timeout=30 --read-timeout=60 -O "$dest" "$url" 2>>"${LOG_FILE:-/dev/null}"; then
+            return 0
+        fi
+        if command_exists curl && run_or_echo curl -fL -C - --retry 5 --retry-delay "$wait_s" \
+                --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+                -o "$dest" "$url" 2>>"${LOG_FILE:-/dev/null}"; then
+            return 0
+        fi
+        print_status "warning" "Download attempt $n/$attempts failed; partial file kept for resume"
+        [ "$n" -lt "$attempts" ] && sleep "$wait_s"
+    done
+    return 1
+}
+
+# install_utilities (system_utils.sh) calls this as well as its own registry entry, so a
+# failure used to be retried in full later in the same run (#1237). The marker is keyed
+# to the orchestrator's PID ($$ is unchanged inside run_install's subshells) and holds
+# the run's LOG_FILE, so a reused PID from an older run never matches. The second call
+# replays the first call's exit code instead of downloading again.
+_fourk_run_marker() {
+    printf '%s/dotfiles-4k-attempted.%s' "${TMPDIR:-/tmp}" "$$"
+}
+
 install_4k_video_downloader() {
+    local marker rc=0
+    marker="$(_fourk_run_marker)"
+    if [ -f "$marker" ] && [ "$(head -1 "$marker")" = "${LOG_FILE:-}" ]; then
+        rc="$(sed -n 2p "$marker")"
+        print_status "info" "4K Video Downloader Plus already attempted in this run (exit ${rc:-?}); not retrying"
+        return "${rc:-1}"
+    fi
+
+    _install_4k_video_downloader_once || rc=$?
+    printf '%s\n%s\n' "${LOG_FILE:-}" "$rc" > "$marker" 2>/dev/null || true
+    return "$rc"
+}
+
+_install_4k_video_downloader_once() {
     if dpkg -l 4kvideodownloaderplus 2>/dev/null | grep -q '^ii'; then
         print_status "info" "4K Video Downloader Plus already installed"
         return 0
@@ -46,24 +96,23 @@ install_4k_video_downloader() {
     local tmp_dir
     tmp_dir=$(mktemp -d)
 
-    if wget -O "$tmp_dir/4kvideodownloaderplus.deb" "$deb_url" 2>>"$LOG_FILE" || \
-       run_or_echo curl -L -o "$tmp_dir/4kvideodownloaderplus.deb" "$deb_url" 2>>"$LOG_FILE"; then
-        if run_or_echo sudo apt-get install -y "$tmp_dir/4kvideodownloaderplus.deb"; then
-            rm -rf "$tmp_dir"
-            if dpkg -l 4kvideodownloaderplus 2>/dev/null | grep -q '^ii'; then
-                print_status "success" "4K Video Downloader Plus is ready"
-            else
-                print_status "warning" "4K Video Downloader Plus installed but could not be verified"
-            fi
-        else
-            rm -rf "$tmp_dir"
-            print_status "error" "4K Video Downloader Plus installation failed"
-            return 1
-        fi
-    else
+    if ! _download_resumable "$deb_url" "$tmp_dir/4kvideodownloaderplus.deb"; then
         rm -rf "$tmp_dir"
         print_status "error" "Failed to download 4K Video Downloader Plus from: $deb_url"
         return 1
+    fi
+
+    if ! run_or_echo sudo apt-get install -y "$tmp_dir/4kvideodownloaderplus.deb"; then
+        rm -rf "$tmp_dir"
+        print_status "error" "4K Video Downloader Plus installation failed"
+        return 1
+    fi
+    rm -rf "$tmp_dir"
+
+    if dpkg -l 4kvideodownloaderplus 2>/dev/null | grep -q '^ii'; then
+        print_status "success" "4K Video Downloader Plus is ready"
+    else
+        print_status "warning" "4K Video Downloader Plus installed but could not be verified"
     fi
 }
 

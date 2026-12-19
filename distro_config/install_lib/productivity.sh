@@ -6,9 +6,9 @@
 # Depends on: print_status, command_exists, install_package, setup_flatpak,
 #             check_internet, $PACKAGE_MANAGER, $INSTALL_CMD
 #
-# The PWA install functions (google_calendar, notion_calendar, google_tasks,
-# valor_digital, linear, miro) share ~80% of their structure but are kept
-# expanded for behavior-preserving migration. A future refactor could DRY
+# The PWA install functions (google_calendar, notion_calendar, valor_digital,
+# linear) share ~80% of their structure but are kept expanded for
+# behavior-preserving migration. A future refactor could DRY
 # them via a helper like create_pwa_desktop_entry(name, url, icon_src, cat).
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
@@ -157,71 +157,12 @@ EOF
 }
 
 install_google_tasks() {
-    print_status "section" "GOOGLE TASKS"
+    print_status "section" "GOOGLE TASKS (PWA)"
 
-    local desktop_dir="$HOME/.local/share/applications"
-    local desktop_file="$desktop_dir/google-tasks.desktop"
-
-    local script_root
-    script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-    local icon_src="$script_root/assets/google_tasks_app.png"
-    local icon_theme_dir="$HOME/.local/share/icons/hicolor/256x256/apps"
-    local icon_path="$icon_theme_dir/google-tasks.png"
-    local icon_value="google-tasks"
-
-    if [ -f "$desktop_file" ]; then
-        print_status "info" "Google Tasks desktop entry already exists, updating"
-    fi
-
-    if ! command_exists google-chrome; then
-        print_status "error" "Google Chrome not found. Google Tasks PWA requires Chrome."
-        print_status "info" "Install Chrome first and re-run this step."
-        return 1
-    fi
-
-    print_status "info" "Creating Google Tasks desktop entry..."
-    run_or_echo mkdir -p "$desktop_dir"
-
-    if [ -f "$icon_src" ]; then
-        print_status "info" "Installing Google Tasks icon..."
-        run_or_echo mkdir -p "$icon_theme_dir"
-        cp "$icon_src" "$icon_path"
-        if command_exists gtk-update-icon-cache; then
-            run_or_echo gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || true
-        fi
-        if command_exists update-desktop-database; then
-            run_or_echo update-desktop-database "$desktop_dir" 2>/dev/null || true
-        fi
-        if [ "${XDG_SESSION_TYPE:-}" = "x11" ] && command_exists gdbus; then
-            gdbus call --session --dest org.gnome.Shell \
-                --object-path /org/gnome/Shell \
-                --method org.gnome.Shell.Eval \
-                "global.reexec_self()" >/dev/null 2>&1 || true
-        else
-            print_status "info" "If the icon doesn't update, press Alt+F2 then 'r' (X11) or log out/in (Wayland)."
-        fi
-    else
-        print_status "warning" "Google Tasks icon not found at $icon_src. Using default icon."
-        icon_value="emblem-default"
-    fi
-
-    cat > "$desktop_file" << EOF
-[Desktop Entry]
-Name=Google Tasks
-Exec=google-chrome --app=https://tasks.google.com
-Terminal=false
-Type=Application
-Icon=${icon_value}
-Categories=Office;ProjectManagement;
-EOF
-    run_or_echo chmod +x "$desktop_file"
-
-    if command_exists update-desktop-database; then
-        run_or_echo update-desktop-database "$desktop_dir" 2>/dev/null || true
-    fi
-
-    print_status "success" "Google Tasks desktop entry created"
-    print_status "info" "Google Tasks: Chrome PWA for tasks.google.com"
+    # assets/google_tasks_app.png is Google's 512px product icon from the same gstatic
+    # branding set as google_keep_app.png (#1237).
+    install_chrome_pwa "Google Tasks" "https://tasks.google.com" "google-tasks" \
+        "google_tasks_app.png" "Office;ProjectManagement;" 512
 }
 
 install_google_keep() {
@@ -377,46 +318,64 @@ EOF
 # COLLABORATION
 # ============================================================================
 
+_miro_installed() {
+    snap list miro >/dev/null 2>&1 || flatpak list 2>/dev/null | grep -q 'com\.miro\.Miro' \
+        || command_exists miro
+}
+
 install_miro() {
     print_status "section" "MIRO"
 
-    if snap list | grep -q miro; then
+    if _miro_installed; then
         print_status "info" "Miro already installed"
         return 0
     fi
 
+    local method
     case "$PACKAGE_MANAGER" in
         apt|dnf|yum|zypper)
             if command_exists snap; then
+                method="Snap"
                 print_status "info" "Installing Miro via Snap..."
-                run_or_echo sudo snap install miro
-                print_status "success" "Miro installed via Snap"
-            else
+                run_or_echo sudo snap install miro || true
+            elif command_exists flatpak; then
+                method="Flatpak"
                 print_status "warning" "Snap not available. Installing Miro via Flatpak..."
-                if command_exists flatpak; then
-                    run_or_echo flatpak install -y flathub com.miro.Miro
-                    print_status "success" "Miro installed via Flatpak"
-                else
-                    print_status "error" "Neither Snap nor Flatpak available. Please install one first."
-                    return 1
-                fi
+                run_or_echo flatpak install -y flathub com.miro.Miro || true
+            else
+                print_status "error" "Neither Snap nor Flatpak available. Please install one first."
+                return 1
             fi
             ;;
         pacman)
             if command_exists flatpak; then
+                method="Flatpak"
                 print_status "info" "Installing Miro via Flatpak..."
-                run_or_echo flatpak install -y flathub com.miro.Miro
-                print_status "success" "Miro installed via Flatpak"
+                run_or_echo flatpak install -y flathub com.miro.Miro || true
             elif command_exists yay; then
+                method="AUR"
                 print_status "info" "Installing Miro from AUR..."
-                run_or_echo yay -S --noconfirm miro-bin || yay -S --noconfirm miro
-                print_status "success" "Miro installed from AUR"
+                run_or_echo yay -S --noconfirm miro-bin || run_or_echo yay -S --noconfirm miro || true
             else
                 print_status "warning" "Please install Miro manually from AUR or via Flatpak"
                 return 1
             fi
             ;;
+        *)
+            print_status "error" "Miro: unsupported package manager '$PACKAGE_MANAGER'"
+            return 1
+            ;;
     esac
+
+    # Judge by what landed, not by the installer's exit code or by having called it:
+    # "Miro installed via Snap" used to print even when no 'miro' snap exists (#1237).
+    [ "${DRY_RUN:-0}" = "1" ] && return 0
+    if _miro_installed; then
+        print_status "success" "Miro installed via $method"
+        return 0
+    fi
+    print_status "error" "Miro install via $method did not produce a Miro package"
+    return 1
 }
 
 # ============================================================================
