@@ -29,6 +29,7 @@ source "$SCRIPT_DIR/lib/mcp_servers.sh"
 source "$SCRIPT_DIR/lib/profiles.sh"
 source "$SCRIPT_DIR/lib/claude_mem.sh"
 source "$SCRIPT_DIR/lib/prune.sh"
+source "$SCRIPT_DIR/lib/ladder_identity.sh"
 
 # ── Step registry ─────────────────────────────────────────────────────────────
 # Each entry: "key|label|function_or_block"
@@ -95,6 +96,7 @@ STEPS=(
     "claude_mem|Configure claude-mem mode"
     "prune|Prune orphaned artifacts (asks before removing)"
     "state_sync|Link private AI-state repo (memories, tasks, specs) + ai-state-sync command"
+    "ladder_identity|Prepare the review-ladder App identity (~/.config/ladder)"
     "lsp_servers|Install language servers for enabled *-lsp plugins"
 )
 
@@ -118,6 +120,7 @@ dispatch_step() {
         claude_mem)     configure_claude_mem ;;
         prune)          prune_orphans ;;
         state_sync)     setup_state_sync ;;
+        ladder_identity) setup_ladder_identity ;;
         *) print_status "error" "Unknown step: $key"; return 1 ;;
     esac
 }
