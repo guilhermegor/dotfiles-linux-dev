@@ -5,6 +5,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
 
 readonly INPUT_SCHEMA="org.gnome.desktop.input-sources"
 readonly KEYBIND_SCHEMA="org.gnome.desktop.wm.keybindings"
+readonly US_PLAIN="('xkb', 'us')"
+readonly US_DEAD_KEYS="('xkb', 'us+alt-intl')"
 
 # Print every match of an ERE in a GVariant list, one per line.
 gv_items() {
@@ -14,9 +16,10 @@ gv_items() {
     grep -oE "$pattern" <<< "$text" || true
 }
 
-# Merge into the current sources: the first en-US entry (any us variant, e.g.
-# us+alt-intl) goes first, ('xkb', 'br') is appended when missing, and every
-# other entry survives unchanged and unduplicated.
+# Merge into the current sources: the first en-US entry goes first, ('xkb', 'br')
+# is appended when missing, and every other entry survives unduplicated. Plain
+# 'us' (the installer default) has no dead keys, so it becomes us+alt-intl; any
+# other us+<variant> the user chose is kept as is.
 merge_input_sources() {
     local current="$1"
     local entry
@@ -27,6 +30,7 @@ merge_input_sources() {
     local us_re="^\('xkb', 'us(\+[^']*)?'\)$"
 
     while IFS= read -r entry; do
+        [[ "$entry" == "$US_PLAIN" ]] && entry="$US_DEAD_KEYS"
         [[ -n "${seen[$entry]:-}" ]] && continue
         seen[$entry]=1
         if [[ -z "$us_entry" && "$entry" =~ $us_re ]]; then
@@ -37,7 +41,7 @@ merge_input_sources() {
         rest+=("$entry")
     done < <(gv_items "\('[^']*', '[^']*'\)" "$current")
 
-    [[ -z "$us_entry" ]] && us_entry="('xkb', 'us')"
+    [[ -z "$us_entry" ]] && us_entry="$US_DEAD_KEYS"
     [[ $has_br -eq 0 ]] && rest+=("('xkb', 'br')")
 
     local joined="$us_entry"
@@ -90,7 +94,7 @@ configure_keyboard_layouts() {
     layouts=$(merge_input_sources "$current")
     gsettings_set_verified "$INPUT_SCHEMA" sources "$layouts" || return 1
     print_status "success" "Input sources: $layouts"
-    print_status "config" "English (US) first, Portuguese (Brazil, ABNT2) = xkb 'br'"
+    print_status "config" "English (US, alt-intl dead keys) first, Portuguese (Brazil, ABNT2) = xkb 'br'"
 
     local keys_current
     local keys
@@ -188,8 +192,8 @@ main() {
     print_status "info" "Next steps:"
     print_status "config" "1. Log out and log back in for changes to take full effect"
     print_status "config" "2. Super+Space switches between English (US) and Portuguese (Brazil)"
-    print_status "config" "3. In US English layout, use ' + c to type ç (cedilla)"
-    print_status "config" "4. You can also use Right Alt (AltGr) + , + c in some contexts"
+    print_status "config" "3. English (US) is us+alt-intl: ' and ~ are dead keys (' + a = á, ~ + a = ã)"
+    print_status "config" "4. ' + c types ç (cedilla) once you have logged back in"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
