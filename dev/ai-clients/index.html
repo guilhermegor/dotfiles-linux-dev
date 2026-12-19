@@ -3220,6 +3220,11 @@ step, run from a terminal outside the checkout.</p>
 <a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>./ai_clients/claude/main.sh<span class="w"> </span>statusline<span class="w">       </span><span class="c1"># claude-hud statusLine only</span>
 <a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>./ai_clients/claude/main.sh<span class="w"> </span>all<span class="w">              </span><span class="c1"># install everything</span>
 </code></pre></div>
+<p>Each step runs isolated: a failing step (or a failing MCP server inside the
+<code>mcp_servers</code> step) does not stop the ones after it. The run prints a failure
+summary at the end and exits non-zero when anything failed
+(dotfiles-linux-dev#1267). The Notesnook MCP build bumps its <code>better-sqlite3</code>
+to 13.x so it builds on Node 26, and sends npm output to the log file.</p>
 <h3 id="stale-checkout-guard-dotfiles-linux-dev643">Stale-checkout guard (dotfiles-linux-dev#643)<a class="headerlink" href="#stale-checkout-guard-dotfiles-linux-dev643" title="Permanent link">&para;</a></h3>
 <p><code>ai_clients/lib/upstream_guard.sh</code> → <code>ai_clients_upstream_guard</code> runs first in
 <code>ai_clients/main.sh</code> and every client <code>main.sh</code>. It fetches, and <strong>refuses</strong> (exit 1)
