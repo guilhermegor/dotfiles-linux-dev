@@ -1528,6 +1528,49 @@ alt_dir_tree() {
     assert_refused 'bash ev*.sh'
 }
 
+@test "#1205: a brace sequence or stacked group is never expanded, it is refused" {
+    evil_script_tree
+    local t0=$SECONDS
+    assert_refused 'bash x{1..1000000000}.sh'
+    assert_refused 'bash x{a..z}{a..z}{a..z}{a..z}{a..z}.sh'
+    assert_refused 'bash x{a,b}{c,d}.sh'
+    assert_refused 'bash x{a,{b,c}}.sh'
+    ((SECONDS - t0 < 20))
+    assert_allowed 'bash ok.sh {1..3}'
+    assert_allowed 'echo x{1..1000000000}.sh'
+}
+
+@test "#1205: a brace word with an unsafe character fails closed" {
+    evil_script_tree
+    assert_refused 'bash {ev@l,ok}.sh'
+    assert_refused 'bash {ok,ev%l}.sh'
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1205: a case after then/else/do keeps the outer case entry" {
+    alt_dir_tree
+    assert_refused 'case x in a) if true; then case y in b) true;; esac; cd sub;; esac; bash evil.sh'
+    assert_refused 'case x in a) for i in 1; do case y in b) true;; esac; cd sub;; esac; done; bash evil.sh'
+    assert_allowed 'if true; then case y in b) true;; esac; fi; bash ok.sh'
+}
+
+@test "#1205: shopt text in an argument is no option change" {
+    evil_script_tree
+    assert_allowed "grep -F 'shopt -s nullglob' f; bash ok*.sh"
+    assert_refused 'shopt -s nullglob; bash ev*.sh'
+    assert_refused 'true && shopt -s nocaseglob; bash EV*.sh'
+    assert_refused "eval 'shopt -s dotglob'; bash ev*.sh"
+}
+
+@test "#1205: a direct script keeps the word as written next to its glob result" {
+    evil_script_tree
+    cp evil.sh 'ev[i]l.sh'
+    chmod +x 'ev[i]l.sh'
+    printf '%s\n' 'echo hi' > evil.sh
+    assert_refused './ev[i]l.sh'
+    assert_allowed './ok.sh'
+}
+
 # --- #1202: a script behind a reserved word or a prefix word ---------------------------------
 
 @test "#1202: refuses a script behind a reserved word" {

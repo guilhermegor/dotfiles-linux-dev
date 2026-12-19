@@ -2194,23 +2194,34 @@ commit_expand_script() {
         [[ -n "$hit" ]] && _XGLOB="$hit"
         return 0
     }
-    # _brace_first WORD: the first word bash's brace expansion makes of WORD (`a.{sh,x}` -> `a.sh`).
-    # Only a word of plain name characters is expanded, so the eval cannot run anything.
+    # _brace_first WORD: print the first word bash's brace expansion makes of WORD (`a.{sh,x}` ->
+    # `a.sh`) without evaluating anything. Status 0 printed it, 1 WORD has no brace expression (a lone
+    # `{x}` or `${x}` stays literal), 2 it cannot be resolved safely (a `..` sequence, a nested or
+    # stacked group, a character outside plain names): the caller treats that as unreadable.
     _brace_first() {
-        local safe='^[]A-Za-z0-9_./,{}+*?[-]+$'
-        [[ "$1" == *'{'*'}'* && "$1" =~ $safe ]] || return 1
-        (set -f; eval "set -- $1"; printf '%s' "${1-}")
+        local w="$1" pre rest body post alt safe='^[]A-Za-z0-9_./+*?[-]*$'
+        [[ "$w" == *'{'*'}'* && "$w" != *'${'* ]] || return 1
+        pre="${w%%\{*}" rest="${w#*\{}"
+        body="${rest%%\}*}" post="${rest#*\}}"
+        [[ "$body" == *'{'* ]] && return 2
+        [[ "$body" == *,* || "$body" == *..* ]] || { [[ "$post" == *'{'* ]] && return 2; return 1; }
+        [[ "$body" == *..* || "$post" == *[{}]* ]] && return 2
+        alt="${body%%,*}"
+        [[ "$pre" =~ $safe && "${body//,/}" =~ $safe && "$post" =~ $safe ]] || return 2
+        printf '%s' "$pre$alt$post"
     }
     # _expand_candidates WORD [literal]: the names WORD may stand for, in _XCANDS with a mode in _XCNG
     # (0 expand as a glob, 1 a plain name, 2 the word read literally, kept only where that file exists):
-    # the word as written, its brace expansion, and, because a quoted or escaped glob is a plain name,
-    # the glob characters taken literally.
+    # the word as written, its brace expansion, and, because a quoted or escaped glob or brace is a
+    # plain name, the glob and brace characters taken literally.
     _expand_candidates() {
-        local b
+        local b rc=0
         _XCANDS=("$1") _XCNG=(0)
         [[ "${2:-}" == literal ]] && { _XCNG=(1); return 0; }
-        [[ "$1" == *[*?[]* ]] && { _XCANDS+=("$1"); _XCNG+=(2); }
-        b="$(_brace_first "$1")" || return 0
+        [[ "$1" == *[*?[]* || "$1" == *'{'* ]] && { _XCANDS+=("$1"); _XCNG+=(2); }
+        b="$(_brace_first "$1")" || rc=$?
+        ((rc == 2)) && { _expand_unresolved; return 0; }
+        ((rc)) && return 0
         [[ -n "$b" && "$b" != "$1" ]] || return 0
         _XCANDS+=("$b") _XCNG+=(0)
         [[ "$b" == *[*?[]* ]] && { _XCANDS+=("$b"); _XCNG+=(2); }
@@ -2273,9 +2284,6 @@ commit_expand_script() {
     _expand_one_body() {
         local file='' w syntax_only=0 first shape='' interp=bash fn_rc=0 cmode=0 procsub=0 literal=''
         first="${_CMD_WORDS[0]:-}"
-        [[ "$first" == case ]] && _XCASE+=("${#_XFR_DIR[@]}")
-        [[ "$first" == "esac" ]] && ((${#_XCASE[@]})) && unset "_XCASE[${#_XCASE[@]}-1]"
-        [[ " ${_CMD_WORDS[*]} " == *' shopt '* && " ${_CMD_WORDS[*]} " == *[Gg]lob* ]] && _XGLOBOPT=1
         [[ " ${_CMD_WORDS[*]} " == *GLOBIGNORE=* || " ${_CMD_WORDS[*]} " == *' LC_ALL='* ]] && _XGLOBOPT=1
         [[ " ${_CMD_WORDS[*]} " == *' LC_COLLATE='* || " ${_CMD_WORDS[*]} " == *' export GLOBIGNORE'* ]] && _XGLOBOPT=1
         _expand_function_cd || fn_rc=$?
@@ -2286,6 +2294,11 @@ commit_expand_script() {
         done
         _expand_strip_prefix
         first="${_CMD_WORDS[0]:-}"
+        [[ "$first" == case ]] && _XCASE+=("${#_XFR_DIR[@]}")
+        [[ "$first" == "esac" ]] && ((${#_XCASE[@]})) && unset "_XCASE[${#_XCASE[@]}-1]"
+        # a glob option is changed only by a `shopt` in command position (or one `eval` runs)
+        [[ "$first" == shopt || "$first" == eval ]] && [[ " ${_CMD_WORDS[*]} " == *' shopt '* \
+            && " ${_CMD_WORDS[*]} " == *[Gg]lob* ]] && _XGLOBOPT=1
         if ((_XSTRIP)) && [[ "$first" == cd || "$first" == pushd || "$first" == popd ]]; then
             _expand_dir_unknown   # behind a reserved or prefix word the move may not happen: unknown
             return 0
@@ -2340,6 +2353,7 @@ commit_expand_script() {
         esac
         ((_XDIR_CD)) && _expand_substitution
         # a globbed interpreter path (`/bin/ba?h`) runs the first file it names
+        local first0="$first"
         if [[ "$first" == */* && "$first" == *[*?[]* ]]; then
             _expand_glob "$first"
             first="$_XGLOB"
@@ -2361,7 +2375,7 @@ commit_expand_script() {
             shape=dot file="${_CMD_WORDS[1]:-}"
             _expand_procsub_file || return 0
         elif [[ "$first" == */* ]]; then
-            shape=direct file="$first"
+            shape=direct file="$first0"   # the word as written: its candidates add the glob and literal reads
         elif [[ "$first" == *.sh && "$first" != *[\$\`~]* ]] && ((_XDIR_OK)) && _expand_sourcepath "$first"; then
             # A bare `x.sh` runs the first $PATH match, never ./x.sh unless `.` is on PATH (#1198).
             shape=direct file="$_XSRCFILE" literal=literal
