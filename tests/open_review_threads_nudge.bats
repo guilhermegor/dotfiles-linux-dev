@@ -1149,3 +1149,37 @@ slash_dev_loop() {
     [[ "$output" == *"UNKNOWN"* ]]
     [[ "$output" != *"PR #55"* ]]
 }
+
+# --- a resolved thread whose last comment is the operator's is never reported (#1213) -------------
+
+@test "resolved thread with a short operator reply as last comment does not block (#1213)" {
+    export PR_VIEW_NUMBER=80
+    jq -nc '{data: {repository: {pullRequest: {
+        reviewThreads: {totalCount: 1, nodes: [
+            {isResolved: true, path: "a/b.sh", comments: {totalCount: 2, nodes: [
+                {author: {login: "coderabbitai", __typename: "Bot"}, body: "finding"},
+                {author: {login: "guilhermegor", __typename: "User"}, body: "done"}
+            ]}}
+        ]},
+        comments: {totalCount: 0, nodes: []}
+    }}}}' >"$FIXTURE_DIR/80.json"
+    run bash -c "payload false | '$HOOK'"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"needs a REPLY"* ]]
+}
+
+@test "unresolved thread with a short operator reply still blocks (#1213 control)" {
+    export PR_VIEW_NUMBER=81
+    jq -nc '{data: {repository: {pullRequest: {
+        reviewThreads: {totalCount: 1, nodes: [
+            {isResolved: false, path: "a/b.sh", comments: {totalCount: 2, nodes: [
+                {author: {login: "coderabbitai", __typename: "Bot"}, body: "finding"},
+                {author: {login: "guilhermegor", __typename: "User"}, body: "done"}
+            ]}}
+        ]},
+        comments: {totalCount: 0, nodes: []}
+    }}}}' >"$FIXTURE_DIR/81.json"
+    run bash -c "payload false | '$HOOK'"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"needs a REPLY"* ]]
+}
