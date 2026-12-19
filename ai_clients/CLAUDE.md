@@ -1299,6 +1299,12 @@ make ai_clients        # interactive menu (choose steps individually)
 ./ai_clients/claude/main.sh all              # install everything
 ```
 
+Each step runs isolated: a failing step (or a failing MCP server inside the
+`mcp_servers` step) does not stop the ones after it. The run prints a failure
+summary at the end and exits non-zero when anything failed
+(dotfiles-linux-dev#1267). The Notesnook MCP build bumps its `better-sqlite3`
+to 13.x so it builds on Node 26, and sends npm output to the log file.
+
 ### Stale-checkout guard (dotfiles-linux-dev#643)
 
 `ai_clients/lib/upstream_guard.sh` → `ai_clients_upstream_guard` runs first in

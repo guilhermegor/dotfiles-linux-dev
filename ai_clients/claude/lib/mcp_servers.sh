@@ -14,14 +14,34 @@ install_mcp_servers() {
         return 1
     fi
 
-    _install_context7 "$env_file"
-    _install_tavily "$env_file"
-    _install_playwright_mcp
-    _install_chrome_devtools_mcp
-    _install_notesnook "$env_file"
-    _install_linear
-    _install_notion
-    _install_axiom
+    MCP_FAILURES=()
+    _run_mcp_installer context7 _install_context7 "$env_file"
+    _run_mcp_installer tavily _install_tavily "$env_file"
+    _run_mcp_installer playwright _install_playwright_mcp
+    _run_mcp_installer chrome-devtools _install_chrome_devtools_mcp
+    _run_mcp_installer notesnook _install_notesnook "$env_file"
+    _run_mcp_installer linear _install_linear
+    _run_mcp_installer notion _install_notion
+    _run_mcp_installer axiom _install_axiom
+
+    if [ ${#MCP_FAILURES[@]} -gt 0 ]; then
+        print_status "error" "MCP server(s) failed: ${MCP_FAILURES[*]}"
+        return 1
+    fi
+}
+
+# Runs one MCP installer in a subshell that keeps errexit, so a failing server
+# is recorded in MCP_FAILURES instead of skipping the servers after it. Never
+# call it from an `if`/`||` condition: bash would disable errexit inside.
+_run_mcp_installer() {
+    local name="$1" rc=0
+    shift
+    set +e
+    ( set -e; "$@" )
+    rc=$?
+    set -e
+    [ "$rc" -eq 0 ] || MCP_FAILURES+=("$name")
+    return 0
 }
 
 _install_linear() {
@@ -198,9 +218,9 @@ _install_notesnook() {
         fi
     fi
 
-    print_status "info" "Building notesnook MCP (npm install + build)..."
-    if ! (cd "$install_dir" && npm install --no-fund --no-audit && npm run build); then
-        print_status "error" "notesnook build failed — skipping notesnook"
+    print_status "info" "Building notesnook MCP (npm install + build; output in $LOG_FILE)..."
+    if ! _build_notesnook "$install_dir"; then
+        print_status "error" "notesnook build failed (see $LOG_FILE) — skipping notesnook"
         return 1
     fi
     if [ ! -f "$install_dir/dist/index.js" ]; then
@@ -244,6 +264,21 @@ _install_notesnook() {
 
     print_status "success" "notesnook MCP registered (SSE transport, user scope)"
     print_status "info" "Export notes from Notesnook desktop into: $sync_root/export"
+}
+
+# Builds notesnook with its better-sqlite3 dependency bumped to 13.x: the ^12
+# line pinned upstream declares engines up to Node 25 and its native build
+# fails on Node 26 (an npm "overrides" entry conflicts with a direct
+# dependency, so the dependency itself is bumped). npm output goes to
+# $LOG_FILE, never the terminal.
+_build_notesnook() {
+    local dir="$1"
+    (
+        cd "$dir" &&
+            npm pkg set 'dependencies.better-sqlite3=^13.2.0' &&
+            npm install --no-fund --no-audit &&
+            npm run build
+    ) >> "$LOG_FILE" 2>&1
 }
 
 _install_context7() {
