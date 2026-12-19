@@ -46,7 +46,7 @@ run:  ## Complete initial setup (RECOMMENDED first-time entry point)
 
 ##@ System Setup
 
-.PHONY: setup_env install_programs rclone_mount install_coding irpf_download set_shortcuts ubuntu_workspace vscode_setup vscode_restore bash_profile starship_setup starship_menu starship_undo_previous starship_undo_original
+.PHONY: setup_env install_programs rclone_mount install_coding irpf_download set_shortcuts ubuntu_workspace vscode_setup vscode_restore bash_profile git_aliases starship_setup starship_menu starship_undo_previous starship_undo_original
 
 setup_env:  ## Prompt to create .env from .env.example
 	@bash distro_config/setup_env.sh
@@ -85,6 +85,10 @@ ubuntu_workspace:  ## Configure GNOME workspace, dock, theme, app folders
 bash_profile:  ## Ensure ~/.bash_profile loads ~/.bashrc
 	@echo "Ensuring ~/.bash_profile loads ~/.bashrc..."
 	@bash code_editors/bash_profile_snippet.sh
+
+git_aliases:  ## Set global git aliases (git log-history)
+	@echo "Setting global git aliases..."
+	@bash code_editors/setup_git_aliases.sh
 
 starship_setup:  ## Install Starship prompt + Bash autocomplete
 	@echo "Installing Starship, Bash integration, and autocomplete..."

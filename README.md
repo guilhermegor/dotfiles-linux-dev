@@ -31,6 +31,7 @@
 - [Custom Shortcuts](distro_config/set_custom_shortcuts.sh) - Custom keyboard and application shortcuts (`make set_shortcuts`)
 - [IRPF Download Utility](distro_config/irpf_download.sh) - Brazilian tax software downloader (`make irpf_download`)
 - [Bash Profile Loader](code_editors/bash_profile_snippet.sh) - Ensure login shells load `~/.bashrc` (`make bash_profile`)
+- [Git Aliases](code_editors/setup_git_aliases.sh) - Sets the global `git log-history` alias (graph, stats, dd/mm/yyyy dates) once in `~/.gitconfig`, idempotently (`make git_aliases`)
 - [Starship + Bash Setup](code_editors/setup_starship_bash.sh) - Installs Starship with plain-text symbols, Bash integration, autocomplete, and rollback targets (`make starship_setup`; `make starship_menu` for the interactive menu, `make starship_undo_previous` / `make starship_undo_original` to roll back)
 - [Free Download Manager](distro_config/install_lib/sharing.sh) - Installs the IDM-like download manager from the vendor's official amd64 `.deb` (apt distros only; skipped if already installed), placed in the Sharing GNOME folder
 - [rclone On-Demand Cloud Mount](distro_config/install_lib/sharing.sh) - Installs `rclone`, writes the `rclone.conf` skeleton and a systemd user mount unit (creating the mount point, default `~/OneDrive`, never running the interactive `rclone config` wizard; `make rclone_mount` enables and verifies the mount, and the installer runs it unattended — re-runs on an already-mounted machine are a no-op), replacing Insync (no longer installed; `uninstall_insync` remains the migration path) and its full local mirror — remote name, region, account kind, and mount point are asked in Custom Installation only, defaulted silently otherwise — see [docs/rclone-mount-migration-360.md](docs/rclone-mount-migration-360.md) for the operator runbook
@@ -459,6 +460,7 @@ dotfiles-linux-dev/
 │   ├── 🧩 vscode.sh               # VS Code setup
 │   ├── ♻️ vscode_restore.sh       # VS Code restore
 │   ├── 🐚 bash_profile_snippet.sh # Ensure ~/.bash_profile loads ~/.bashrc
+│   ├── 🌿 setup_git_aliases.sh    # Global git aliases (git log-history)
 │   └── ⭐ setup_starship_bash.sh  # Starship prompt + Bash integration
 │
 ├── 📁 drivers/                   # Hardware driver configurations
@@ -585,6 +587,7 @@ Run `make help` to see all available commands, or check these common recipes:
 
 ### Shell and Prompt
 - `make bash_profile` - Make login shells load `~/.bashrc`
+- `make git_aliases` - Set the global `git log-history` alias (idempotent; written to `~/.gitconfig`, not `~/.bashrc`)
 - `make starship_setup` - Install Starship with plain-text symbols and Bash integration
 - `make starship_menu` - Interactive Starship / Bash setup menu
 - `make starship_undo_previous` - Roll back the Starship/Bash setup to the previous backup
