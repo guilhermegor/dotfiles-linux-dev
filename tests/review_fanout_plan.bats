@@ -564,6 +564,31 @@ EOF
     [[ "$(reason_for 603)" == *"DIRTY"* ]]
 }
 
+@test "an UNKNOWN merge state is excluded by name, never the queue head (#1218)" {
+    stub_gh_prs <<EOF
+[{"number":604,"headRefOid":"ffff6666","mergeStateStatus":"UNKNOWN","isDraft":false,
+  "reviews":[],"comments":[],
+  "commits":[{"oid":"ffff6666","committedDate":"$(ago 3600)"}],
+  "statusCheckRollup":[]}]
+EOF
+    run python3 "$PLANNER"
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.dispatchable | length' <<<"$output")" -eq 0 ]
+    [[ "$(reason_for 604)" == *"merge state UNKNOWN"* ]]
+}
+
+@test "a DIRTY exclusion carries dirty and base for the guard, and drain is on (#1218)" {
+    stub_gh_prs <<EOF
+[{"number":605,"headRefOid":"eeee5555","mergeStateStatus":"DIRTY","isDraft":false,
+  "reviews":[],"comments":[],
+  "commits":[{"oid":"eeee5555","committedDate":"$(ago 3600)"}],
+  "statusCheckRollup":[]}]
+EOF
+    run python3 "$PLANNER"
+    [ "$status" -eq 0 ]
+    jq -e '.excluded[0].dirty == true and .excluded[0].base == "master" and .drain == true' <<<"$output"
+}
+
 @test "a draft pull request is excluded" {
     stub_gh_prs <<EOF
 [{"number":604,"headRefOid":"ffff6666","mergeStateStatus":"BLOCKED","isDraft":true,
