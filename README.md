@@ -441,6 +441,17 @@ not a merge: use Codex's memory on one machine at a time (see `ai_clients/CLAUDE
 `~/.codex` is never synced; `~/.qwen`, `~/.copilot` and `~/.kimi-code` hold no authored
 state beyond the `AGENTS.md` that `make ai_clients` deploys.
 
+### Review-Ladder Key (per machine, never copied)
+
+The reviewer ladder posts as the GitHub App `guilhermegor-review-ladder` and reads
+`~/.config/ladder/app.json` and `~/.config/ladder/app.pem` (mode 600). The
+`ladder_identity` step of `make ai_clients` creates the directory (700), writes
+`app.json` (no secret) and moves a `~/Downloads/guilhermegor-review-ladder.*.pem`
+into place. With no key it prints the steps and **fails**: open
+github.com/settings/apps/guilhermegor-review-ladder, click "Generate a private key",
+re-run. The key is regenerated on each new machine, never copied from the old one
+and never stored in this repo or in ai-clients-state.
+
 <!-- slug: project-structure -->
 ## Project Structure
 ```text
