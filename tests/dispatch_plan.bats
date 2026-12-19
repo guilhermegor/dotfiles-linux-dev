@@ -451,6 +451,14 @@ field() {
     [ "$(field '.excluded | length')" -eq 0 ]
 }
 
+@test "a non-numeric DISPATCH_PLAN_BLOCKED_JOBS falls back to the default, never UNKNOWN (#1293)" {
+    stub_gh "[$(issue_json 8 free/a.sh)]" "" "" 0 "" "[]" \
+        8 '[{"state":"closed","repository":{"full_name":"acme/widgets"},"number":7}]'
+    DISPATCH_PLAN_BLOCKED_JOBS=abc run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '.dispatchable[0].issue')" = "8" ]
+}
+
 @test "many open issues: the parallel blocked_by read fits a budget a serial read would blow (#1215)" {
     local issues="" n
     for n in $(seq 1 40); do

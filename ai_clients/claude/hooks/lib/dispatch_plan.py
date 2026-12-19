@@ -511,7 +511,7 @@ source "$roadmap_unblock_sh"
 gh() { timeout "${DISPATCH_PLAN_GH_TIMEOUT:-15}" gh "$@"; }
 
 jobs="${DISPATCH_PLAN_BLOCKED_JOBS:-8}"
-case "$jobs" in''|*[!0-9]*|0) jobs=8 ;; esac
+case "$jobs" in "" | *[!0-9]* | 0) jobs=8 ;; esac
 [ "$jobs" -le 32 ] || jobs=32
 running=0
 
