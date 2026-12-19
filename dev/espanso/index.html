@@ -459,6 +459,34 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#the-bin-path-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The ~/bin PATH line
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The ~/bin PATH line">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#removing-duplicates-left-by-older-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removing duplicates left by older versions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -848,6 +876,34 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#the-bin-path-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The ~/bin PATH line
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The ~/bin PATH line">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#removing-duplicates-left-by-older-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Removing duplicates left by older versions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -973,6 +1029,30 @@
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>make<span class="w"> </span>install_espanso_packages<span class="w">   </span><span class="c1"># copies packages → ~/.config/espanso/packages/</span>
 </code></pre></div>
 <p>Packages are copied verbatim; <code>setup.sh</code> runs post-copy if present.</p>
+<h2 id="the-bin-path-line">The <code>~/bin</code> PATH line<a class="headerlink" href="#the-bin-path-line" title="Permanent link">&para;</a></h2>
+<p>Every <code>setup.sh</code> that creates terminal wrappers in <code>~/bin</code> appends this exact
+line to <code>~/.profile</code> (always), <code>~/.bashrc</code> and <code>~/.zshrc</code> (only if they exist):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/bin:</span><span class="nv">$PATH</span><span class="s2">"</span>
+</code></pre></div>
+<p>Before appending, each script checks for that line as a fixed string:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>grep<span class="w"> </span>-qF<span class="w"> </span><span class="s1">'export PATH="$HOME/bin:$PATH"'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$rc</span><span class="s2">"</span>
+</code></pre></div>
+<p>The check is the same literal inline in every script, not a shared helper.
+<code>make install_espanso_packages</code> copies each package directory on its own, so a
+helper would have to be duplicated into every package anyway (or the Makefile
+taught to ship a shared one); one inline line keeps each package
+self-contained. <code>tests/espanso_setup_path_idempotent.bats</code> checks that every
+script uses this exact check and runs each script twice against a temporary
+<code>$HOME</code> to make sure each rc file ends up with the line exactly once.</p>
+<h3 id="removing-duplicates-left-by-older-versions">Removing duplicates left by older versions<a class="headerlink" href="#removing-duplicates-left-by-older-versions" title="Permanent link">&para;</a></h3>
+<p>Older versions of <code>git_sync_origin</code> and <code>gitpull_safe</code> used a check that
+never matched (dotfiles-linux-dev#1222), so every install appended one more
+copy of the line. The setup scripts do not rewrite existing rc files. To keep
+only the first copy, run this once (it saves each file as <code>&lt;file&gt;.bak</code> first):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">for</span><span class="w"> </span>rc<span class="w"> </span><span class="k">in</span><span class="w"> </span>~/.profile<span class="w"> </span>~/.bashrc<span class="w"> </span>~/.zshrc<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span><span class="o">[</span><span class="w"> </span>-f<span class="w"> </span><span class="s2">"</span><span class="nv">$rc</span><span class="s2">"</span><span class="w"> </span><span class="o">]</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="k">continue</span><span class="p">;</span><span class="w"> </span>cp<span class="w"> </span><span class="s2">"</span><span class="nv">$rc</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$rc</span><span class="s2">.bak"</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>awk<span class="w"> </span>-v<span class="w"> </span><span class="nv">l</span><span class="o">=</span><span class="s1">'export PATH="$HOME/bin:$PATH"'</span><span class="w"> </span><span class="s1">'$0 != l || !seen++'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$rc</span><span class="s2">.bak"</span><span class="w"> </span>&gt;<span class="w"> </span><span class="s2">"</span><span class="nv">$rc</span><span class="s2">"</span><span class="p">;</span><span class="w"> </span><span class="k">done</span>
+</code></pre></div>
+<p>Open a new terminal afterwards. <code>$PATH</code> in shells that are already open still
+holds the repeated entries.</p>
 
 
 
