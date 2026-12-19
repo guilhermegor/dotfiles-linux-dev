@@ -127,13 +127,18 @@ teardown() {
 # The resolver (find_app_desktop_file, nested in organize_app_folders) is what
 # turns "verify before writing" into "fail loud, don't guess". Asserted
 # statically against the function's own source text — the same style already
-# used above for MISSING_DESKTOP_IDS — because /usr/share/applications,
-# /var/lib/snapd/desktop/applications, and the flatpak export dir are not
-# writable from an unprivileged test process.
-@test "the resolver searches all four XDG application directories it claims to" {
+# used above for MISSING_DESKTOP_IDS — because /usr/local/share/applications,
+# /usr/share/applications, /var/lib/snapd/desktop/applications, and the
+# system flatpak export dir are not writable from an unprivileged test
+# process. #1249 added /usr/local (where install_f3_qt writes its launcher)
+# and the per-user flatpak export dir; tests/app_folder_desktop_dirs.bats
+# places a launcher found only in each of those two.
+@test "the resolver searches all six XDG application directories it claims to" {
     local fn_body
     fn_body="$(declare -f organize_app_folders)"
     [[ "$fn_body" == *'$HOME/.local/share/applications/$app_name'* ]]
+    [[ "$fn_body" == *'$HOME/.local/share/flatpak/exports/share/applications/$app_name'* ]]
+    [[ "$fn_body" == *'/usr/local/share/applications/$app_name'* ]]
     [[ "$fn_body" == *'/usr/share/applications/$app_name'* ]]
     [[ "$fn_body" == *'/var/lib/snapd/desktop/applications/$app_name'* ]]
     [[ "$fn_body" == *'/var/lib/flatpak/exports/share/applications/$app_name'* ]]
