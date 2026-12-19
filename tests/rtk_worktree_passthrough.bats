@@ -78,3 +78,28 @@ run_hook() {
     [ "$status" -eq 0 ]
     [[ "$output" == *FAKE_RTK_CALLED* ]]
 }
+
+# --- rtk absent from PATH (dotfiles-linux-dev#1285) ---------------------------------------------
+
+@test "no rtk anywhere passes the command through silently" {
+    run bash -c "PATH='/usr/bin:/bin' RTK_BREW_PREFIXES='$BATS_TEST_TMPDIR/none' bash '$HOOK' 2>'$BATS_TEST_TMPDIR/err'" <<<"$(payload /x 'npm test')"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ ! -s "$BATS_TEST_TMPDIR/err" ]
+}
+
+@test "rtk under a Homebrew prefix is used when absent from PATH" {
+    mkdir -p "$BATS_TEST_TMPDIR/brew/bin"
+    cp "$FAKE_BIN/rtk" "$BATS_TEST_TMPDIR/brew/bin/rtk"
+    run bash -c "PATH='/usr/bin:/bin' RTK_BREW_PREFIXES='$BATS_TEST_TMPDIR/brew' bash '$HOOK'" <<<"$(payload /x 'npm test')"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *FAKE_RTK_CALLED* ]]
+}
+
+@test "no rtk and no jq passes through silently" {
+    mkdir -p "$BATS_TEST_TMPDIR/nojq"
+    ln -s "$(command -v bash)" "$BATS_TEST_TMPDIR/nojq/bash"
+    run "$BATS_TEST_TMPDIR/nojq/bash" -c "PATH='$BATS_TEST_TMPDIR/nojq' RTK_BREW_PREFIXES='$BATS_TEST_TMPDIR/none' '$BATS_TEST_TMPDIR/nojq/bash' '$HOOK'" <<<"x"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
