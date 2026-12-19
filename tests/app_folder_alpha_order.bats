@@ -111,3 +111,44 @@ setup() {
     [ "$status" -eq 0 ]
     [ "$output" = "'Code'" ]
 }
+
+# --- #1223: reset the stale app-picker-layout ---------------------------------
+#
+# folder-children alone does not reorder the grid: app-picker-layout pins each
+# icon to its old page/position. The owner run must reset it after writing the
+# folders; the additive path unit (#796) must not, or every package change
+# would discard the owner's hand-arranged grid. These run the real script with
+# a PATH-stubbed gsettings; DRY_RUN=1 sends each write to stdout.
+
+layout_stubs() {
+    STUBS="$(mktemp -d)"
+    printf '#!/bin/bash\n[ "$1" = "get" ] && { echo "'"''"'"; exit 0; }\nexit 0\n' > "$STUBS/gsettings"
+    printf '#!/bin/bash\nexit 0\n' > "$STUBS/dconf"
+    chmod +x "$STUBS/gsettings" "$STUBS/dconf"
+    mkdir -p "$STUBS/home/.local/share/applications"
+    : > "$STUBS/home/.local/share/applications/nvidia-settings.desktop"
+}
+
+@test "the owner run resets app-picker-layout after writing folder-children" {
+    layout_stubs
+    trap 'rm -rf "$STUBS"' RETURN
+    HOME="$STUBS/home" DRY_RUN=1 PATH="$STUBS:$PATH" \
+        run bash "$REPO_ROOT/distro_config/ubuntu_workspace.sh" --folders-only
+    [ "$status" -eq 0 ]
+    local children_line reset_line
+    children_line=$(grep -n "dry-run\] gsettings set org.gnome.desktop.app-folders folder-children" <<< "$output" | cut -d: -f1)
+    reset_line=$(grep -n "dry-run\] gsettings reset org.gnome.shell app-picker-layout" <<< "$output" | cut -d: -f1)
+    [ -n "$children_line" ]
+    [ -n "$reset_line" ]
+    [ "$reset_line" -gt "$children_line" ]
+}
+
+@test "the additive path unit never resets app-picker-layout" {
+    layout_stubs
+    trap 'rm -rf "$STUBS"' RETURN
+    HOME="$STUBS/home" DRY_RUN=1 PATH="$STUBS:$PATH" \
+        run bash "$REPO_ROOT/distro_config/ubuntu_workspace.sh" --folders-only --additive
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"folder-children"* ]]
+    [[ "$output" != *"app-picker-layout"* ]]
+}

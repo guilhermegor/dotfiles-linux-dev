@@ -57,23 +57,87 @@ done
 shopt -u nullglob
 unset _uw_script_dir _uw_lib
 
+# True when a GSettings schema (fixed or relocatable) is installed. A
+# relocatable schema such as org.gnome.Terminal.Legacy.Profile is listed only
+# by `list-relocatable-schemas`, never by `list-schemas`.
+# $1: schema id, e.g. org.gnome.Ptyxis
+_uw_schema_exists() {
+    { gsettings list-schemas; gsettings list-relocatable-schemas; } 2>/dev/null \
+        | grep -qxF "$1"
+}
+
+# A fresh Ptyxis profile id in the shape Ptyxis itself generates for a new
+# profile (g_dbus_generate_guid: 32 lowercase hex characters).
+_uw_new_ptyxis_uuid() {
+    od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+# Ptyxis (Ubuntu 25.10+) keeps its profiles in the relocatable schema
+# org.gnome.Ptyxis.Profile at /org/gnome/Ptyxis/Profiles/<uuid>/, and its
+# `palette` key takes a palette NAME, not a colour list: the bundled
+# palettes are resources named <id>.palette, and `tango` is the Tango
+# palette (with its own dark variant). Before Ptyxis first runs, no profile
+# exists yet; Ptyxis then uses the first entry of `profile-uuids`, or creates
+# one, so a profile created here is the one it opens.
+_uw_configure_ptyxis() {
+    local uuid uuids
+    uuid=$(gsettings get org.gnome.Ptyxis default-profile-uuid 2>/dev/null | tr -d "'")
+    if [ -z "$uuid" ]; then
+        uuids=$(gsettings get org.gnome.Ptyxis profile-uuids 2>/dev/null)
+        uuid=$(grep -oE "'[^']+'" <<< "$uuids" | head -n 1 | tr -d "'")
+    fi
+    if [ -z "$uuid" ]; then
+        uuid=$(_uw_new_ptyxis_uuid)
+        run_or_echo gsettings set org.gnome.Ptyxis profile-uuids "['${uuid}']" || return 1
+    fi
+    if [[ ! "$uuid" =~ ^[A-Za-z0-9_-]+$ ]]; then
+        print_status "warning" "Unexpected Ptyxis profile id '${uuid}' — Ptyxis not configured"
+        return 1
+    fi
+
+    local profile="org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/${uuid}/"
+    run_or_echo gsettings set org.gnome.Ptyxis default-profile-uuid "$uuid" || return 1
+    run_or_echo gsettings set "$profile" palette 'tango' || return 1
+    run_or_echo gsettings set org.gnome.Ptyxis interface-style 'dark' || return 1
+    print_status "success" "Ptyxis configured with the Tango palette (dark)"
+}
+
+_uw_configure_gnome_terminal() {
+    local profile_id
+    profile_id=$(gsettings get org.gnome.Terminal.ProfilesList default 2>/dev/null | tr -d "'")
+    if [[ ! "$profile_id" =~ ^[A-Za-z0-9_-]+$ ]]; then
+        print_status "warning" "No default gnome-terminal profile found — gnome-terminal not configured"
+        return 1
+    fi
+
+    local profile="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:${profile_id}/"
+    run_or_echo gsettings set "$profile" use-theme-colors false || return 1
+    run_or_echo gsettings set "$profile" palette "['rgb(46,52,54)', 'rgb(204,0,0)', 'rgb(78,154,6)', 'rgb(196,160,0)', 'rgb(52,101,164)', 'rgb(117,80,123)', 'rgb(6,152,154)', 'rgb(211,215,207)', 'rgb(85,87,83)', 'rgb(239,41,41)', 'rgb(138,226,52)', 'rgb(252,233,79)', 'rgb(114,159,207)', 'rgb(173,127,168)', 'rgb(52,226,226)', 'rgb(238,238,236)']" || return 1
+    run_or_echo gsettings set "$profile" background-color 'rgb(0,0,0)' || return 1
+    run_or_echo gsettings set "$profile" foreground-color 'rgb(255,255,255)' || return 1
+    run_or_echo gsettings set "$profile" bold-color-same-as-fg true || return 1
+    run_or_echo gsettings set "$profile" bold-color 'rgb(238,238,236)' || return 1
+    print_status "success" "gnome-terminal configured with Tango Dark theme"
+}
+
+# Configure whichever terminal is installed, judged by its GSettings schema:
+# Ubuntu 25.10 ships Ptyxis and no gnome-terminal, so writing the gnome-terminal
+# keys unconditionally only printed "No such schema" errors and a false success.
 configure_terminal() {
     print_status "info" "Configuring terminal profile..."
-    
-    # get default profile ID
-    local profile_id
-    profile_id=$(gsettings get org.gnome.Terminal.ProfilesList default)
-    profile_id=${profile_id:1:-1} # remove single quotes
-    
-    # configure terminal appearance
-    run_or_echo gsettings set org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:${profile_id}/ use-theme-colors false
-    run_or_echo gsettings set org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:${profile_id}/ palette "['rgb(46,52,54)', 'rgb(204,0,0)', 'rgb(78,154,6)', 'rgb(196,160,0)', 'rgb(52,101,164)', 'rgb(117,80,123)', 'rgb(6,152,154)', 'rgb(211,215,207)', 'rgb(85,87,83)', 'rgb(239,41,41)', 'rgb(138,226,52)', 'rgb(252,233,79)', 'rgb(114,159,207)', 'rgb(173,127,168)', 'rgb(52,226,226)', 'rgb(238,238,236)']"
-    run_or_echo gsettings set org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:${profile_id}/ background-color 'rgb(0,0,0)'
-    run_or_echo gsettings set org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:${profile_id}/ foreground-color 'rgb(255,255,255)'
-    run_or_echo gsettings set org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:${profile_id}/ bold-color-same-as-fg true
-    run_or_echo gsettings set org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:${profile_id}/ bold-color 'rgb(238,238,236)'
-    
-    print_status "success" "Terminal configured with Tango Dark theme"
+    local configured=0
+
+    if _uw_schema_exists org.gnome.Ptyxis; then
+        _uw_configure_ptyxis && configured=1
+    fi
+    if _uw_schema_exists org.gnome.Terminal.Legacy.Profile; then
+        _uw_configure_gnome_terminal && configured=1
+    fi
+
+    if [ "$configured" -eq 0 ]; then
+        print_status "warning" "No configurable terminal found (Ptyxis or gnome-terminal) — terminal profile not changed"
+    fi
+    return 0
 }
 
 set_dark_mode() {
@@ -285,8 +349,9 @@ configure_dock() {
         fi
     done
     
-    # 7. Terminal
-    for app in 'org.gnome.Terminal.desktop' 'gnome-terminal.desktop'; do
+    # 7. Terminal. Ptyxis is Ubuntu 25.10's default; gnome-terminal wins when
+    # both exist, since there it was installed on purpose.
+    for app in 'org.gnome.Terminal.desktop' 'gnome-terminal.desktop' 'org.gnome.Ptyxis.desktop'; do
         if result=$(find_desktop_file "$app"); then
             favorites+=("'$result'")
             break
@@ -303,8 +368,9 @@ configure_dock() {
     # extras are appended in their existing relative order (see #103).
     #
     # DOCK_UNPINNED (#392) is a DECLARATION of intent, not a permanent
-    # blocklist: it stops these three specific ids from being re-added by the
-    # merge above. If the owner pins one of them by hand again, this list
+    # blocklist: it stops these specific ids from being re-added by the
+    # merge above. Ubuntu's stock pins (the installer, App Center and Help)
+    # are listed too, since a fresh install puts them in the live dock. If the owner pins one of them by hand again, this list
     # will silently unpin it again on the next run — that is the deliberate
     # (if surprising) consequence of stating the removal here instead of
     # deleting the pin once by hand.
@@ -316,6 +382,9 @@ configure_dock() {
         "'docker-desktop.desktop'" "'docker_docker-desktop.desktop'" "'docker.desktop'"
         "'google-chrome.desktop'" "'chrome.desktop'"
         "'soundcloud.desktop'"
+        "'ubuntu-desktop-bootstrap_ubuntu-desktop-bootstrap.desktop'"
+        "'snap-store_snap-store.desktop'"
+        "'org.gnome.Yelp.desktop'"
     )
     local current_favorites_str
     current_favorites_str=$(gsettings get org.gnome.shell favorite-apps 2>/dev/null) || current_favorites_str=""
@@ -484,7 +553,9 @@ configure_power_settings() {
 # replaces each folder's `apps` list wholesale and so wipes hand placements;
 # unattended, that would undo drag-and-drop on every package change. This
 # wrapper stands in for run_or_echo while organize_app_folders runs:
-#   - `reset-recursively` is dropped and `name` is written only to a folder
+#   - `reset-recursively` and `reset` (the app-picker-layout reset, which
+#     would discard hand-arranged grid positions) are dropped, and `name`
+#     is written only to a folder
 #     with no name yet (never renames,
 #     never resets, so a hand-made or hand-renamed folder is untouched);
 #   - `apps` and `folder-children` writes become union(live, computed), via
@@ -500,7 +571,7 @@ _additive_gsettings_set() {
 
 _additive_run_or_echo() {
     # $1 $2 = gsettings set; $3 = schema(:path); $4 = key; $5 = value
-    if [ "${1:-}" = "gsettings" ] && [ "${2:-}" = "reset-recursively" ]; then
+    if [ "${1:-}" = "gsettings" ] && { [ "${2:-}" = "reset-recursively" ] || [ "${2:-}" = "reset" ]; }; then
         return 0
     fi
     if [ "${1:-}" = "gsettings" ] && [ "${2:-}" = "set" ]; then
@@ -1584,6 +1655,10 @@ EOF
         ordered_folder_ids_str=$(IFS=,; echo "${ordered_folder_ids[*]}")
         run_or_echo gsettings set org.gnome.desktop.app-folders folder-children "[${ordered_folder_ids_str}]"
         print_status "success" "App folders organized in custom order: ${ordered_folder_ids_str}"
+        # A stale app-picker-layout pins every icon to its old page/position,
+        # so new folders and apps land in arbitrary spots. Empty, GNOME lays
+        # the grid out alphabetically. Additive mode drops this reset.
+        run_or_echo gsettings reset org.gnome.shell app-picker-layout
     else
         print_status "warning" "No folders were created"
     fi
