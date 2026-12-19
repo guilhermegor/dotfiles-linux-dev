@@ -37,5 +37,6 @@ setup_ladder_identity() {
         return 1
     fi
 
+    chmod 600 "$pem"
     print_status "success" "Review-ladder identity ready ($dir)"
 }

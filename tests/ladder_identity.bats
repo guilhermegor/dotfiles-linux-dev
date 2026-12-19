@@ -42,11 +42,12 @@ run_step() {
 @test "existing files are left untouched" {
     mkdir -p "$TMP/home/.config/ladder"
     echo '{"keep": 1}' > "$TMP/home/.config/ladder/app.json"
-    echo keepme > "$TMP/home/.config/ladder/app.pem"
+    echo keepme > "$TMP/home/.config/ladder/app.pem"; chmod 644 "$TMP/home/.config/ladder/app.pem"
     echo other > "$TMP/home/Downloads/guilhermegor-review-ladder.x.pem"
     run_step
     [ "$status" -eq 0 ]
     [ "$(cat "$TMP/home/.config/ladder/app.json")" = '{"keep": 1}' ]
     [ "$(cat "$TMP/home/.config/ladder/app.pem")" = keepme ]
+    [ "$(stat -c %a "$TMP/home/.config/ladder/app.pem")" = 600 ]
     [ -e "$TMP/home/Downloads/guilhermegor-review-ladder.x.pem" ]
 }
