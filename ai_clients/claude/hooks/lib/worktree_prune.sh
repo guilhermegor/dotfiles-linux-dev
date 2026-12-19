@@ -307,7 +307,12 @@ prune_apply_one() {
 		|| { echo "HEAD moved since classification, nothing pruned"; return 1; }
 	why="$(prune_tree_is_noise_only "$path")" || { echo "$why, nothing pruned"; return 1; }
 	# --force is needed for the untracked noise (twice: a stale lock is still a lock); ignored/secret-shaped files were screened out.
-	[ -z "$stalepid" ] || forceflags="--force --force"
+	if [ -n "$stalepid" ]; then
+		local cur
+		cur="$(git -C "$cwd" worktree list --porcelain | awk -v p="$path" '$0=="worktree " p{f=1;next} f&&/^locked/{sub(/^locked ?/,"");print;exit} f&&/^$/{exit}')"
+		[ "$(prune_lock_is_stale "$cur")" = "$stalepid" ] || { echo "lock changed since classification, nothing pruned"; return 1; }
+		forceflags="--force --force"
+	fi
 	# shellcheck disable=SC2086
 	git -C "$cwd" worktree remove $forceflags "$path" 2>/dev/null || { echo "worktree remove failed"; return 1; }
 	[ -n "$branch" ] || return 0
