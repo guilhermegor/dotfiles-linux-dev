@@ -46,7 +46,8 @@ run_main() {
 
 @test "a step keeps its own set -e behaviour" {
     FAIL_STEPS="settings" run_main all
-    ! grep -q "after-failure" "$TMP/ran"
+    run grep -q "after-failure" "$TMP/ran"
+    [ "$status" -ne 0 ]
 }
 
 @test "explicit step list: failure does not stop later steps" {
@@ -79,11 +80,12 @@ run_main() {
         _install_notesnook() { echo ran:notesnook >> "$TMP/mcp"; false; echo after >> "$TMP/mcp"; }
         install_mcp_servers
     '
+    [[ "$output" == *"MCP server(s) failed: notesnook"* ]]
     [ "$status" -ne 0 ]
     grep -qx "ran:_install_axiom" "$TMP/mcp"
     grep -qx "ran:_install_linear" "$TMP/mcp"
-    ! grep -qx "after" "$TMP/mcp"
-    [[ "$output" == *"MCP server(s) failed: notesnook"* ]]
+    run grep -qx "after" "$TMP/mcp"
+    [ "$status" -ne 0 ]
 }
 
 @test "notesnook build: npm output goes to LOG_FILE, not the terminal" {
