@@ -26,6 +26,7 @@
 #### **Distribution Setup**
 - [Install Programs](distro_config/install_programs.sh) - Automated installation of essential programs (`make install_programs`)
 - [Ubuntu Workspace Setup](distro_config/ubuntu_workspace.sh) - Ubuntu-specific workspace configuration (`make ubuntu_workspace`): themes the terminal that is actually installed (Ptyxis on Ubuntu 25.10, GNOME Terminal otherwise; neither prints a warning, never a false success), sorts the app grid into alphabetical folders, and pins the dock without Ubuntu's stock installer, App Center and Help entries
+- [glow Markdown Reader](distro_config/install_lib/system_utils.sh) - Installs `glow` from the official `.deb` (checksum-verified; apt distros only, skipped if already installed) so Markdown, tables included, renders in the terminal; the snap is avoided because its confinement cannot read `/tmp` or hidden folders
 - [Coding Environment](distro_config/install_coding.sh) - Languages, editors, databases and AI CLIs from a registry-driven menu (`make install_coding`)
 - [Machine Environment](distro_config/setup_env.sh) - Creates the project `.env` from `.env.example` and derives `~/.claude/.env` from it (`make setup_env`; see [Machine Secrets](#machine-secrets-never-in-this-public-repo))
 - [Custom Shortcuts](distro_config/set_custom_shortcuts.sh) - Custom keyboard and application shortcuts (`make set_shortcuts`)

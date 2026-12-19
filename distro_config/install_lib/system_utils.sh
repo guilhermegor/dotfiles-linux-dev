@@ -653,6 +653,72 @@ grant_flameshot_portal_permission() {
     return 0
 }
 
+# glow: terminal Markdown renderer. Official .deb (not the snap, whose confinement
+# cannot read /tmp or hidden folders), verified against the release checksums.txt.
+_GLOW_RELEASES_URL="https://github.com/charmbracelet/glow/releases"
+
+_glow_install_deb() {
+    local arch="$1" tmp_dir tag ver asset expected actual rc=1
+
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        print_status "info" "[dry-run] would download, verify and install the glow ${arch} .deb from $_GLOW_RELEASES_URL"
+        return 0
+    fi
+
+    tmp_dir=$(mktemp -d)
+    tag=$(curl -fsIL -o /dev/null -w '%{url_effective}' "$_GLOW_RELEASES_URL/latest" 2>>"$LOG_FILE" | sed 's|.*/||')
+    ver="${tag#v}"
+    asset="glow_${ver}_${arch}.deb"
+    if [ -z "$ver" ]; then
+        print_status "warning" "Could not resolve the latest glow release"
+    elif ! curl -fL -o "$tmp_dir/glow.deb" "$_GLOW_RELEASES_URL/download/$tag/$asset" 2>>"$LOG_FILE" \
+        || ! curl -fL -o "$tmp_dir/checksums.txt" "$_GLOW_RELEASES_URL/download/$tag/checksums.txt" 2>>"$LOG_FILE"; then
+        print_status "warning" "Failed to download glow $asset or its checksums"
+    else
+        expected=$(awk -v a="$asset" '$2 == a || $2 == "*" a {print $1; exit}' "$tmp_dir/checksums.txt")
+        actual=$(sha256sum "$tmp_dir/glow.deb" | awk '{print $1}')
+        if [ -z "$expected" ] || [ "${actual,,}" != "${expected,,}" ]; then
+            print_status "error" "glow .deb failed checksum verification: NOT installing"
+        elif sudo apt-get install -y "$tmp_dir/glow.deb"; then
+            print_status "success" "glow installed from official .deb"
+            rc=0
+        else
+            print_status "warning" "glow .deb installation failed"
+        fi
+    fi
+    rm -rf "$tmp_dir"
+    return "$rc"
+}
+
+install_glow() {
+    print_status "section" "GLOW MARKDOWN READER"
+
+    if command_exists glow; then
+        print_status "info" "glow already installed"
+        return 0
+    fi
+
+    local arch download_arch
+    arch=$(dpkg --print-architecture 2>/dev/null || uname -m)
+    case "$arch" in
+        amd64|x86_64)  download_arch="amd64" ;;
+        arm64|aarch64) download_arch="arm64" ;;
+        *)
+            print_status "warning" "glow has no prebuilt .deb for architecture: $arch"
+            return 1
+            ;;
+    esac
+
+    case "$PACKAGE_MANAGER" in
+        apt)
+            _glow_install_deb "$download_arch" || return 1
+            ;;
+        *)
+            install_package "glow" "glow" "glow" "glow" || return 1
+            ;;
+    esac
+}
+
 install_flameshot() {
     print_status "section" "FLAMESHOT SCREENSHOT TOOL"
 
@@ -1406,6 +1472,7 @@ INSTALL_REGISTRY+=(
     "install_utilities:System Utilities::"
     "install_openlogi:openlogi (Logitech HID++ manager):Sistema:"
     "install_fastfetch:fastfetch (system info)::"
+    "install_glow:glow (terminal Markdown reader)::"
     "install_flameshot:Flameshot Screenshot Tool:Utilitarios:org.flameshot.Flameshot.desktop"
     # gnome_folder is Sistema, not Utilitarios: Rofi was duplicated into both
     # System (this file's own hardcoded system_app_names list in
