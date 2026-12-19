@@ -189,7 +189,7 @@ install_extensions() {
                 if code --install-extension "$extension" --force; then ok=true; break; fi
                 [[ $attempt -ge $max_attempts ]] && break
                 print_status "warning" "Install failed (attempt $attempt/$max_attempts), retrying: $extension"
-                sleep $((attempt * retry_delay))
+                sleep $((attempt * 10#$retry_delay))
                 attempt=$((attempt + 1))
             done
             if $ok; then
