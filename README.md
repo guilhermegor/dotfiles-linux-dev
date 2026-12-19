@@ -428,6 +428,9 @@ gh repo create guilhermegor/ai-clients-state --private   # once, ever
 Sessions then pull on start and commit + push on exit, automatically. Outside a
 session (or from a keyboard shortcut) run `ai-state-sync pull` / `ai-state-sync push`.
 Conflicts are reported, never auto-resolved. Details: `ai_clients/CLAUDE.md`.
+The first download in `state_sync` may take a while: it waits up to 300 s (hooks use 20 s;
+`AI_STATE_TIMEOUT` overrides both). A failed download is reported and retried on the next
+run, never read as an empty remote.
 
 Codex's memory (`~/.codex/memories_1.sqlite`, `goals_1.sqlite`) rides the same repo on
 its own `codex` branch, as **text dumps** (`state-dump/*.sql`) taken from a sqlite

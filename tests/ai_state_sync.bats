@@ -88,6 +88,72 @@ fake_token() { printf 'ghp_%s' "$(printf 'A%.0s' $(seq 1 36))"; }
     [ ! -d "$AI_STATE_GIT_DIR" ]
 }
 
+# git stub that fails every `fetch` (a timeout or dropped link) and passes the rest through.
+stub_failing_fetch() {
+    local real
+    real="$(command -v git)"
+    printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = fetch ] && exit 1; done\nexec %s "$@"\n' "$real" >"$T/bin/git"
+    chmod +x "$T/bin/git"
+}
+
+@test "setup: a failed fetch of an existing branch is not reported as an empty remote" {
+    seed_remote "memory/lessons.md" "remote lesson"
+    stub_failing_fetch
+    run bash "$SYNC" setup
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"download"*"failed"* ]]
+    [[ "$output" != *"remote is empty"* ]]
+    [ ! -d "$AI_STATE_GIT_DIR" ]
+}
+
+@test "setup: a really empty remote still sets up and says so" {
+    run bash "$SYNC" setup
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"remote is empty"* ]]
+    [ -d "$AI_STATE_GIT_DIR" ]
+}
+
+@test "setup: a half-initialised git dir is repaired, not called already set up" {
+    seed_remote "memory/lessons.md" "remote lesson"
+    git init -q -b main --bare "$AI_STATE_GIT_DIR"
+    git --git-dir="$AI_STATE_GIT_DIR" remote add origin "$AI_STATE_REMOTE"
+    run bash "$SYNC" setup
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"already set up"* ]]
+    [ "$(cat "$CLAUDE_CONFIG_DIR/memory/lessons.md")" = "remote lesson" ]
+}
+
+@test "setup: a set-up dir on an empty remote stays 'already set up'" {
+    run bash "$SYNC" setup
+    run bash "$SYNC" setup
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"already set up"* ]]
+}
+
+@test "push refuses when the remote branch exists but was never fetched" {
+    seed_remote "memory/lessons.md" "remote lesson"
+    git init -q -b main --bare "$AI_STATE_GIT_DIR"
+    git --git-dir="$AI_STATE_GIT_DIR" remote add origin "$AI_STATE_REMOTE"
+    mkdir -p "$CLAUDE_CONFIG_DIR/memory"
+    printf 'local\n' >"$CLAUDE_CONFIG_DIR/memory/other.md"
+    run bash "$SYNC" push
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"never fetched"* ]]
+    [ "$(git --git-dir="$AI_STATE_REMOTE" ls-tree -r --name-only main)" = "memory/lessons.md" ]
+    [ -z "$(git --git-dir="$AI_STATE_GIT_DIR" rev-list --all)" ]
+}
+
+@test "setup uses a 300s limit by default and AI_STATE_TIMEOUT overrides it" {
+    printf '#!/bin/bash\nprintf "%%s\\n" "$1" >>"%s/timeout.log"\nshift\nexec "$@"\n' "$T" >"$T/bin/timeout"
+    chmod +x "$T/bin/timeout"
+    unset AI_STATE_TIMEOUT
+    run bash "$SYNC" setup
+    [ "$(sort -u "$T/timeout.log")" = "300" ]
+    rm -rf "$AI_STATE_GIT_DIR" "$T/timeout.log"
+    AI_STATE_TIMEOUT=77 run bash "$SYNC" setup
+    [ "$(sort -u "$T/timeout.log")" = "77" ]
+}
+
 @test "the state_sync step installs the standalone ai-state-sync command" {
     export AI_STATE_BIN_DIR="$T/localbin"
     run bash -c "
