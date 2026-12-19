@@ -82,6 +82,13 @@
 # re-deriving it — so keeping the second query here costs one extra `gh api graphql` call per
 # gated PR, not a duplicated implementation.
 
+# dotfiles-linux-dev#1213: a thread that is resolved AND whose last comment is the operator's is
+# never reported (the shared gate's `_gate_problems_filter` enforces it), even when the reply was
+# short or an earlier reply was deleted. The repo-wide cwd fallback outside /dev-loop is KEPT, on
+# purpose: it is the only coverage for a session on a branch with no PR, and it already fails
+# open, caps the scan and caches the verdict; with the false positive above fixed, a finished
+# review can no longer block Stop repeatedly.
+
 set -u
 
 # No jq: announce once per session, never block (#1169; exit 2 would loop, see lib/jq_missing_notice.sh).

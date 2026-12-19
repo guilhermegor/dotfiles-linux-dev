@@ -131,7 +131,7 @@ reviewed_fixture() {
 
 @test "no substantive human reply: asks for a REPLY" {
     # "ok" is under the 100-char floor, so it does not count as an answer.
-    run_filter "$(thread_fixture true "ok")" "coderabbitai"
+    run_filter "$(thread_fixture false "ok")" "coderabbitai"
     [ "$status" -eq 0 ]
     [[ "$output" == *"needs a REPLY"* ]]
 }

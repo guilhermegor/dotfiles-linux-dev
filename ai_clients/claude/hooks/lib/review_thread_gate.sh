@@ -245,7 +245,12 @@ _gate_problems_filter() {
         else ($bots | index($c.author.login // "") | not) end)
        and (($c.body // "" | length) >= $min)))
    | length) as $answers
-| if $answers == 0 then
+| ($t.comments.nodes | last // {}) as $last
+| (if ($bots | index("__NO_ROSTER__"))
+   then (($last.author.__typename // "") != "Bot")
+   else ($bots | index($last.author.login // "") | not) end) as $last_is_human
+| if $t.isResolved and ($t.comments.nodes | length) > 0 and $last_is_human then empty
+  elif $answers == 0 then
     "  \($t.path // "?"): needs a REPLY (and then a resolve)"
   elif ($t.isResolved | not) then
     "  \($t.path // "?"): replied — still needs RESOLVING"
