@@ -368,3 +368,16 @@ teardown() {
 
     [[ "$output" == *"'com.microsoft.VSCode.desktop','org.gnome.Terminal.desktop'"* ]]
 }
+
+# Issue #1283: Espanso's registry entry had no folder and no desktop id, so it
+# was the one app left loose in the app grid. The package ships espanso.desktop.
+@test "install_espanso is registered in Utilitarios with the launcher its package ships" {
+    local entry fn _label folder desktop found=""
+    for entry in "${INSTALL_REGISTRY[@]}"; do
+        IFS=':' read -r fn _label folder desktop <<< "$entry"
+        [ "$fn" = "install_espanso" ] || continue
+        found="$folder:$desktop"
+        break
+    done
+    [ "$found" = "Utilitarios:espanso.desktop" ]
+}
