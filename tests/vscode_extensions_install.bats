@@ -52,3 +52,37 @@ run_install() {
     run grep -iE '^(vscode:)?(codeium\.codeium|github\.copilot(-chat)?)$' "$REPO/.vscode/extensions.txt"
     [ "$status" -ne 0 ]
 }
+
+# dotfiles-linux-dev#1295: a dropped connection must not cost an extension.
+@test "an install that fails once then succeeds is retried and counted as installed" {
+    export STUB_COUNT_FILE="$BATS_TEST_TMPDIR/count" EXTENSION_INSTALL_RETRY_DELAY=0
+    cat > "$BATS_TEST_TMPDIR/bin/code" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+    --list-extensions) ;;
+    --install-extension)
+        echo x >> "$STUB_COUNT_FILE"
+        [ "$(wc -l < "$STUB_COUNT_FILE")" -ge 2 ] || exit 1 ;;
+esac
+STUB
+    run_install "vscode:flaky.ext"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Successfully installed: flaky.ext"* ]]
+    [[ "$output" == *"Failed: 0"* ]]
+    [ "$(wc -l < "$STUB_COUNT_FILE")" -eq 2 ]
+}
+
+@test "an install that always fails is retried the configured times then reported" {
+    export STUB_COUNT_FILE="$BATS_TEST_TMPDIR/count" EXTENSION_INSTALL_RETRY_DELAY=0
+    cat > "$BATS_TEST_TMPDIR/bin/code" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+    --list-extensions) ;;
+    --install-extension) echo x >> "$STUB_COUNT_FILE"; exit 1 ;;
+esac
+STUB
+    run_install "vscode:dead.ext"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Failed extensions: dead.ext"* ]]
+    [ "$(wc -l < "$STUB_COUNT_FILE")" -eq 3 ]
+}
