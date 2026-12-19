@@ -7,7 +7,7 @@
 # npm-based installs (typescript, nestjs, copilot, claude_code).
 #
 # Contains:
-#   - asdf helpers (asdf_set_*, is_tool_*, get_*)
+#   - asdf helpers (asdf_set_global, asdf_ensure_tool, is_tool_*, get_*), ensure_node_for
 #   - npm helpers (npm_install_global, npm_global_install_all_nvm_versions)
 #   - Language installs: nodejs, nvm, npx, typescript, nestjs, rust, flutter (+ fvm)
 #   - Framework CLIs: blueprintx
@@ -22,32 +22,37 @@ fi
 # ASDF / TOOLCHAIN HELPERS
 # ============================================================================
 
+asdf_get_global_version() {
+    local tool="$1"
+    [ -f "$HOME/.tool-versions" ] || return 0
+    awk -v tool="$tool" '$1 == tool { print $2; exit }' "$HOME/.tool-versions"
+}
+
+# Make <version> the only ~/.tool-versions entry for <tool>, keeping every other line. The file
+# is written directly because the command that does it differs per asdf release (`asdf global`
+# before 0.16, `asdf set -u` since). `cat >` keeps a symlinked file a symlink.
 asdf_set_global() {
     local tool="$1"
     local version="$2"
-    run_or_echo asdf set -g "$tool" "$version"
-}
+    local file="$HOME/.tool-versions"
+    local tmp rc=0
 
-asdf_set_local() {
-    local tool="$1"
-    local version="$2"
-    asdf set -l "$tool" "$version"
-}
-
-asdf_is_global_set() {
-    local tool="$1"
-    if [ -f "$HOME/.tool-versions" ]; then
-        grep -q "^$tool " "$HOME/.tool-versions"
-        return $?
+    if ! get_installed_versions "$tool" | grep -qxF -- "$version"; then
+        print_status "error" "Refusing to set $tool to '$version': not an installed version"
+        return 1
     fi
-    return 1
-}
 
-asdf_get_global_version() {
-    local tool="$1"
-    if [ -f "$HOME/.tool-versions" ]; then
-        grep "^$tool " "$HOME/.tool-versions" | awk '{print $2}'
+    [ -e "$file" ] || touch "$file" || return 1
+    tmp="$(mktemp)" || return 1
+    if ! awk -v tool="$tool" -v entry="$tool $version" '
+            $1 == tool { if (!done) print entry; done = 1; next }
+            { print }
+            END { if (!done) print entry }' "$file" > "$tmp" \
+        || ! cat "$tmp" > "$file"; then
+        rc=1
     fi
+    rm -f "$tmp"
+    return "$rc"
 }
 
 get_asdf_version() {
@@ -75,47 +80,132 @@ check_asdf() {
         print_status "config" "  4. Reload your shell:"
         print_status "config" "     source ~/.bashrc"
         echo ""
-        exit 1
+        return 1
     fi
 
     local asdf_version
     asdf_version=$(get_asdf_version)
     print_status "success" "asdf is installed (version: $asdf_version)"
-
-    print_status "info" "Detecting asdf command structure..."
-    if asdf global --help &>/dev/null; then
-        print_status "info" "Using 'asdf global' command"
-    elif asdf set --help &>/dev/null; then
-        print_status "info" "Using 'asdf set -g' command"
-    else
-        print_status "warning" "Could not detect asdf global command structure"
-        print_status "info" "Will try both methods"
-    fi
 }
 
 is_tool_installed() {
     local tool="$1"
-    asdf list "$tool" 2>/dev/null | grep -q .
+    get_installed_versions "$tool" | grep -q .
 }
 
+# One version per line. `asdf list` answers "No versions installed" on stdout when there are
+# none, so only single-word lines (optionally marked `*`) are versions.
 get_installed_versions() {
     local tool="$1"
-    asdf list "$tool" 2>/dev/null | sed 's/^\s*\*//;s/^\s*//;/^$/d'
+    asdf list "$tool" 2>/dev/null | sed -nE 's/^[[:space:]]*\*?[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p'
 }
 
 get_latest_installed_version() {
     local tool="$1"
-    get_installed_versions "$tool" | tail -n1 | xargs
+    get_installed_versions "$tool" | sort -V | tail -n1
 }
 
+# True when ~/.tool-versions names a version of <tool> that asdf can resolve. A leftover such as
+# `nodejs latest` or `rust [2026-12-19` does not count, so a re-run repairs it. system, path: and
+# ref: are asdf's own values that never appear in `asdf list`.
 is_tool_global_set() {
     local tool="$1"
-    asdf_is_global_set "$tool"
+    local version
+    version="$(asdf_get_global_version "$tool")"
+    case "$version" in
+        "") return 1 ;;
+        system|path:*|ref:*) return 0 ;;
+    esac
+    get_installed_versions "$tool" | grep -qxF -- "$version"
 }
 
-get_current_global_version() {
+_asdf_ensure_plugin() {
     local tool="$1"
-    asdf_get_global_version "$tool"
+    local label="$2"
+    local url="$3"
+
+    if asdf plugin list 2>/dev/null | grep -qx "$tool"; then
+        print_status "info" "$label plugin already installed"
+        return 0
+    fi
+
+    print_status "info" "Adding $label plugin to asdf..."
+    if ! run_or_echo asdf plugin add "$tool" "$url"; then
+        print_status "error" "Failed to add the $label plugin to asdf"
+        return 1
+    fi
+    print_status "success" "$label plugin added"
+}
+
+_asdf_install_latest() {
+    local tool="$1"
+    local label="$2"
+
+    print_status "info" "Installing latest $label..."
+    print_status "warning" "This may take several minutes..."
+
+    # PIPESTATUS[0] is asdf's own status; `if asdf ... | tee` would test tee's.
+    run_or_echo asdf install "$tool" latest 2>&1 | tee -a "$LOG_FILE"
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+        print_status "error" "Failed to install $label"
+        return 1
+    fi
+}
+
+# Install <tool> through asdf unless a version is already there, and leave ~/.tool-versions
+# naming an installed one. The file is only touched once such a version is known.
+asdf_ensure_tool() {
+    local tool="$1"
+    local label="$2"
+    local url="$3"
+    local version
+
+    check_asdf || return 1
+    _asdf_ensure_plugin "$tool" "$label" "$url" || return 1
+
+    # A version is already installed; adding another is a deliberate one-off, so the
+    # unattended run keeps what is there rather than asking (#339).
+    if is_tool_installed "$tool"; then
+        print_status "info" "$label already installed — keeping the existing version(s)"
+    else
+        _asdf_install_latest "$tool" "$label" || return 1
+    fi
+    [ "${DRY_RUN:-0}" = "1" ] && return 0
+
+    version="$(get_latest_installed_version "$tool")"
+    if [ -z "$version" ]; then
+        print_status "error" "asdf lists no installed $label version after the install"
+        return 1
+    fi
+
+    if is_tool_global_set "$tool"; then
+        print_status "info" "$label global default: $(asdf_get_global_version "$tool")"
+    elif asdf_set_global "$tool" "$version"; then
+        print_status "success" "$label $version set as global default in ~/.tool-versions"
+    else
+        print_status "error" "Could not set $label $version in ~/.tool-versions"
+        return 1
+    fi
+
+    asdf reshim "$tool" || print_status "warning" "Could not refresh the $label shims"
+    export PATH="${ASDF_DATA_DIR:-$HOME/.asdf}/shims:$PATH"
+}
+
+# Make `node` available for the npm-based installs, whichever manager provides it. nvm is a shell
+# function, so a Node it installed earlier in this run is invisible until nvm.sh is sourced.
+ensure_node_for() {
+    local label="$1"
+    local nvm_sh="${NVM_DIR:-$HOME/.nvm}/nvm.sh"
+
+    command_exists node && return 0
+    if [ -s "$nvm_sh" ]; then
+        # shellcheck source=/dev/null
+        . "$nvm_sh" || true
+        command_exists node && return 0
+    fi
+
+    print_status "info" "Node.js is not installed; installing it first ($label requires it)"
+    install_nodejs
 }
 
 # ============================================================================
@@ -310,127 +400,32 @@ sync_globals_to_all_nvm_versions() {
 install_nodejs() {
     print_status "section" "NODE.JS INSTALLATION"
 
-    if is_tool_installed "nodejs" && is_tool_global_set "nodejs"; then
-        local current_version
-        current_version=$(get_current_global_version "nodejs")
-        print_status "info" "Node.js is already installed with version $current_version set as global"
-        print_status "info" "Skipping Node.js installation as requested"
-        return 0
-    fi
+    asdf_ensure_tool "nodejs" "Node.js" "https://github.com/asdf-vm/asdf-nodejs.git" || return 1
 
-    if ! asdf plugin list | grep -q "^nodejs$"; then
-        print_status "info" "Adding Node.js plugin to asdf..."
-        run_or_echo asdf plugin add nodejs https://github.com/asdf-vm/asdf-nodejs.git
-        print_status "success" "Node.js plugin added"
+    if command_exists node; then
+        print_status "info" "Node.js current version: $(node --version 2>/dev/null || echo 'Not available')"
     else
-        print_status "info" "Node.js plugin already installed"
+        print_status "warning" "Node.js command not found. You may need to restart your shell."
     fi
 
-    local installed_versions
-    installed_versions=$(get_installed_versions "nodejs")
-    local latest_installed
-    latest_installed=$(get_latest_installed_version "nodejs")
-
-    if [ -n "$installed_versions" ]; then
-        print_status "info" "Node.js is already installed with version(s):"
-        echo "$installed_versions" | while read version; do
-            print_status "config" "  - $version"
-        done
-
-        if [ -n "$latest_installed" ] && ! is_tool_global_set "nodejs"; then
-            print_status "info" "Setting latest installed version ($latest_installed) as global default"
-
-            if asdf set -g nodejs "$latest_installed" 2>/dev/null; then
-                print_status "success" "Node.js $latest_installed set as global default (using 'asdf set -g')"
-            elif asdf global nodejs "$latest_installed" 2>/dev/null; then
-                print_status "success" "Node.js $latest_installed set as global default (using 'asdf global')"
-            else
-                echo "nodejs $latest_installed" > "$HOME/.tool-versions"
-                print_status "success" "Node.js $latest_installed set as global default (direct write to ~/.tool-versions)"
-            fi
-
-            run_or_echo asdf reshim nodejs "$latest_installed" 2>/dev/null && print_status "info" "Shims refreshed"
-            return 0
-        fi
-
-        # A version is already installed; adding another is a deliberate one-off, so the
-        # unattended run keeps what is there rather than asking (#339).
-        print_status "info" "Node.js already installed — keeping the existing version(s)"
-        return 0
+    if command_exists npm; then
+        print_status "info" "npm version: $(npm --version 2>/dev/null || echo 'Not available')"
     fi
 
-    local node_version="latest"
-    print_status "info" "Installing latest Node.js"
-
-    print_status "info" "Installing Node.js $node_version..."
-    print_status "warning" "This may take a few minutes..."
-
-    if asdf install nodejs "$node_version" 2>&1 | tee -a "$LOG_FILE"; then
-        local installed_version
-        installed_version=$(asdf list nodejs 2>/dev/null | tail -n1 | sed 's/^\s*\*//;s/^\s*//')
-
-        if [ -z "$installed_version" ]; then
-            installed_version=$(grep "Installed node-" "$LOG_FILE" | tail -n1 | sed 's/.*node-//;s/-.*//')
-        fi
-
-        if [ -z "$installed_version" ]; then
-            installed_version="$node_version"
-        fi
-
-        print_status "success" "Node.js $installed_version installed successfully"
-
-        print_status "info" "Setting $installed_version as global default..."
-
-        if asdf set -g nodejs "$installed_version" 2>/dev/null; then
-            print_status "success" "Node.js $installed_version set as global default (using 'asdf set -g')"
-        elif asdf global nodejs "$installed_version" 2>/dev/null; then
-            print_status "success" "Node.js $installed_version set as global default (using 'asdf global')"
-        else
-            if [ -f "$HOME/.tool-versions" ]; then
-                if grep -q "^nodejs " "$HOME/.tool-versions"; then
-                    sed -i "s/^nodejs .*/nodejs $installed_version/" "$HOME/.tool-versions"
-                else
-                    echo "nodejs $installed_version" >> "$HOME/.tool-versions"
-                fi
-            else
-                echo "nodejs $installed_version" > "$HOME/.tool-versions"
-            fi
-            print_status "success" "Node.js $installed_version set as global default (direct write to ~/.tool-versions)"
-        fi
-
-        run_or_echo asdf reshim nodejs "$installed_version" 2>/dev/null && print_status "info" "Shims refreshed"
-
-        print_status "info" "Verifying installation..."
-        source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
-
-        if command_exists node; then
-            print_status "info" "Node.js current version: $(node --version 2>/dev/null || echo 'Not available')"
-        else
-            print_status "warning" "Node.js command not found. You may need to restart your shell."
-        fi
-
-        if command_exists npm; then
-            print_status "info" "npm version: $(npm --version 2>/dev/null || echo 'Not available')"
-        fi
-
-        if command_exists npx; then
-            print_status "info" "npx version: $(npx --version 2>/dev/null || echo 'Not available')"
-        else
-            print_status "info" "npx not found (it may come with newer npm versions)"
-        fi
-
-        echo ""
-        print_status "info" "Node.js management commands:"
-        print_status "config" "  List all available versions: asdf list all nodejs"
-        print_status "config" "  List installed versions: asdf list nodejs"
-        print_status "config" "  Install specific version: asdf install nodejs 18.19.0"
-        print_status "config" "  Set global version: asdf set -g nodejs 20.11.0"
-        print_status "config" "  Set local version (project): asdf set -l nodejs 18.19.0"
-        print_status "config" "  Check current version: node --version"
+    if command_exists npx; then
+        print_status "info" "npx version: $(npx --version 2>/dev/null || echo 'Not available')"
     else
-        print_status "error" "Failed to install Node.js $node_version"
-        return 1
+        print_status "info" "npx not found (it may come with newer npm versions)"
     fi
+
+    echo ""
+    print_status "info" "Node.js management commands:"
+    print_status "config" "  List all available versions: asdf list all nodejs"
+    print_status "config" "  List installed versions: asdf list nodejs"
+    print_status "config" "  Install specific version: asdf install nodejs 18.19.0"
+    print_status "config" "  Set global version: asdf set -u nodejs 20.11.0"
+    print_status "config" "  Set local version (project): asdf set nodejs 18.19.0"
+    print_status "config" "  Check current version: node --version"
 }
 
 # ============================================================================
@@ -539,10 +534,7 @@ EOF
 install_npx() {
     print_status "section" "NPX INSTALLATION"
 
-    if ! is_tool_installed "nodejs"; then
-        print_status "info" "Node.js is not installed; installing it first (NPX requires it)"
-        install_nodejs
-    fi
+    ensure_node_for "NPX" || return 1
 
     if ! command_exists npm; then
         print_status "error" "npm is not available. Please ensure Node.js is properly installed."
@@ -624,10 +616,7 @@ install_npx() {
 install_typescript() {
     print_status "section" "TYPESCRIPT INSTALLATION"
 
-    if ! is_tool_installed "nodejs"; then
-        print_status "info" "Node.js is not installed; installing it first (TypeScript requires it)"
-        install_nodejs
-    fi
+    ensure_node_for "TypeScript" || return 1
 
     if ! command_exists npm; then
         print_status "error" "npm is not available. Please ensure Node.js is properly installed."
@@ -694,10 +683,7 @@ install_typescript() {
 install_nestjs() {
     print_status "section" "NESTJS CLI INSTALLATION"
 
-    if ! is_tool_installed "nodejs"; then
-        print_status "info" "Node.js is not installed; installing it first (NestJS CLI requires it)"
-        install_nodejs
-    fi
+    ensure_node_for "NestJS CLI" || return 1
 
     if ! command_exists npm; then
         print_status "error" "npm is not available. Please ensure Node.js is properly installed."
@@ -764,132 +750,29 @@ install_nestjs() {
 install_rust() {
     print_status "section" "RUST INSTALLATION"
 
-    if is_tool_installed "rust" && is_tool_global_set "rust"; then
-        local current_version
-        current_version=$(get_current_global_version "rust")
-        print_status "info" "Rust is already installed with version $current_version set as global"
-        print_status "info" "Skipping Rust installation as requested"
-        return 0
-    fi
+    asdf_ensure_tool "rust" "Rust" "https://github.com/asdf-community/asdf-rust.git" || return 1
 
-    if ! asdf plugin list | grep -q "^rust$"; then
-        print_status "info" "Adding Rust plugin to asdf..."
-        run_or_echo asdf plugin add rust https://github.com/asdf-community/asdf-rust.git
-        print_status "success" "Rust plugin added"
+    if command_exists rustc; then
+        print_status "info" "Rust current version: $(rustc --version 2>/dev/null || echo 'Not available')"
     else
-        print_status "info" "Rust plugin already installed"
+        print_status "warning" "Rust command not found. You may need to restart your shell."
     fi
 
-    local installed_versions
-    installed_versions=$(get_installed_versions "rust")
-    local latest_installed
-    latest_installed=$(get_latest_installed_version "rust")
-
-    if [ -n "$installed_versions" ]; then
-        print_status "info" "Rust is already installed with version(s):"
-        echo "$installed_versions" | while read version; do
-            print_status "config" "  - $version"
-        done
-
-        if [ -n "$latest_installed" ] && ! is_tool_global_set "rust"; then
-            print_status "info" "Setting latest installed version ($latest_installed) as global default"
-
-            if asdf set -g rust "$latest_installed" 2>/dev/null; then
-                print_status "success" "Rust $latest_installed set as global default (using 'asdf set -g')"
-            elif asdf global rust "$latest_installed" 2>/dev/null; then
-                print_status "success" "Rust $latest_installed set as global default (using 'asdf global')"
-            else
-                if [ -f "$HOME/.tool-versions" ]; then
-                    if grep -q "^rust " "$HOME/.tool-versions"; then
-                        sed -i "s/^rust .*/rust $latest_installed/" "$HOME/.tool-versions"
-                    else
-                        echo "rust $latest_installed" >> "$HOME/.tool-versions"
-                    fi
-                else
-                    echo "rust $latest_installed" > "$HOME/.tool-versions"
-                fi
-                print_status "success" "Rust $latest_installed set as global default (direct write to ~/.tool-versions)"
-            fi
-
-            run_or_echo asdf reshim rust "$latest_installed" 2>/dev/null && print_status "info" "Shims refreshed"
-            return 0
-        fi
-
-        # A version is already installed; adding another is a deliberate one-off, so the
-        # unattended run keeps what is there rather than asking (#339).
-        print_status "info" "Rust already installed — keeping the existing version(s)"
-        return 0
+    if command_exists cargo; then
+        print_status "info" "Cargo version: $(cargo --version 2>/dev/null || echo 'Not available')"
     fi
 
-    local rust_version="latest"
-    print_status "info" "Installing latest stable Rust"
-
-    print_status "info" "Installing Rust $rust_version..."
-    print_status "warning" "This may take several minutes (Rust compiles from source)..."
-
-    if asdf install rust "$rust_version" 2>&1 | tee -a "$LOG_FILE"; then
-        local installed_version
-        installed_version=$(asdf list rust 2>/dev/null | tail -n1 | sed 's/^\s*\*//;s/^\s*//')
-
-        if [ -z "$installed_version" ]; then
-            installed_version=$(grep -E "Installed rust-|Installed version" "$LOG_FILE" | tail -n1 | sed 's/.*rust-//;s/\s.*//')
-        fi
-
-        if [ -z "$installed_version" ]; then
-            installed_version="$rust_version"
-        fi
-
-        print_status "success" "Rust $installed_version installed successfully"
-
-        print_status "info" "Setting $installed_version as global default..."
-
-        if asdf set -g rust "$installed_version" 2>/dev/null; then
-            print_status "success" "Rust $installed_version set as global default (using 'asdf set -g')"
-        elif asdf global rust "$installed_version" 2>/dev/null; then
-            print_status "success" "Rust $installed_version set as global default (using 'asdf global')"
-        else
-            if [ -f "$HOME/.tool-versions" ]; then
-                if grep -q "^rust " "$HOME/.tool-versions"; then
-                    sed -i "s/^rust .*/rust $installed_version/" "$HOME/.tool-versions"
-                else
-                    echo "rust $installed_version" >> "$HOME/.tool-versions"
-                fi
-            else
-                echo "rust $installed_version" > "$HOME/.tool-versions"
-            fi
-            print_status "success" "Rust $installed_version set as global default (direct write to ~/.tool-versions)"
-        fi
-
-        run_or_echo asdf reshim rust "$installed_version" 2>/dev/null && print_status "info" "Shims refreshed"
-
-        print_status "info" "Verifying installation..."
-        source "$HOME/.asdf/asdf.sh" 2>/dev/null || true
-
-        if command_exists rustc; then
-            print_status "info" "Rust current version: $(rustc --version 2>/dev/null || echo 'Not available')"
-        else
-            print_status "warning" "Rust command not found. You may need to restart your shell."
-        fi
-
-        if command_exists cargo; then
-            print_status "info" "Cargo version: $(cargo --version 2>/dev/null || echo 'Not available')"
-        fi
-
-        echo ""
-        print_status "info" "Rust management commands:"
-        print_status "config" "  List all available versions: asdf list all rust"
-        print_status "config" "  List installed versions: asdf list rust"
-        print_status "config" "  Install specific version: asdf install rust 1.75.0"
-        print_status "config" "  Install stable: asdf install rust stable"
-        print_status "config" "  Install nightly: asdf install rust nightly"
-        print_status "config" "  Set global version: asdf set -g rust 1.75.0"
-        print_status "config" "  Set local version (project): asdf set -l rust stable"
-        print_status "config" "  Check current version: rustc --version"
-        print_status "config" "  Update Rust components: rustup update (if using rustup)"
-    else
-        print_status "error" "Failed to install Rust $rust_version"
-        return 1
-    fi
+    echo ""
+    print_status "info" "Rust management commands:"
+    print_status "config" "  List all available versions: asdf list all rust"
+    print_status "config" "  List installed versions: asdf list rust"
+    print_status "config" "  Install specific version: asdf install rust 1.75.0"
+    print_status "config" "  Install stable: asdf install rust stable"
+    print_status "config" "  Install nightly: asdf install rust nightly"
+    print_status "config" "  Set global version: asdf set -u rust 1.75.0"
+    print_status "config" "  Set local version (project): asdf set rust stable"
+    print_status "config" "  Check current version: rustc --version"
+    print_status "config" "  Update Rust components: rustup update (if using rustup)"
 }
 
 # ============================================================================
