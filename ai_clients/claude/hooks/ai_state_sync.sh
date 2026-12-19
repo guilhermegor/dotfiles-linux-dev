@@ -42,7 +42,8 @@
 #
 # Env: AI_STATE_REPO (default guilhermegor/ai-clients-state), AI_STATE_REMOTE
 # (full URL override, used by tests), AI_STATE_GIT_DIR, AI_STATE_WORK_TREE,
-# AI_STATE_TIMEOUT (seconds per network call, default 20).
+# AI_STATE_TIMEOUT (seconds per network call; default 20 for the hooks, 300 for `setup`,
+# whose first download is a full fetch; when set it overrides both).
 set -uo pipefail
 
 # A caller that is itself inside a git hook or wrapper can export these. --git-dir and
@@ -66,7 +67,10 @@ default_remote() {
     fi
 }
 AI_STATE_REMOTE="${AI_STATE_REMOTE:-$(default_remote)}"
+AI_STATE_TIMEOUT_USER="${AI_STATE_TIMEOUT:-}"
 AI_STATE_TIMEOUT="${AI_STATE_TIMEOUT:-20}"
+SETUP_TIMEOUT_DEFAULT=300
+REMOTE_HEADS=""
 AI_STATE_SQLITE="${AI_STATE_SQLITE:-}" # DB file names (relative to the work tree) to export/restore as text
 HOOK=0 # 1 under --hook: always exit 0, speak only on a pull conflict
 MODE=""
@@ -479,6 +483,11 @@ mode_push() {
 $unmerged"
         finish 1 "unmerged files block syncing: $unmerged"
     fi
+    if never_fetched; then
+        msg="push refused: $AI_STATE_REMOTE has a $BRANCH branch this machine never fetched (a failed setup). Re-run: ./ai_clients/claude/main.sh state_sync"
+        report_forward "$msg"
+        finish 1 "$msg"
+    fi
     rm -f "$HANDOFF" 2>/dev/null || true # re-evaluated from scratch every run
     export_sqlite_dumps
     commit_changes || finish 1 "commit refused: $REFUSAL"
@@ -515,12 +524,33 @@ divergent_files() {
     done < <(g ls-tree -r --name-only "origin/$BRANCH" 2>/dev/null)
 }
 
+# ls-remote of just this client's branch. rc 0 = the remote answered (REMOTE_HEADS is
+# empty only when the branch is truly absent); non-zero = unreachable or timed out, which
+# says nothing about whether the branch exists.
+query_remote_branch() {
+    REMOTE_HEADS="$(net git ls-remote --heads "$AI_STATE_REMOTE" "refs/heads/$BRANCH" 2>/dev/null)"
+}
+
+# True when this git dir has neither a local commit nor an origin/<branch> ref, yet the
+# remote (reachable) lists the branch: a setup whose download failed.
+never_fetched() {
+    [ -d "$AI_STATE_GIT_DIR" ] || return 1
+    g rev-parse -q --verify HEAD >/dev/null 2>&1 && return 1
+    g rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null 2>&1 && return 1
+    query_remote_branch && [ -n "$REMOTE_HEADS" ]
+}
+
 mode_setup() {
+    AI_STATE_TIMEOUT="${AI_STATE_TIMEOUT_USER:-$SETUP_TIMEOUT_DEFAULT}"
     if [ -d "$AI_STATE_GIT_DIR" ]; then
-        say "already set up: $AI_STATE_GIT_DIR"
-        return 0
+        if ! never_fetched; then
+            say "already set up: $AI_STATE_GIT_DIR"
+            return 0
+        fi
+        say "a previous setup never downloaded $BRANCH; redoing it"
+        rm -rf "$AI_STATE_GIT_DIR"
     fi
-    if ! net git ls-remote "$AI_STATE_REMOTE" >/dev/null 2>&1; then
+    if ! query_remote_branch; then
         say "remote $AI_STATE_REMOTE not reachable or does not exist; nothing done."
         say "Create it once (private), then re-run this step:"
         say "  gh repo create $AI_STATE_REPO --private"
@@ -533,24 +563,30 @@ mode_setup() {
     configure_repo
     g remote add origin "$AI_STATE_REMOTE"
 
-    if net git --git-dir="$AI_STATE_GIT_DIR" --work-tree="$AI_STATE_WORK_TREE" \
-        fetch -q origin "$BRANCH" >/dev/null 2>&1; then
-        local diverged
-        diverged="$(divergent_files)"
-        if [ -n "$diverged" ]; then
-            rm -rf "$AI_STATE_GIT_DIR"
-            say "REFUSING to overwrite live files that differ from the state repo:"
-            printf '%s\n' "$diverged" | sed 's/^/  /'
-            say "Move or merge them by hand, then re-run this step."
-            return 1
-        fi
-        g checkout -q -f -B "$BRANCH" "origin/$BRANCH" >/dev/null 2>&1 || return 1
-        g branch -q --set-upstream-to="origin/$BRANCH" "$BRANCH" >/dev/null 2>&1
-        say "state restored from $AI_STATE_REMOTE into $AI_STATE_WORK_TREE"
-        restore_sqlite_dumps || return 1
-    else
+    if [ -z "$REMOTE_HEADS" ]; then
         say "remote is empty: the first SessionEnd (or a manual push) seeds it."
+        return 0
     fi
+    if ! net git --git-dir="$AI_STATE_GIT_DIR" --work-tree="$AI_STATE_WORK_TREE" \
+        fetch -q origin "$BRANCH" >/dev/null 2>&1; then
+        rm -rf "$AI_STATE_GIT_DIR"
+        say "download of $BRANCH from $AI_STATE_REMOTE failed (timeout ${AI_STATE_TIMEOUT}s or network); nothing restored."
+        say "Re-run this step, or raise the limit: AI_STATE_TIMEOUT=900"
+        return 1
+    fi
+    local diverged
+    diverged="$(divergent_files)"
+    if [ -n "$diverged" ]; then
+        rm -rf "$AI_STATE_GIT_DIR"
+        say "REFUSING to overwrite live files that differ from the state repo:"
+        printf '%s\n' "$diverged" | sed 's/^/  /'
+        say "Move or merge them by hand, then re-run this step."
+        return 1
+    fi
+    g checkout -q -f -B "$BRANCH" "origin/$BRANCH" >/dev/null 2>&1 || return 1
+    g branch -q --set-upstream-to="origin/$BRANCH" "$BRANCH" >/dev/null 2>&1
+    say "state restored from $AI_STATE_REMOTE into $AI_STATE_WORK_TREE"
+    restore_sqlite_dumps || return 1
 }
 
 main() {
