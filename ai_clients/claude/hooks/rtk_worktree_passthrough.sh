@@ -30,7 +30,7 @@ set -u
 
 rtk_bin="$(command -v rtk 2>/dev/null || true)"
 if [ -z "$rtk_bin" ]; then
-	for prefix in ${RTK_BREW_PREFIXES:-/home/linuxbrew/.linuxbrew /opt/homebrew /usr/local "$HOME/.linuxbrew"}; do
+	for prefix in ${RTK_BREW_PREFIXES:-/home/linuxbrew/.linuxbrew /opt/homebrew /usr/local ${HOME:+"$HOME/.linuxbrew"}}; do
 		if [ -x "$prefix/bin/rtk" ]; then
 			rtk_bin="$prefix/bin/rtk"
 			break
