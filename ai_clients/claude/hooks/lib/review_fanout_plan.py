@@ -1126,6 +1126,11 @@ def exclusion_reason(pr: dict, now: datetime.datetime, rung: dict) -> str | None
 		return "draft — not yet offered for review"
 	if (pr.get("mergeStateStatus") or "") == "DIRTY":
 		return "merge conflict (mergeStateStatus DIRTY) — a review cannot resolve a conflict"
+	if (pr.get("mergeStateStatus") or "") == "UNKNOWN":
+		return (
+			"merge state UNKNOWN (GitHub has not computed mergeability yet; the PR may be "
+			"DIRTY) — not dispatchable until it settles, re-run the plan (#1218)"
+		)
 
 	head_time = head_commit_time(pr)
 	if head_time is None:
@@ -1358,6 +1363,9 @@ def build_plan() -> dict:
 		reason = exclusion_reason(pr, now, rung)
 		if reason is not None:
 			entry = {"pr": number, "reason": reason}
+			if pr.get("mergeStateStatus") == "DIRTY":
+				# The guard waits on a review-pr-<N> agent resolving this conflict (#1218).
+				entry.update({"dirty": True, "base": base})
 			if reason.startswith("primary review requested"):
 				# The guard must not serve this plan past the deadline (#1123).
 				ask = parse_ts(pending_ask(pr, head_commit_time(pr), now))
@@ -1376,7 +1384,8 @@ def build_plan() -> dict:
 			}
 		)
 
-	drain_serially(dispatchable, excluded, gate_carries_forward(prs))
+	carries = gate_carries_forward(prs)
+	drain_serially(dispatchable, excluded, carries)
 	serial = any(merge_is_serial(c["base"]) for c in dispatchable)
 	dispatchable.sort(key=lambda c: c["pr"])
 	excluded.sort(key=lambda c: c["pr"])
@@ -1387,6 +1396,7 @@ def build_plan() -> dict:
 		"merge_ready": ready,
 		"dispatchable": dispatchable,
 		"excluded": excluded,
+		"drain": carries is not True,
 		# The guard must not cache a plan built while mergeability is still being computed (#1019).
 		"has_unknown_merge_state": any(pr.get("mergeStateStatus") == "UNKNOWN" for pr in prs),
 	}

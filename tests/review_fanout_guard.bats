@@ -1444,6 +1444,65 @@ plan_two_prs() {
     [ "$status" -eq 0 ]
 }
 
+plan_dirty_head_then_next() {
+    jq -n --argjson drain "$1" '{rung: {status: "ok", runtime: "qwen", model: "m", signal: "s"},
+        serial: true, drain: $drain,
+        dispatchable: [{pr: 521, base: "main", head: "f2420a36d5ae", checks: {}}],
+        excluded: [{pr: 520, base: "main", dirty: true, reason: "merge conflict (mergeStateStatus DIRTY)"}]}' >"$PLAN"
+}
+
+@test "a review agent on a DIRTY queue head holds the serial drain (#1218)" {
+    loop_invoked
+    agent_dispatched a1 "review-pr-520"
+    plan_dirty_head_then_next true
+    run_guard
+    [ "$status" -eq 0 ]
+}
+
+@test "without an agent on the DIRTY head the next PR is still named (#1218)" {
+    loop_invoked
+    plan_dirty_head_then_next true
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"#521"* ]]
+}
+
+@test "a DIRTY head under review does not hold a gate that carries reviews forward (#1218)" {
+    loop_invoked
+    agent_dispatched a1 "review-pr-520"
+    plan_dirty_head_then_next false
+    run_guard
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"#521"* ]]
+}
+
+@test "a base branch moving invalidates the cached plan though no head moved (#1218)" {
+    local pulls="$TEST_TMP/pulls.json" tip="$TEST_TMP/tip"
+    printf '[{"number":520,"head":{"sha":"aaaa"},"updated_at":"2026-11-22T10:00:00Z","base":{"ref":"main"}}]\n' >"$pulls"
+    printf 'base1\n' >"$tip"
+    cat >"$TEST_TMP/bin/gh" <<STUB
+#!/bin/sh
+case "\$*" in
+*git/ref/heads/main*) cat "$tip"; exit 0 ;;
+esac
+while [ \$# -gt 0 ]; do
+    [ "\$1" = "--jq" ] && { jq -r "\$2" "$pulls"; exit 0; }
+    shift
+done
+exit 1
+STUB
+    loop_invoked
+    plan_with_work
+    REVIEW_FANOUT_CACHE_TTL_MIN=10 run_guard
+    [ "$status" -eq 2 ]
+    printf '%s\n' '{"rung":{"status":"ok"},"dispatchable":[],"excluded":[]}' >"$PLAN"
+    REVIEW_FANOUT_CACHE_TTL_MIN=10 run_guard
+    [ "$status" -eq 2 ]
+    printf 'base2\n' >"$tip"
+    REVIEW_FANOUT_CACHE_TTL_MIN=10 run_guard
+    [ "$status" -eq 0 ]
+}
+
 @test "a review running and an unreadable plan still fails open (#965)" {
     loop_invoked
     agent_dispatched a1 "review-pr-520"
