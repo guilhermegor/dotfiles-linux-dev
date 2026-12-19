@@ -1706,13 +1706,13 @@ configure_vitals() {
         return 1
     fi
 
+    print_status "success" "Vitals extension found, configuring..."
+    gnome_extension_enable "Vitals@CoreCoding.com" "Vitals extension" || return 1
+
     _VITALS_DIR=$(_vitals_schema_dir) || {
         print_status "warning" "Vitals schema directory not found; settings not applied"
         return 1
     }
-
-    print_status "success" "Vitals extension found, configuring..."
-    gnome_extension_enable "Vitals@CoreCoding.com" "Vitals extension" || return 1
 
     # key=value pairs; every key exists in the extension's own schema.
     local -a settings=(
