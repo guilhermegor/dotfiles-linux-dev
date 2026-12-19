@@ -6,11 +6,17 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
 # Slots custom0..custom<N-1> are owned by this script; keep in sync with the
 # set_individual_keybinding calls (tests/custom_shortcuts_slots.bats enforces it).
 # shellcheck disable=SC2034  # read by tests/custom_shortcuts_slots.bats
-MANAGED_SLOT_COUNT=11
+MANAGED_SLOT_COUNT=9
 # Highest slot count this script ever managed. Slots MANAGED_SLOT_COUNT..CLEARED_SLOT_COUNT-1
-# are retired (Super+{Shift,Alt}+{E,M}, #669) but still blanked on every run so a
-# stale binding cannot survive in dconf on a machine set up before the retirement.
+# are retired (Super+{Shift,Alt}+{E,M}, #669; copy-path, #1262) but still blanked
+# on every run so a stale binding cannot survive in dconf on a machine set up before the
+# retirement.
 CLEARED_SLOT_COUNT=16
+
+# Copy Path is bound inside Nautilus (scripts-accels), not as a GNOME custom
+# keybinding: only Nautilus passes the selected files to the script (#1262).
+COPY_PATH_SCRIPT_NAME="Copy Path"
+COPY_PATH_ACCEL="<Super><Shift>c"
 
 # Terminal shortcut schemas also checked for conflicts. A global custom binding
 # is grabbed by the shell before any app sees it, so a terminal key it shadows
@@ -117,9 +123,7 @@ set_keybindings_array() {
     '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom5/', \
     '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom6/', \
     '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom7/', \
-    '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom8/', \
-    '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom9/', \
-    '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom10/']"
+    '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom8/']"
 }
 
 # function to set individual keybindings
@@ -152,7 +156,7 @@ clear_managed_bindings() {
 create_copy_path_script() {
     local script_path="$HOME/.local/bin/copy-path.sh"
     local nautilus_scripts_dir="$HOME/.local/share/nautilus/scripts"
-    local symlink_path="$nautilus_scripts_dir/Copy Path"
+    local symlink_path="$nautilus_scripts_dir/$COPY_PATH_SCRIPT_NAME"
 
     print_status info "Creating enhanced copy-path script at $script_path..."
     
@@ -162,37 +166,43 @@ create_copy_path_script() {
     cat > "$script_path" << 'EOF'
 #!/bin/bash
 
-# Enhanced file path copier with paste support
-# Can be called from Nautilus or as a standalone command
+# Copies the paths of the files selected in Nautilus, one per line.
+# Nautilus runs it (Scripts menu or scripts-accels key) and passes the
+# selection in NAUTILUS_SCRIPT_SELECTED_FILE_PATHS; nothing else sets it.
 
-# If we have paths from Nautilus (right-click in Nautilus)
-if [ -n "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" ]; then
-    # Clean and copy the paths
-    cleaned_paths=$(echo "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | sed "s/'/\\'/g" | tr '\n' ' ')
-    echo -n "$cleaned_paths" | xclip -selection clipboard
-    echo -n "$cleaned_paths" > /tmp/last_copied_paths
-    notify-send "Path(s) copied to clipboard:" "$cleaned_paths"
-    
-# If we're called with --paste argument (from keybinding)
-elif [ "$1" = "--paste" ]; then
-    if [ -f /tmp/last_copied_paths ]; then
-        # Get the current clipboard content to restore later
-        current_clip=$(xclip -o -selection clipboard 2>/dev/null)
-        
-        # Put the paths back in clipboard
-        cat /tmp/last_copied_paths | xclip -selection clipboard
-        
-        # Give time for clipboard to update
-        sleep 0.3
-        
-        # Paste using Ctrl+V (more reliable than typing)
-        xdotool key --clearmodifiers ctrl+v
-        
-        # Restore original clipboard content after a delay
-        (sleep 1; echo -n "$current_clip" | xclip -selection clipboard) &
+# function to report a failure to the user and stop
+fail() {
+    echo "$1: $2" >&2
+    notify-send "$1" "$2"
+    exit 1
+}
+
+# function to put stdin on the clipboard of the running session
+copy_to_clipboard() {
+    if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy &>/dev/null; then
+        wl-copy --type text/plain
+    elif command -v xclip &>/dev/null; then
+        xclip -selection clipboard
     else
-        notify-send "No paths to paste" "Copy some files first with Super+Shift+C"
+        return 127
     fi
+}
+
+main() {
+    # command substitution drops the trailing newline Nautilus adds
+    local paths
+    paths=$(printf '%s' "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS")
+
+    [ -n "$paths" ] || fail "No path copied" \
+        "Select one or more local files in Files first."
+
+    printf '%s' "$paths" | copy_to_clipboard || fail "No path copied" \
+        "The clipboard tool failed or is missing (wl-clipboard on Wayland, xclip on X11)."
+
+    notify-send "Path(s) copied to clipboard:" "$paths"
+}
+
+main
 EOF
 
     chmod +x "$script_path"
@@ -202,6 +212,28 @@ EOF
     
     print_status success "Enhanced copy-path script created successfully!"
     print_status success "Nautilus integration set up automatically!"
+}
+
+# function to bind the Copy Path script to its key inside Nautilus. Each line of
+# scripts-accels is "<accel> <script name>"; lines of other scripts are kept.
+install_copy_path_accel() {
+    local accels_file="$HOME/.config/nautilus/scripts-accels"
+    local other_lines=""
+
+    mkdir -p "${accels_file%/*}"
+    if [[ -f "$accels_file" ]]; then
+        other_lines=$(awk -v name="$COPY_PATH_SCRIPT_NAME" \
+            '{ i = index($0, " ") } !(i && substr($0, i + 1) == name)' "$accels_file")
+    fi
+
+    if ! {
+        [[ -z "$other_lines" ]] || printf '%s\n' "$other_lines"
+        printf '%s %s\n' "$COPY_PATH_ACCEL" "$COPY_PATH_SCRIPT_NAME"
+    } > "$accels_file"; then
+        print_status error "Could not write $accels_file; Copy Path has no shortcut."
+        return 1
+    fi
+    print_status success "Copy Path bound to $COPY_PATH_ACCEL inside Nautilus."
 }
 
 # function to create the show-shortcuts rofi popup script
@@ -244,6 +276,8 @@ build_system_entries() {
         "Print|Screenshot Desktop|Capture the entire desktop"
         "Shift+Print|Screenshot Area|Select a screen region to capture"
         "Alt+Print|Screenshot Window|Capture only the active window"
+        "HEADER:── Files (Nautilus) ──────────────────────────"
+        "Super+Shift+C|Copy File Path|Copy the paths of the files selected in Files"
         "HEADER:── System & Navigation ───────────────────────"
         "Super|Activities Overview|Open the Activities overview"
         "Super+A|App Grid|Open the application grid"
@@ -353,13 +387,14 @@ set_all_keybindings() {
     print_status success "Configuring GNOME custom keybindings..."
     
     # Define the keybindings we'll be using
-    local bindings=("<Super>e" "<Super>r" "<Super>t" "<Super><Ctrl>s" "<Super><Shift>c" "<Super><Shift>v" "<Ctrl><Shift>Escape" "<Super>c" "<Super><Shift>b" "<Super>j" "<Super><Alt>b")
+    local bindings=("<Super>e" "<Super>r" "<Super>t" "<Super><Ctrl>s" "<Ctrl><Shift>Escape" "<Super>c" "<Super><Shift>b" "<Super>j" "<Super><Alt>b")
     
     # Ask user if they want to verify conflicts
     read -p "Do you want to verify for shortcut conflicts before proceeding? [Y/n] " -r
     echo
     if [[ $REPLY =~ ^[Yy]$ ]] || [[ -z $REPLY ]]; then
-        verify_keybindings "${bindings[@]}"
+        # A global grab on the Copy Path key would hide it from Nautilus
+        verify_keybindings "${bindings[@]}" "$COPY_PATH_ACCEL"
     fi
     
     # Set up claudestatus shell aliases
@@ -367,13 +402,16 @@ set_all_keybindings() {
 
     # Create the enhanced copy-path script and set up Nautilus integration
     create_copy_path_script
-    
+    install_copy_path_accel
+
     # Install helper scripts to ~/.local/bin
     create_show_shortcuts_script
 
     clear_managed_bindings
-    # Retired slot (Super+Shift+U dashboard, #734): shrinking the array only orphans the
-    # path, so drop it from dconf on machines that already ran an older version.
+    # Retired slots (Super+Shift+U dashboard, #734; copy-path pair, #1262): shrinking the
+    # array only orphans the path, so drop it from dconf on machines that ran an older version.
+    dconf reset -f /org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom9/
+    dconf reset -f /org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom10/
     dconf reset -f /org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom11/
     set_keybindings_array
 
@@ -382,18 +420,16 @@ set_all_keybindings() {
     set_individual_keybinding 1 "Restart PC" "systemctl reboot" "<Super>r"
     set_individual_keybinding 2 "Shutdown PC" "systemctl poweroff" "<Super>t"
     set_individual_keybinding 3 "Open Settings" "gnome-control-center" "<Super><Ctrl>s"
-    set_individual_keybinding 4 "Copy File Path" "$HOME/.local/bin/copy-path.sh" "<Super><Shift>c"
-    set_individual_keybinding 5 "Paste File Path" "$HOME/.local/bin/copy-path.sh --paste" "<Super><Shift>v"
-    set_individual_keybinding 6 "Gerenciador de Tarefas" "flatpak run io.missioncenter.MissionCenter" "<Ctrl><Shift>Escape"
-    set_individual_keybinding 7 "Open Characters" "gnome-characters" "<Super>c"
-    set_individual_keybinding 8 "Back Up AI State" "$HOME/.local/bin/ai-state-sync push" "<Super><Shift>b"
-    set_individual_keybinding 9 "Show All Shortcuts" "$HOME/.local/bin/show-shortcuts.sh" "<Super>j"
-    set_individual_keybinding 10 "Restore AI State" "$HOME/.local/bin/ai-state-sync pull" "<Super><Alt>b"
+    set_individual_keybinding 4 "Gerenciador de Tarefas" "flatpak run io.missioncenter.MissionCenter" "<Ctrl><Shift>Escape"
+    set_individual_keybinding 5 "Open Characters" "gnome-characters" "<Super>c"
+    set_individual_keybinding 6 "Back Up AI State" "$HOME/.local/bin/ai-state-sync push" "<Super><Shift>b"
+    set_individual_keybinding 7 "Show All Shortcuts" "$HOME/.local/bin/show-shortcuts.sh" "<Super>j"
+    set_individual_keybinding 8 "Restore AI State" "$HOME/.local/bin/ai-state-sync pull" "<Super><Alt>b"
 
     print_status success "All keybindings have been configured successfully!"
     print_status warning "You can now use:"
-    print_status warning "  - Super+Shift+C in Nautilus to copy file paths"
-    print_status warning "  - Super+Shift+V anywhere to paste the paths"
+    print_status warning "  - Super+Shift+C in Files (Nautilus) to copy the selected file paths"
+    print_status warning "    (run 'nautilus -q' once so Files loads the key), then paste as usual"
     print_status warning "  - Ctrl+Shift+Esc to open Task Manager"
     print_status warning "  - Super+C to open GNOME Characters"
     print_status warning "  - Super+Shift+B to back up AI state (ai-state-sync push)"
