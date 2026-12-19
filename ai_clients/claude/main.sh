@@ -89,6 +89,7 @@ STEPS=(
     "rules|Install language rules (python.md, ...)"
     "marketplaces|Register plugin marketplaces"
     "plugins|Promote plugins to user scope"
+    "statusline|Configure the claude-hud statusLine (after plugins)"
     "mcp_servers|Install MCP servers"
     "profiles|Install the claude-profile session launcher"
     "claude_mem|Configure claude-mem mode"
@@ -110,6 +111,7 @@ dispatch_step() {
         rules)          install_rules ;;
         marketplaces)   print_status "section" "REGISTERING MARKETPLACES"    && run_marketplaces ;;
         plugins)        print_status "section" "PROMOTING PLUGINS TO USER SCOPE" && run_plugins ;;
+        statusline)     print_status "section" "CONFIGURING CLAUDE-HUD STATUSLINE" && configure_statusline ;;
         lsp_servers)    print_status "section" "INSTALLING LSP SERVERS" && install_lsp_servers ;;
         mcp_servers)    install_mcp_servers ;;
         profiles)       install_profiles ;;
@@ -118,6 +120,14 @@ dispatch_step() {
         state_sync)     setup_state_sync ;;
         *) print_status "error" "Unknown step: $key"; return 1 ;;
     esac
+}
+
+# Runs every STEPS entry in registry order (menu "a" and "./main.sh all").
+run_all_steps() {
+    local entry
+    for entry in "${STEPS[@]}"; do
+        dispatch_step "${entry%%|*}"
+    done
 }
 
 # ── Interactive menu ───────────────────────────────────────────────────────────
@@ -149,7 +159,7 @@ interactive_menu() {
 
         case "$input" in
             q|Q) print_status "info" "Aborted."; exit 0 ;;
-            a|A) selected=(); for entry in "${STEPS[@]}"; do selected+=("${entry%%|*}"); done; break ;;
+            a|A) echo ""; run_all_steps; return 0 ;;
             *)
                 selected=()
                 local valid=true
@@ -186,9 +196,7 @@ main() {
     if [ $# -eq 0 ]; then
         interactive_menu
     elif [ "$1" = "all" ]; then
-        for entry in "${STEPS[@]}"; do
-            dispatch_step "${entry%%|*}"
-        done
+        run_all_steps
     else
         for key in "$@"; do
             dispatch_step "$key"
@@ -200,4 +208,7 @@ main() {
     print_status "info"    "Restart Claude Code for all changes to take effect"
 }
 
-main "$@"
+# Sourcing (tests) loads the registry without running it.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

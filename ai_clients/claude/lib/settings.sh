@@ -45,11 +45,41 @@ configure_settings() {
     # see dotfiles-linux-dev#272.
     echo "$current" | jq --argjson base "$base_settings" '. * $base' > "${settings_file}.tmp"
 
-    # Add portable statusLine only if claude-hud cache is present.
-    # Uses Python to avoid bash quoting corruption of the '"'"' awk trick when passed via jq --arg.
-    local hud_cache="$CLAUDE_DIR/plugins/cache/claude-hud/claude-hud"
-    if [ -d "$hud_cache" ] && ls -d "$hud_cache"/*/ &>/dev/null 2>&1; then
-        python3 - "${settings_file}.tmp" "$settings_file" << 'PYEOF'
+    mv "${settings_file}.tmp" "$settings_file"
+    print_status "config" "Settings written to: $settings_file"
+
+    # claude-hud is installed later, by the plugins step; on a fresh machine
+    # the statusline step after it writes the key (dotfiles-linux-dev#1234).
+    if claude_hud_cache_present; then
+        configure_statusline
+    else
+        print_status "info" "claude-hud not installed yet — the statusline step sets statusLine after plugins"
+    fi
+}
+
+# True when at least one claude-hud version directory exists in the plugin cache.
+claude_hud_cache_present() {
+    compgen -G "$CLAUDE_DIR/plugins/cache/claude-hud/claude-hud/*/" > /dev/null 2>&1
+}
+
+# Writes the portable claude-hud statusLine into ~/.claude/settings.json.
+# Runs on its own as the statusline step (after plugins), and from
+# configure_settings when the cache already exists.
+configure_statusline() {
+    local settings_file="$CLAUDE_DIR/settings.json"
+
+    if ! claude_hud_cache_present; then
+        print_status "warning" "claude-hud cache not found — statusLine not set (did the claude-hud install in the plugins step fail?)"
+        return 0
+    fi
+
+    mkdir -p "$CLAUDE_DIR"
+    if [ ! -f "$settings_file" ] || ! jq empty "$settings_file" 2>/dev/null; then
+        echo '{}' > "$settings_file"
+    fi
+
+    # Python avoids bash quoting corruption of the '"'"' awk trick when passed via jq --arg.
+    python3 - "$settings_file" "${settings_file}.tmp" << 'PYEOF'
 import json, sys
 
 src, dst = sys.argv[1], sys.argv[2]
@@ -73,12 +103,6 @@ settings['statusLine'] = {'type': 'command', 'command': cmd}
 with open(dst, 'w') as f:
     json.dump(settings, f, indent=2)
 PYEOF
-        print_status "success" "statusLine configured (portable node resolution)"
-    else
-        mv "${settings_file}.tmp" "$settings_file"
-        print_status "warning" "claude-hud cache not found — statusLine skipped (install claude-hud first)"
-    fi
-
-    rm -f "${settings_file}.tmp"
-    print_status "config" "Settings written to: $settings_file"
+    mv "${settings_file}.tmp" "$settings_file"
+    print_status "success" "statusLine configured (portable node resolution)"
 }
