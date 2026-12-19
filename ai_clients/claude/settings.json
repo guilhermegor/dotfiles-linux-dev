@@ -180,6 +180,7 @@
   },
   "enabledPlugins": {
     "superpowers@claude-plugins-official": true,
+    "claude-hud@claude-hud": true,
     "pyright-lsp@claude-plugins-official": true,
     "typescript-lsp@claude-plugins-official": true,
     "html-lsp@claude-plugins-official": false,

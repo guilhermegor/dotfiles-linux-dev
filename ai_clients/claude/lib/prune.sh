@@ -6,8 +6,9 @@
 # inert: a stale file that later regains a loadable layout silently resurrects
 # a deleted artifact. This step is the delete path.
 #
-# Always interactive — it asks before removing anything. Source is the authority,
-# so anything here is recoverable from git history.
+# Always interactive — it asks before removing anything. Source is the authority
+# for what this repo ships, but NOT for owner-private state: a path tracked by the
+# ai-state git dir exists only in the private repo, so it is never offered (#1294).
 
 # shellcheck source=../hooks/lib/ai_state_include.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../hooks/lib/ai_state_include.sh"
@@ -22,6 +23,18 @@ declare -A PRUNE_TARGETS=(
     [rules]="rules:.md:rules:flat"
     [hooks]="hooks:.sh:hooks:flat"
 )
+
+# Succeeds when <relpath> (relative to the claude dir) is tracked by the private ai-state
+# git dir. Pruning it would delete it from ~/.claude and, on the next sync push, from the
+# private repo, which this public repo never held. No state dir: nothing is tracked.
+_ai_state_tracks() {
+    local rel="$1"
+    local git_dir="${AI_STATE_GIT_DIR:-$HOME/.ai-clients-state/claude.git}"
+
+    [[ -d "$git_dir" ]] || return 1
+    [[ -n "$(git -C "$CLAUDE_DIR" --git-dir="$git_dir" --work-tree="$CLAUDE_DIR" \
+        ls-files -- "$rel" 2>/dev/null)" ]]
+}
 
 # Echoes the installed artifact names for one type, one per line.
 _installed_names() {
@@ -71,6 +84,7 @@ _prune_file_artifacts() {
             # Owner-listed private artifacts live only in the private state repo (#1126).
             if [[ "$layout" == "nested" ]]; then rel="$type/$name"; else rel="$type/$name$ext"; fi
             ai_state_include_covers "$CLAUDE_DIR/ai-state-sync.include" "$rel" && continue
+            _ai_state_tracks "$rel" && continue
             if [[ "$layout" == "nested" ]]; then
                 orphan_paths+=("$dest/$name")
             else
@@ -94,7 +108,7 @@ _prune_file_artifacts() {
     done
 
     local reply
-    read -r -p "Remove these? They are recoverable from git history. [y/N] " reply || [[ -n "$reply" ]] || reply=""
+    read -r -p "Remove these? This cannot be undone. [y/N] " reply || [[ -n "$reply" ]] || reply=""
     if [[ ! "$reply" =~ ^[Yy]$ ]]; then
         print_status "info" "Left in place — nothing removed"
         return 0
@@ -168,7 +182,7 @@ prune_settings_keys() {
     done
 
     local reply
-    read -r -p "Remove these from $settings_file? They are recoverable from git history. [y/N] " reply || [[ -n "$reply" ]] || reply=""
+    read -r -p "Remove these from $settings_file? This cannot be undone. [y/N] " reply || [[ -n "$reply" ]] || reply=""
     if [[ ! "$reply" =~ ^[Yy]$ ]]; then
         print_status "info" "Left in place — nothing removed"
         return 0
