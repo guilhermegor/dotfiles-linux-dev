@@ -769,6 +769,7 @@ organize_app_folders() {
         'veracrypt.desktop' 'keepassxc.desktop' 'seahorse.desktop' 'gnome-seahorse.desktop'
         'gufw.desktop' 'firewall-config.desktop' 'ufw.desktop'
         'com.yubico.yubioath.desktop' 'gscriptor.desktop'
+        'desktop-security-center_desktop-security-center.desktop'
     )
     
     for app in "${security_app_names[@]}"; do
@@ -963,6 +964,7 @@ organize_app_folders() {
         'org.gnome.PowerStats.desktop' 'gnome-power-statistics.desktop' 'power-statistics.desktop'
         'cpu-x.desktop' 'cpux.desktop' 'io.github.thetumultuousunicornofdarkness.cpu-x.desktop'
         'htop.desktop'
+        'org.gnome.Sysprof.desktop'
     )
 
     for app in "${monitoring_app_names[@]}"; do
@@ -1018,6 +1020,8 @@ organize_app_folders() {
         'handbrake.desktop' 'fr.handbrake.ghb.desktop'
         'kdenlive.desktop' 'org.kde.kdenlive.desktop'
         'pitivi.desktop' 'org.pitivi.Pitivi.desktop'
+        'org.gnome.Snapshot.desktop' 'org.gnome.Loupe.desktop'
+        'spotify_spotify.desktop'
     )
 
     for app in "${media_app_names[@]}"; do
@@ -1141,6 +1145,7 @@ organize_app_folders() {
         'me.iepure.devtoolbox.desktop' 'devtoolbox.desktop' 'dev-toolbox.desktop'
         'cursor.desktop' 'com.cursor.Cursor.desktop' 'cursor-app.desktop'
         'notepadqq.desktop' 'com.notepadqq.Notepadqq.desktop'
+        'org.gnome.Ptyxis.desktop'
     )
 
     for app in "${code_app_names[@]}"; do
@@ -1313,7 +1318,7 @@ EOF
     for app in 'libreoffice-calc.desktop' 'libreoffice-draw.desktop' 'libreoffice-impress.desktop' \
             'libreoffice-math.desktop' 'libreoffice-writer.desktop' 'libreoffice-base.desktop' \
             'libreoffice-startcenter.desktop' 'libreoffice-xsltfilter.desktop' \
-            'pinta.desktop'; do
+            'pinta.desktop' 'org.gnome.Papers.desktop'; do
         if result=$(find_app_desktop_file "$app"); then
             office_apps+=("'$result'")
         fi
@@ -1342,6 +1347,8 @@ EOF
         'linear.desktop'
         'miro.desktop' 'com.miro.Miro.desktop' 'miro-app.desktop' 'RealtimeBoard.desktop'
         'miro_miro.desktop' 'snap-miro_miro.desktop'
+        'org.gnome.Calendar.desktop'
+        'notion-snap-reborn_notion-snap-reborn.desktop'
     )
 
     for app in "${planning_app_names[@]}"; do
