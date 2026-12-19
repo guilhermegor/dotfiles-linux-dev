@@ -11,7 +11,7 @@
 #   - detect_distro (+ fallback) and install_package
 #   - setup_flatpak (shared because multiple categories depend on it)
 #   - INSTALL_REGISTRY infrastructure: validate_registry, run_install,
-#     report_failures, registry_desktop_file
+#     report_failures, registry_desktop_file, load_toolchain_env
 #
 # Sourcing contract:
 #   1. Orchestrator may set LOG_FILE before sourcing (otherwise a default is used).
@@ -368,6 +368,49 @@ validate_registry() {
     fi
 }
 
+# Print the first executable brew found under the known Homebrew prefixes.
+# TOOLCHAIN_BREW_PREFIXES (space-separated) overrides the list.
+toolchain_brew_bin() {
+    local prefix
+    for prefix in ${TOOLCHAIN_BREW_PREFIXES:-$HOME/.linuxbrew /home/linuxbrew/.linuxbrew}; do
+        if [ -x "$prefix/bin/brew" ]; then
+            echo "$prefix/bin/brew"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Put Homebrew and pyenv on PATH when they exist on disk (#1244). Each step
+# runs in a subshell, so the `brew shellenv` / PYENV_ROOT exports a bootstrap
+# step makes die with it; re-deriving them here, in the parent, lets a later
+# step (and a re-run) see tools an earlier step installed. Idempotent: a
+# directory already on PATH is not added again. Never fails.
+load_toolchain_env() {
+    local brew_bin
+    local pyenv_root="${PYENV_ROOT:-$HOME/.pyenv}"
+
+    if brew_bin="$(toolchain_brew_bin)"; then
+        case ":$PATH:" in
+            *":${brew_bin%/brew}:"*) ;;
+            *) eval "$("$brew_bin" shellenv 2>/dev/null)" ;;
+        esac
+    fi
+
+    if [ -x "$pyenv_root/bin/pyenv" ]; then
+        export PYENV_ROOT="$pyenv_root"
+        case ":$PATH:" in
+            *":$pyenv_root/bin:"*) ;;
+            *) export PATH="$pyenv_root/bin:$PATH" ;;
+        esac
+        case ":$PATH:" in
+            *":$pyenv_root/shims:"*) ;;
+            *) eval "$("$pyenv_root/bin/pyenv" init - bash 2>/dev/null)" ;;
+        esac
+    fi
+    return 0
+}
+
 # Run a single install entry in a subshell so a failure does not abort
 # the orchestrator. Failures are collected for end-of-run reporting.
 #
@@ -375,9 +418,12 @@ validate_registry() {
 # failing command inside them must terminate the function — but we want that
 # failure to be CAUGHT here, not propagated up. A subshell gives us both:
 # `set -e` semantics inside, and the option to ignore the exit code outside.
+# The toolchain env is loaded in the parent first, so it outlives the step.
 run_install() {
     local fn="$1"
     local label="$2"
+
+    load_toolchain_env
 
     if ( set -e; "$fn" ); then
         return 0
