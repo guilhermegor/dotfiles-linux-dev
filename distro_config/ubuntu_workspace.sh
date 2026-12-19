@@ -401,18 +401,39 @@ configure_dock() {
     print_status "info" "Apps in order: ${favorites_str}"
 }
 
+# First green-blue Yaru variant installed under ${UW_THEME_ROOT:-/usr/share}:
+# its icon theme and its -dark GTK theme must both exist. Ubuntu 25.10 ships
+# prussiangreen and no viridian; older releases ship viridian (#1227).
+_uw_green_blue_yaru() {
+    local root="${UW_THEME_ROOT:-/usr/share}" variant
+    for variant in Yaru-prussiangreen Yaru-viridian; do
+        if [[ -d "$root/icons/$variant" && -d "$root/themes/$variant-dark" ]]; then
+            echo "$variant"
+            return 0
+        fi
+    done
+    return 1
+}
+
 set_ubuntu_ui_interface() {
     print_status "info" "Setting verde-azulado (green-blue) accent color..."
-    
-    # Set Yaru themes
-    run_or_echo gsettings set org.gnome.desktop.interface gtk-theme 'Yaru-viridian-dark'
-    run_or_echo gsettings set org.gnome.desktop.interface icon-theme 'Yaru-viridian'
-    run_or_echo gsettings set org.gnome.desktop.wm.preferences theme 'Yaru-viridian-dark'
-    
+    local variant
+    if ! variant=$(_uw_green_blue_yaru); then
+        print_status "warning" "No green-blue Yaru theme installed (prussiangreen/viridian); theme left unchanged"
+        return 0
+    fi
+
+    run_or_echo gsettings set org.gnome.desktop.interface gtk-theme "${variant}-dark"
+    run_or_echo gsettings set org.gnome.desktop.interface icon-theme "$variant"
+    run_or_echo gsettings set org.gnome.desktop.wm.preferences theme "${variant}-dark"
+    if gsettings list-keys org.gnome.desktop.interface 2>/dev/null | grep -qx accent-color; then
+        run_or_echo gsettings set org.gnome.desktop.interface accent-color 'teal'
+    fi
+
     # Also set color scheme to dark
     run_or_echo gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
-    
-    print_status "success" "Accent color set to verde-azulado (Yaru-viridian)"
+
+    print_status "success" "Accent color set to verde-azulado (${variant})"
 }
 
 configure_workspaces() {
