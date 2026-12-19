@@ -58,6 +58,14 @@ setup() {
     [ ! -e "$CLAUDE_DIR/skills/private-skill" ]
 }
 
+@test "an unreadable state git dir fails closed: nothing is offered" {
+    printf 'garbage\n' > "$AI_STATE_GIT_DIR/index"
+    run_prune _prune_file_artifacts y
+    [ "$status" -eq 0 ]
+    [ -d "$CLAUDE_DIR/skills/private-skill" ]
+    [ -d "$CLAUDE_DIR/skills/real-orphan" ]
+}
+
 @test "the prompts do not claim removals are recoverable" {
     run_prune _prune_file_artifacts n
     [[ "$output" != *recoverable* ]]

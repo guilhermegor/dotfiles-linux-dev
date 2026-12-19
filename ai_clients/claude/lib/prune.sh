@@ -26,14 +26,17 @@ declare -A PRUNE_TARGETS=(
 
 # Succeeds when <relpath> (relative to the claude dir) is tracked by the private ai-state
 # git dir. Pruning it would delete it from ~/.claude and, on the next sync push, from the
-# private repo, which this public repo never held. No state dir: nothing is tracked.
+# private repo, which this public repo never held. No state dir: nothing is tracked. A git error counts as tracked.
 _ai_state_tracks() {
     local rel="$1"
     local git_dir="${AI_STATE_GIT_DIR:-$HOME/.ai-clients-state/claude.git}"
 
     [[ -d "$git_dir" ]] || return 1
-    [[ -n "$(git -C "$CLAUDE_DIR" --git-dir="$git_dir" --work-tree="$CLAUDE_DIR" \
-        ls-files -- "$rel" 2>/dev/null)" ]]
+    local out
+    # An unreadable index is "unknown", not "untracked": fail closed so prune never offers it.
+    out=$(git -C "$CLAUDE_DIR" --git-dir="$git_dir" --work-tree="$CLAUDE_DIR" \
+        ls-files -- "$rel" 2>/dev/null) || return 0
+    [[ -n "$out" ]]
 }
 
 # Echoes the installed artifact names for one type, one per line.
