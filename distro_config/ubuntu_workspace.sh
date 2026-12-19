@@ -606,6 +606,12 @@ organize_app_folders() {
         if [ -f "$HOME/.local/share/applications/$app_name" ]; then
             echo "$app_name"
             return 0
+        elif [ -f "$HOME/.local/share/flatpak/exports/share/applications/$app_name" ]; then
+            echo "$app_name"
+            return 0
+        elif [ -f "/usr/local/share/applications/$app_name" ]; then
+            echo "$app_name"
+            return 0
         elif [ -f "/usr/share/applications/$app_name" ]; then
             echo "$app_name"
             return 0
