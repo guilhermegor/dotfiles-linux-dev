@@ -2625,12 +2625,12 @@ _expand_tree() {
     [[ "$output" == *MARK-DASH2* ]]
 }
 
-@test "commit_expand_script: an oversized non-.sh direct path is no refusal" {
+@test "commit_expand_script: an oversized non-.sh text path is unresolved (#1199)" {
     _expand_tree
     { printf '#!/bin/sh\n'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > "$BATS_TEST_TMPDIR/configure"
     chmod +x "$BATS_TEST_TMPDIR/configure"
     run _expand './configure'
-    [ "$output" = './configure' ]
+    [[ "$output" == *$'\036' ]]
 }
 
 @test "commit_expand_script: a file bash would still run is never skipped as binary or as too big" {
