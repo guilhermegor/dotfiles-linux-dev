@@ -13,8 +13,11 @@ setup() {
 #!/bin/bash
 echo "$*" >> "$BATS_TEST_TMPDIR/ge.log"
 [ "$1" = info ] && exit 1
+[ "$1" = list ] && echo "claudestatus-bar@dotfiles-dev"
 exit 0
 STUB
+    # gsettings must never reach the real dconf from a test.
+    printf '#!/bin/bash\necho "$*" >> "%s/gsettings.log"\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/bin/gsettings"
     chmod +x "$BATS_TEST_TMPDIR/bin/"*
     export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
     # shellcheck source=/dev/null
