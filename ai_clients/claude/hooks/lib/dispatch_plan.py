@@ -137,9 +137,9 @@ def budget_timeout(cap: float) -> float:
 def gate_timeout() -> float:
 	"""The gate's own timeout, capped to the planner budget still unspent."""
 	return budget_timeout(GATE_TIMEOUT)
-# One `_ru_native_blockers` call per open issue, sequential inside a single subprocess (same
-# reasoning as GATE_TIMEOUT for the free-surface gate) — generous because a 500-issue repo would
-# otherwise need this to scale, but LATENT at this repo's ~33 open issues like the other caps.
+# One `_ru_native_blockers` call per open issue, run DISPATCH_PLAN_BLOCKED_JOBS (default 8) at a
+# time inside a single subprocess. Read serially, ~0.35s per issue made 130 open issues cost ~45s
+# and blow the planner budget, turning every issue UNKNOWN (#1215).
 BLOCKED_TIMEOUT = 120
 
 # The label this repo's board triad (dotfiles-linux-dev#369/#528) uses for a blocked issue —
@@ -510,14 +510,31 @@ source "$roadmap_unblock_sh"
 
 gh() { timeout "${DISPATCH_PLAN_GH_TIMEOUT:-15}" gh "$@"; }
 
+jobs="${DISPATCH_PLAN_BLOCKED_JOBS:-8}"
+case "$jobs" in "" | *[!0-9]* | 0) jobs=8 ;; esac
+[ "$jobs" -le 32 ] || jobs=32
+running=0
+
+_read_one() {
+	local number="$1" native line
+	if native="$(_ru_native_blockers "$repo" "$number")"; then
+		line="$(printf '%s\tOK\t%s' "$number" "$(printf '%s' "$native" | tr '\n' ';')")"
+	else
+		line="$(printf '%s\tFAIL\t' "$number")"
+	fi
+	printf '%s\n' "$line"
+}
+
 while IFS= read -r number; do
 	[ -n "$number" ] || continue
-	if native="$(_ru_native_blockers "$repo" "$number")"; then
-		printf '%s\tOK\t%s\n' "$number" "$(printf '%s' "$native" | tr '\n' ';')"
-	else
-		printf '%s\tFAIL\t\n' "$number"
+	_read_one "$number" &
+	running=$((running + 1))
+	if [ "$running" -ge "$jobs" ]; then
+		wait -n || true
+		running=$((running - 1))
 	fi
 done
+wait
 """
 
 

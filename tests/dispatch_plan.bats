@@ -257,7 +257,7 @@ JSON
 $native_block_json
 JSON
     ;;
-"api repos/acme/widgets/issues/"*"/dependencies/blocked_by"*) echo '[]' ;;
+"api repos/acme/widgets/issues/"*"/dependencies/blocked_by"*) sleep "\${BLOCKED_READ_SLEEP:-0}"; echo '[]' ;;
 "pr list --repo acme/widgets --state all --limit 200 --json headRefName,headRefOid,state,isCrossRepository")
     echo '$dead_prs'
     ;;
@@ -449,6 +449,29 @@ field() {
     [ "$status" -eq 0 ]
     [ "$(field '.dispatchable[0].issue')" = "8" ]
     [ "$(field '.excluded | length')" -eq 0 ]
+}
+
+@test "a non-numeric DISPATCH_PLAN_BLOCKED_JOBS falls back to the default, never UNKNOWN (#1293)" {
+    stub_gh "[$(issue_json 8 free/a.sh)]" "" "" 0 "" "[]" \
+        8 '[{"state":"closed","repository":{"full_name":"acme/widgets"},"number":7}]'
+    DISPATCH_PLAN_BLOCKED_JOBS=abc run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '.dispatchable[0].issue')" = "8" ]
+}
+
+@test "many open issues: the parallel blocked_by read fits a budget a serial read would blow (#1215)" {
+    local issues="" n
+    for n in $(seq 1 40); do
+        issues="${issues:+$issues,}$(issue_json "$n" "free/f$n.sh")"
+    done
+    stub_gh "[$issues]"
+    # 40 reads x 0.5s = 20s serial, over the 15s budget (12s after the emit reserve); 8 at a
+    # time it is ~2.5s.
+    export BLOCKED_READ_SLEEP=0.5 ROUND_DISPATCH_PLANNER_TIMEOUT=15 DISPATCH_GUARD_PLANNER_TIMEOUT=15
+    run_planner
+    [ "$status" -eq 0 ]
+    [ "$(field '.dispatchable | length')" -gt 0 ]
+    [ "$(field '[.excluded[] | select(.reason | contains("blocked-state UNKNOWN"))] | length')" -eq 0 ]
 }
 
 @test "a state:blocked label with no native blocker excludes the issue as blocked" {
