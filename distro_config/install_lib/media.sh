@@ -301,7 +301,7 @@ uninstall_openwhispr() {
 # ============================================================================
 
 INSTALL_REGISTRY+=(
-    "install_4k_video_downloader:4K Video Downloader Plus:Media:com.4kdownload.4kvideodownloaderplus.desktop"
+    "install_4k_video_downloader:4K Video Downloader Plus:Media:4kvideodownloaderplus.desktop"
     "install_asunder:Asunder CD Ripper:Media:asunder.desktop"
     "install_handbrake:HandBrake DVD Ripper:Media:fr.handbrake.ghb.desktop"
     "install_obs:OBS Studio:Media:com.obsproject.Studio.desktop"

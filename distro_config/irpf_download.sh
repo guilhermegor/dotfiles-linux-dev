@@ -1,102 +1,106 @@
 #!/bin/bash
+#
+# Download and install the Brazilian IRPF program for the current year and the
+# two before it. The IRPF .bin files are install4j installers: install4j's
+# unattended flag is `-q`, with `-dir` to pin the target directory
+# (https://www.ej-technologies.com/resources/install4j/help/doc/installers/options.html).
+# Each year installs to ~/ProgramasRFB/IRPF<year> (no space in "ProgramasRFB").
 
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
 
-# Get the actual user's home directory (even when run with sudo)
+IRPF_BASE_URL="${IRPF_BASE_URL:-https://downloadirpf.receita.fazenda.gov.br/irpf}"
+
+# Home of the invoking user, also under sudo (where $HOME may be /root).
 get_user_home() {
-    local user
-    user=$(whoami)
-    if [ "$user" == "root" ]; then
-        # If running with sudo, get the original user from SUDO_USER
-        if [ -n "$SUDO_USER" ]; then
-            user="$SUDO_USER"
-        else
-            # If actually root, use /root
-            echo "/root"
-            return
-        fi
+    if [ "$(id -u)" -ne 0 ]; then
+        echo "$HOME"
+    elif [ -n "${SUDO_USER:-}" ]; then
+        getent passwd "$SUDO_USER" | cut -d: -f6
+    else
+        echo "/root"
     fi
-    eval echo ~"$user"
 }
 
-# Get current year and calculate previous two years
-current_year=$(date +%Y)
-prev_year=$((current_year - 1))
-prev_prev_year=$((current_year - 2))
+irpf_install_dir() {
+    echo "$1/ProgramasRFB/IRPF$2"
+}
 
-print_status "info" "Preparing to download and install IRPF programs for ${current_year}, ${prev_year}, and ${prev_prev_year}"
-
-# Get the correct user's home directory
-user_home=$(get_user_home)
-downloads_dir="$user_home/Downloads"
-
-if [ ! -d "$downloads_dir" ]; then
-    print_status "warning" "Downloads directory doesn't exist, creating it..."
-    if ! mkdir -p "$downloads_dir"; then
-        print_status "error" "Failed to create Downloads directory"
-        exit 1
-    fi
-    # Ensure the directory has the correct ownership
-    if [ -n "$SUDO_USER" ]; then
-        chown "$SUDO_USER:" "$downloads_dir"
-    fi
-fi
-
-print_status "debug" "Attempting to change to: $downloads_dir"
-if cd "$downloads_dir" 2>/dev/null; then
-    print_status "success" "Changed to Downloads directory ($(pwd))"
-else
-    print_status "error" "Could not change to Downloads directory ($downloads_dir)"
-    print_status "debug" "Current directory: $(pwd)"
-    exit 1
-fi
-
-# Base URL for the downloads
-base_url="https://downloadirpf.receita.fazenda.gov.br/irpf"
-
-# Download and install function
+# Download and unattended-install one year; skip a year already installed.
 download_and_install_irpf() {
-    local year=$1
+    local year="$1" user_home="$2"
+    local install_dir installer download_url
+    install_dir=$(irpf_install_dir "$user_home" "$year")
+    installer="IRPF${year}.bin"
+
     print_status "config" "Processing IRPF for year ${year}..."
-    
-    # Construct the download URL
-    download_url="${base_url}/${year}/irpf/arquivos/IRPF${year}Linux-x86_64v1.3.sh.bin"
+    if [ -d "$install_dir" ]; then
+        print_status "info" "IRPF ${year} already installed at ${install_dir}, skipping"
+        return 0
+    fi
+
+    download_url="${IRPF_BASE_URL}/${year}/irpf/arquivos/IRPF${year}Linux-x86_64v1.3.sh.bin"
     print_status "debug" "Download URL: ${download_url}"
-    
-    # Download the file
-    if wget -q --show-progress "$download_url" -O "IRPF${year}.bin"; then
-        print_status "success" "Downloaded IRPF ${year}"
-        
-        # Make it executable
-        if chmod +x "IRPF${year}.bin"; then
-            print_status "success" "Made IRPF${year}.bin executable"
-            
-            # Run the installer automatically (non-interactive)
-            print_status "info" "Starting installation for IRPF ${year}..."
-            if ./IRPF${year}.bin --mode unattended; then
-                print_status "success" "Successfully installed IRPF ${year}"
-                # Ensure installed files have correct ownership
-                if [ -n "$SUDO_USER" ]; then
-                    chown -R "$SUDO_USER:" "$user_home/Programas RFB/IRPF${year}"
-                fi
-            else
-                print_status "error" "Installation failed for IRPF ${year}"
-            fi
-        else
-            print_status "error" "Failed to make IRPF${year}.bin executable"
-        fi
-    else
+    if ! wget -q --show-progress "$download_url" -O "$installer"; then
         print_status "error" "Failed to download IRPF for ${year}"
         print_status "debug" "The program might not be available yet or the URL has changed"
+        return 1
     fi
+    print_status "success" "Downloaded IRPF ${year}"
+
+    if ! chmod +x "$installer"; then
+        print_status "error" "Failed to make ${installer} executable"
+        return 1
+    fi
+
+    print_status "info" "Starting unattended installation for IRPF ${year}..."
+    if ! "./$installer" -q -dir "$install_dir" || [ ! -d "$install_dir" ]; then
+        print_status "error" "Installation failed for IRPF ${year}"
+        return 1
+    fi
+    if [ -n "${SUDO_USER:-}" ]; then
+        chown -R "$SUDO_USER:" "$user_home/ProgramasRFB"
+    fi
+    print_status "success" "Successfully installed IRPF ${year} at ${install_dir}"
 }
 
-# Process all three years
-print_status "info" "Starting automated download and installation..."
-download_and_install_irpf "$current_year"
-download_and_install_irpf "$prev_year"
-download_and_install_irpf "$prev_prev_year"
+main() {
+    local current_year user_home downloads_dir year failures=0
+    current_year=$(date +%Y)
+    user_home=$(get_user_home)
+    downloads_dir="$user_home/Downloads"
 
-print_status "success" "Process completed"
-echo -e "${YELLOW}Note:${NC} IRPF programs are typically installed in $user_home/Programas RFB/"
+    print_status "info" "Preparing IRPF programs for ${current_year}, $((current_year - 1)), and $((current_year - 2))"
+
+    if [ ! -d "$downloads_dir" ]; then
+        print_status "warning" "Downloads directory doesn't exist, creating it..."
+        if ! mkdir -p "$downloads_dir"; then
+            print_status "error" "Failed to create Downloads directory"
+            exit 1
+        fi
+        if [ -n "${SUDO_USER:-}" ]; then
+            chown "$SUDO_USER:" "$downloads_dir"
+        fi
+    fi
+
+    if ! cd "$downloads_dir" 2>/dev/null; then
+        print_status "error" "Could not change to Downloads directory ($downloads_dir)"
+        exit 1
+    fi
+    print_status "success" "Changed to Downloads directory ($(pwd))"
+
+    for year in "$current_year" "$((current_year - 1))" "$((current_year - 2))"; do
+        download_and_install_irpf "$year" "$user_home" || failures=$((failures + 1))
+    done
+
+    if [ "$failures" -gt 0 ]; then
+        print_status "warning" "Process completed with ${failures} failed year(s)"
+    else
+        print_status "success" "Process completed"
+    fi
+    echo -e "${YELLOW}Note:${NC} IRPF programs are installed in $user_home/ProgramasRFB/"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
