@@ -371,8 +371,10 @@ configure_dock() {
     #
     # DOCK_UNPINNED (#392) is a DECLARATION of intent, not a permanent
     # blocklist: it stops these specific ids from being re-added by the
-    # merge above. Ubuntu's stock pins (the installer, App Center and Help)
-    # are listed too, since a fresh install puts them in the live dock. If the owner pins one of them by hand again, this list
+    # merge above. Ubuntu's stock pins (the installer, App Center, Help,
+    # Rhythmbox, LibreOffice Writer, Thunderbird and Files) are listed too,
+    # since a fresh install puts them in the live dock.
+    # If the owner pins one of them by hand again, this list
     # will silently unpin it again on the next run — that is the deliberate
     # (if surprising) consequence of stating the removal here instead of
     # deleting the pin once by hand.
@@ -387,6 +389,10 @@ configure_dock() {
         "'ubuntu-desktop-bootstrap_ubuntu-desktop-bootstrap.desktop'"
         "'snap-store_snap-store.desktop'"
         "'org.gnome.Yelp.desktop'"
+        "'org.gnome.Rhythmbox3.desktop'" "'rhythmbox.desktop'"
+        "'libreoffice-writer.desktop'" "'libreoffice_writer.desktop'"
+        "'thunderbird_thunderbird.desktop'" "'thunderbird.desktop'"
+        "'org.gnome.Nautilus.desktop'"
     )
     local current_favorites_str
     current_favorites_str=$(gsettings get org.gnome.shell favorite-apps 2>/dev/null) || current_favorites_str=""
