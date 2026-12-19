@@ -1700,3 +1700,11 @@ alt_dir_tree() {
     assert_refused './fake'
     assert_refused './conf'
 }
+
+@test "#1199: an alternate direct non-.sh file over 256 KiB is unresolved" {
+    evil_script_tree
+    { printf '%s\n' '#!/bin/bash' 'git commit --no-verify -m x'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > configure
+    printf '%s\n' '#!/bin/bash' 'echo hi' > sub/configure
+    chmod +x configure sub/configure
+    assert_refused '[ -f nope ] && cd sub; ./configure'
+}

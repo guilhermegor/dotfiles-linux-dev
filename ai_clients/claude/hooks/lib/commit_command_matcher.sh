@@ -2243,8 +2243,8 @@ commit_expand_script() {
         fi
         ((_XALT_OK)) && [[ "$alt" != "$2" && -f "$alt" && -r "$alt" ]] || return 0
         if (($(wc -c < "$alt") > 262144)); then
-            # same limit as the main path: a big script is unreadable here, not clean (#1205)
-            [[ "$3" == direct && "$1" != *.sh ]] || _expand_unresolved
+            # same limit as the main path: a big script is unreadable here, not clean (#1205, #1199)
+            _expand_unresolved
             return 0
         fi
         _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
