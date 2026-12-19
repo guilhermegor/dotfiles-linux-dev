@@ -2,6 +2,8 @@
 
 # shellcheck source=../lib/common.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+# shellcheck source=../lib/espanso_layout.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/espanso_layout.sh"
 
 readonly INPUT_SCHEMA="org.gnome.desktop.input-sources"
 readonly KEYBIND_SCHEMA="org.gnome.desktop.wm.keybindings"
@@ -104,6 +106,17 @@ configure_keyboard_layouts() {
     print_status "success" "switch-input-source: $keys"
 }
 
+# Espanso on Wayland misreads `us+alt-intl`; hand it layout and variant apart
+# and restart it so the new value is read (#1278). No-op without espanso.
+configure_espanso_layout() {
+    command_exists espanso || return 0
+
+    espanso_sync_layout || return 1
+    [ "${ESPANSO_LAYOUT_CHANGED:-0}" = "1" ] || return 0
+
+    espanso_apply_and_verify
+}
+
 configure_cedilla() {
     print_status "info" "Configuring cedilla support..."
 
@@ -187,6 +200,7 @@ main() {
     configure_cedilla
     configure_us_cedilla || return 1
     verify_configuration
+    configure_espanso_layout || return 1
 
     print_status "success" "Configuration completed successfully!"
     print_status "info" "Next steps:"
