@@ -53,3 +53,37 @@ teardown() {
     already="$(printf '%s\n' "$fn" | sed -n '/command_exists gh/,/return 0/p')"
     [[ "$already" == *refresh_github_cli_keyring* ]]
 }
+
+# install_github_cli end to end: gh, dpkg, apt and sudo are all stubs, the list path is a temp file.
+gh_stubs() {
+    printf '#!/bin/bash\necho gh 0\n' > "$TMP/bin/gh"
+    printf '#!/bin/bash\necho amd64\n' > "$TMP/bin/dpkg"
+    printf '#!/bin/bash\necho "apt $*" >> "$SUDO_LOG"\n' > "$TMP/bin/apt"
+    chmod +x "$TMP/bin/gh" "$TMP/bin/dpkg" "$TMP/bin/apt"
+    export GITHUB_CLI_LIST="$TMP/github-cli.list"
+}
+
+@test "an archive gh without the official source gets the source and a reinstall" {
+    gh_stubs
+    PUBLISHED=key run install_github_cli
+    [ "$status" -eq 0 ]
+    grep -q 'cli.github.com/packages' "$GITHUB_CLI_LIST"
+    grep -q 'apt update' "$SUDO_LOG"
+    grep -q 'apt install -y gh' "$SUDO_LOG"
+}
+
+@test "a gh with the source already present only refreshes the keyring" {
+    gh_stubs
+    : > "$GITHUB_CLI_LIST"
+    printf 'same' > "$GITHUB_CLI_KEYRING"
+    PUBLISHED=same run install_github_cli
+    [ "$status" -eq 0 ]
+    [ ! -e "$SUDO_LOG" ]
+}
+
+@test "a failed keyring download on the archive path is a failure" {
+    gh_stubs
+    CURL_FAIL=1 run install_github_cli
+    [ "$status" -eq 1 ]
+    [ ! -s "$GITHUB_CLI_LIST" ]
+}
