@@ -94,3 +94,17 @@ esac'
     [ "$status" -eq 0 ]
     grep -q "^pkg glow" "$HOME/pkg.calls"
 }
+
+@test "install_glow succeeds when apt exits nonzero but glow landed" {
+    stub dpkg 'echo amd64'
+    stub sudo 'exit 100'
+    stub dpkg-query 'echo "install ok installed"'
+    # shellcheck disable=SC2016
+    stub curl 'case "$*" in
+  *-w*) echo https://github.com/charmbracelet/glow/releases/tag/v2.1.1 ;;
+  *checksums.txt*) out="${*: -2:1}"; printf "%s  glow_2.1.1_amd64.deb\n" "$(printf deb | sha256sum | cut -d" " -f1)" > "$out" ;;
+  *) out="${*: -2:1}"; printf deb > "$out" ;;
+esac'
+    run install_glow
+    [ "$status" -eq 0 ]
+}

@@ -688,7 +688,7 @@ _glow_install_deb() {
         actual=$(sha256sum "$tmp_dir/glow.deb" | awk '{print $1}')
         if [ -z "$expected" ] || [ "${actual,,}" != "${expected,,}" ]; then
             print_status "error" "glow .deb failed checksum verification: NOT installing"
-        elif sudo apt-get install -y "$tmp_dir/glow.deb"; then
+        elif sudo apt-get install -y "$tmp_dir/glow.deb" || package_landed glow; then
             print_status "success" "glow installed from official .deb"
             rc=0
         else
