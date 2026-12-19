@@ -2259,7 +2259,10 @@ plugins, caches and session transcripts are never included (whitelist, not black
 </code></pre></div>
 <p>Sessions then pull on start and commit + push on exit, automatically. Outside a
 session (or from a keyboard shortcut) run <code>ai-state-sync pull</code> / <code>ai-state-sync push</code>.
-Conflicts are reported, never auto-resolved. Details: <code>ai_clients/CLAUDE.md</code>.</p>
+Conflicts are reported, never auto-resolved. Details: <code>ai_clients/CLAUDE.md</code>.
+The first download in <code>state_sync</code> may take a while: it waits up to 300 s (hooks use 20 s;
+<code>AI_STATE_TIMEOUT</code> overrides both). A failed download is reported and retried on the next
+run, never read as an empty remote.</p>
 <p>Codex's memory (<code>~/.codex/memories_1.sqlite</code>, <code>goals_1.sqlite</code>) rides the same repo on
 its own <code>codex</code> branch, as <strong>text dumps</strong> (<code>state-dump/*.sql</code>) taken from a sqlite
 online-backup snapshot, never as binary files. The <code>state_sync</code> step restores them only
