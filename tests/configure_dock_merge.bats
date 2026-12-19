@@ -235,6 +235,18 @@ real_dock_unpinned() {
     [ "${declared[1]}" = "'custom-app.desktop'" ]
 }
 
+@test "the real DOCK_UNPINNED drops Rhythmbox, Writer, Thunderbird and Files pins (#1257)" {
+    local -a real_unpinned
+    mapfile -t real_unpinned < <(real_dock_unpinned)
+
+    local -a declared=("'firefox_firefox.desktop'")
+    local existing_str="['org.gnome.Rhythmbox3.desktop', 'rhythmbox.desktop', 'libreoffice-writer.desktop', 'libreoffice_writer.desktop', 'custom-app.desktop', 'thunderbird_thunderbird.desktop', 'thunderbird.desktop', 'org.gnome.Nautilus.desktop']"
+
+    _merge_dock_favorites declared "$existing_str" real_unpinned
+
+    [ "${declared[*]}" = "'firefox_firefox.desktop' 'custom-app.desktop'" ]
+}
+
 @test "configure_dock pins org.gnome.Ptyxis.desktop as the terminal (#1223)" {
     HOME="$(mktemp -d)"
     export HOME
