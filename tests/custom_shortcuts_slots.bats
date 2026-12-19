@@ -92,7 +92,7 @@ STUB
     run bash "$SCRIPT" <<< "n"
     [ "$status" -eq 0 ]
     [ ! -s "$STATE/dups.log" ]
-    [ "$(cat "$STATE/slot_10")" = '<Super><Alt>b' ]
+    [ "$(cat "$STATE/slot_8")" = '<Super><Alt>b' ]
 }
 
 @test "retired M/E slots left in dconf are blanked, none survives a run (#669)" {
@@ -107,7 +107,7 @@ STUB
     for i in 12 13 14 15; do
         [ -z "$(cat "$STATE/slot_$i")" ]
     done
-    [ "$(cat "$STATE/slot_10")" = '<Super><Alt>b' ]
+    [ "$(cat "$STATE/slot_8")" = '<Super><Alt>b' ]
     [ -z "$(cat "$STATE/slot_11")" ]
 }
 
@@ -118,13 +118,29 @@ STUB
     [ "$status" -eq 0 ]
 }
 
-@test "copy-path binds Super+Shift+C/V, not the terminal's Ctrl+Shift+C/V (#1220)" {
-    run grep -F 'copy-path.sh" "<Super><Shift>c"' "$SCRIPT"
-    [ "$status" -eq 0 ]
-    run grep -F 'copy-path.sh --paste" "<Super><Shift>v"' "$SCRIPT"
-    [ "$status" -eq 0 ]
+@test "no custom keybinding runs copy-path or holds the terminal's Ctrl+Shift+C/V (#1220, #1262)" {
+    run grep -nE '^ +set_individual_keybinding .*(copy-path|<Shift>[cv]")' "$SCRIPT"
+    [ "$status" -eq 1 ]
     run grep -nE '<Ctrl><Shift>[cv]"|Ctrl\+Shift\+[CV]' "$SCRIPT"
-    [ "$status" -ne 0 ]
+    [ "$status" -eq 1 ]
+}
+
+@test "the old copy-path slots are cleared and the orphaned paths reset (#1262)" {
+    setup_stubs
+    printf '#!/bin/bash\necho "$*" >> "$STATE/dconf.log"\n' > "$BATS_TEST_TMPDIR/bin/dconf"
+    printf '%s' '<Super><Shift>c' > "$STATE/slot_4"
+    printf '%s' '<Super><Shift>v' > "$STATE/slot_5"
+    printf '%s' '<Super>j' > "$STATE/slot_9"
+    printf '%s' '<Super><Alt>b' > "$STATE/slot_10"
+    run bash "$SCRIPT" <<< "n"
+    [ "$status" -eq 0 ]
+    [ ! -s "$STATE/dups.log" ]
+    run grep -lE '<Super><Shift>[cv]' "$STATE"/slot_*
+    [ "$status" -eq 1 ]
+    for i in 9 10 11; do
+        [ -z "$(cat "$STATE/slot_$i")" ]
+        grep -qE "^reset -f .*/custom$i/\$" "$STATE/dconf.log"
+    done
 }
 
 @test "the verified bindings list equals the assigned bindings, none held twice" {
