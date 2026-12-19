@@ -66,6 +66,13 @@ setup() {
     [ -d "$CLAUDE_DIR/skills/real-orphan" ]
 }
 
+@test "a state git dir with no index fails closed" {
+    rm -f "$AI_STATE_GIT_DIR/index"
+    run_prune _prune_file_artifacts y
+    [ "$status" -eq 0 ]
+    [ -d "$CLAUDE_DIR/skills/private-skill" ]
+}
+
 @test "the prompts do not claim removals are recoverable" {
     run_prune _prune_file_artifacts n
     [[ "$output" != *recoverable* ]]
