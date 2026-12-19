@@ -14,18 +14,22 @@ setup() {
     : > "$TMP/sudo.log"
     mkdir -p "$TMP/bin"
 
-    # A Release probe succeeds only for suites listed in $SUITES; a key download always does.
+    # A Release probe answers 200 for suites listed in $SUITES, 000 when $OFFLINE=1, else 404.
+    # A key download always succeeds.
     cat > "$TMP/bin/curl" <<'STUB'
 #!/bin/bash
 url="${!#}"
 for a in "$@"; do
     case "$a" in http*) url="$a" ;; esac
 done
-if [[ "$url" == */dists/pgadmin4/Release ]]; then
-    suite="${url%/dists/pgadmin4/Release}"
-    echo "${suite##*/}" >> "$TMP/probes"
-    [[ " $SUITES " == *" ${suite##*/} "* ]] && exit 0
-    exit 22
+if [[ "$url" == */Release ]]; then
+    dist="${url%/Release}"; dist="${dist##*/dists/}"
+    base="${url%/dists/*}"
+    name="$dist"; [ "$dist" = pgadmin4 ] && name="${base##*/}"
+    echo "$name" >> "$TMP/probes"
+    [ "${OFFLINE:-0}" = 1 ] && { printf 000; exit 6; }
+    [[ " $SUITES " == *" $name "* ]] && printf 200 || printf 404
+    exit 0
 fi
 while [ $# -gt 0 ]; do [ "$1" = -o ] && echo key > "$2"; shift; done
 exit 0
@@ -40,6 +44,8 @@ STUB
 echo "$*" >> "$TMP/sudo.log"
 case "$*" in
     "tee /etc/apt/sources.list.d/pgadmin4.list") cat > "$TMP/pgadmin4.list" ;;
+    "tee /etc/apt/sources.list.d/pgdg.list") cat > "$TMP/pgdg.list" ;;
+    "rm -f "*) rm -f "${*:3}" ;;
     "apt update") exit "${APT_UPDATE_RC:-0}" ;;
     "apt-get install"*|"snap install"*)
         [ "$INSTALL_LANDS" = 1 ] && touch "$TMP/landed"
@@ -230,4 +236,38 @@ _pg_setup() {
     _pg_setup
     INSTALL_LANDS=0 INSTALL_RC=100 run_install install_postgresql PostgreSQL
     [ "${INSTALL_FAILURES[*]}" = PostgreSQL ]
+}
+
+@test "postgresql: a 404 PGDG suite writes no source and installs the distribution's" {
+    _pg_setup
+    SUITES="" run install_postgresql
+    [ "$status" -eq 0 ]
+    [ ! -e "$TMP/pgdg.list" ]
+    [[ "$output" == *"PGDG has no suite 'questing-pgdg'"* ]]
+    grep -q "apt-get install -y postgresql postgresql-contrib" "$TMP/sudo.log"
+}
+
+@test "postgresql: an existing PGDG suite is written" {
+    _pg_setup
+    SUITES="questing-pgdg" run install_postgresql
+    [ "$status" -eq 0 ]
+    [[ "$(cat "$TMP/pgdg.list")" == "deb "*"/pub/repos/apt questing-pgdg main" ]]
+}
+
+@test "postgresql: an offline probe writes no source" {
+    _pg_setup
+    OFFLINE=1 run install_postgresql
+    [ "$status" -eq 0 ]
+    [ ! -e "$TMP/pgdg.list" ]
+}
+
+@test "postgresql: a re-run removes a dead pgdg.list it wrote" {
+    export APT_SOURCES_DIR="$TMP/sources"; mkdir -p "$APT_SOURCES_DIR"
+    echo "deb [signed-by=/k.asc] https://apt.postgresql.org/pub/repos/apt questing-pgdg main" \
+        > "$APT_SOURCES_DIR/pgdg.list"
+    _pg_setup
+    SUITES="" run install_postgresql
+    [ "$status" -eq 0 ]
+    [ ! -e "$APT_SOURCES_DIR/pgdg.list" ]
+    [[ "$output" == *"Removing dead apt source"* ]]
 }

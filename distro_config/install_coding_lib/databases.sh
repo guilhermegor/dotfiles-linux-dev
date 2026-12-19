@@ -9,6 +9,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     exit 1
 fi
 
+PGDG_REPO_URL="https://apt.postgresql.org/pub/repos/apt"
 PGADMIN_REPO_URL="https://ftp.postgresql.org/pub/pgadmin/pgadmin4/apt"
 # Fallback suites, newest first. Prepend the next LTS / stable when the vendor publishes it.
 PGADMIN_UBUNTU_SUITES=(resolute noble jammy)
@@ -59,8 +60,29 @@ _install_postgres_server() {
     fi
 }
 
+# Write the PGDG source only when its suite for this release exists. Without one, the
+# distribution's own PostgreSQL is installed instead; another release's PGDG packages are never
+# mixed in (#1277).
+_add_pgdg_source() {
+    local suite status
+    suite="$(_pgadmin_base_release | cut -d' ' -f2)-pgdg"
+    status=$(apt_release_status "$PGDG_REPO_URL" "$suite")
+    if [ "$status" != "200" ]; then
+        print_status "warning" "PGDG has no suite '$suite' (HTTP $status), using the distribution's PostgreSQL"
+        return 0
+    fi
+    print_status "info" "Adding PostgreSQL repository..."
+    run_or_echo sudo apt install -y curl ca-certificates
+    run_or_echo sudo install -d /usr/share/postgresql-common/pgdg
+    run_or_echo sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
+    echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] $PGDG_REPO_URL $suite main" \
+        | run_or_echo sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+}
+
 install_postgresql() {
     print_status "section" "POSTGRESQL"
+
+    [ "$PACKAGE_MANAGER" = "apt" ] && remove_dead_toolkit_sources
 
     if command_exists psql; then
         print_status "info" "PostgreSQL already installed"
@@ -74,14 +96,7 @@ install_postgresql() {
 
     case "$PACKAGE_MANAGER" in
         apt)
-            print_status "info" "Adding PostgreSQL repository..."
-            run_or_echo sudo apt install -y curl ca-certificates
-            run_or_echo sudo install -d /usr/share/postgresql-common/pgdg
-            run_or_echo sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail https://www.postgresql.org/media/keys/ACCC4CF8.asc
-
-            . /etc/os-release
-            sudo sh -c "echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $VERSION_CODENAME-pgdg main' > /etc/apt/sources.list.d/pgdg.list"
-
+            _add_pgdg_source
             print_status "info" "Installing PostgreSQL..."
             sudo apt update
             _install_postgres_server postgresql postgresql-contrib || return 1
@@ -143,8 +158,7 @@ _pgadmin_base_release() (
 )
 
 _pgadmin_suite_exists() {
-    curl -fsSIL --retry 2 --connect-timeout 10 --max-time 30 -o /dev/null \
-        "$PGADMIN_REPO_URL/$1/dists/pgadmin4/Release" 2>> "$LOG_FILE"
+    apt_release_exists "$PGADMIN_REPO_URL/$1" pgadmin4
 }
 
 # Print the suite to use: this release's own, else the newest fallback that exists.

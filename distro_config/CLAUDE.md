@@ -81,6 +81,16 @@ release it uses the first reachable entry of `PGADMIN_UBUNTU_SUITES` / `PGADMIN_
 writes nothing and fails. The source is rewritten on every run, which repairs a dead one (#1253,
 `tests/install_databases.bats`).
 
+### Dead toolkit apt sources (#1277)
+
+`install_postgresql` probes `<release>-pgdg/Release` (`apt_release_status` in `_common.sh`, shared
+with the pgAdmin probe) and writes `pgdg.list` only on a 200; otherwise it installs the
+distribution's PostgreSQL and says so. `remove_dead_toolkit_sources` (called by `update_system`
+before `apt update`, and by `install_postgresql`) deletes `pgdg.list` / `pgadmin4.list` when their
+`Release` answers 404; an offline probe, any other status or a file the toolkit did not write is
+left alone. A failing third-party source is named and the upgrade still runs
+(`tests/system_update_dead_sources.bats`, `tests/install_databases.bats`).
+
 ### PostgreSQL and the clipboard tools (#1275)
 
 `install_postgresql` installs through `_install_postgres_server SERVER_PKG [PKG...]`, which returns
