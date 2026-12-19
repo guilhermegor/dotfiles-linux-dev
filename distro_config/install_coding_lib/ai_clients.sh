@@ -192,10 +192,7 @@ show_ollama_info() {
 install_claude_code() {
     print_status "section" "CLAUDE CODE INSTALLATION"
 
-    if ! is_tool_installed "nodejs"; then
-        print_status "info" "Node.js is not installed; installing it first (Claude Code requires it)"
-        install_nodejs
-    fi
+    ensure_node_for "Claude Code" || return 1
 
     if ! command_exists npm; then
         print_status "error" "npm is not available. Please ensure Node.js is properly installed."
@@ -257,10 +254,7 @@ install_claude_code() {
 install_github_copilot_cli() {
     print_status "section" "GITHUB COPILOT CLI INSTALLATION"
 
-    if ! is_tool_installed "nodejs"; then
-        print_status "info" "Node.js is not installed; installing it first (Copilot CLI requires it)"
-        install_nodejs
-    fi
+    ensure_node_for "Copilot CLI" || return 1
 
     if ! command_exists npm; then
         print_status "error" "npm is not available. Please ensure Node.js is properly installed."

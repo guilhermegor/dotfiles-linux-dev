@@ -65,6 +65,13 @@ JSON
     # shellcheck source=../distro_config/install_lib/_common.sh
     source "$REPO_ROOT/distro_config/install_lib/_common.sh"
     PACKAGE_MANAGER="apt"
+    # _common.sh leaves INSTALL_CMD empty until detect_distro runs. Left empty, install_package
+    # runs the package name itself as a command, and a real `zip` waits on an open stdin (#1265).
+    INSTALL_LOG="$TMP/install_invocations.log"
+    export INSTALL_LOG
+    printf '#!/bin/bash\necho "$*" >> "$INSTALL_LOG"\n' > "$TMP/bin/pkg_install"
+    chmod +x "$TMP/bin/pkg_install"
+    INSTALL_CMD="pkg_install"
 
     # shellcheck source=../distro_config/install_coding_lib/languages.sh
     source "$REPO_ROOT/distro_config/install_coding_lib/languages.sh"
@@ -248,6 +255,19 @@ STUB
     [[ "$output" == *"Checksum mismatch"* ]]
     [ ! -d "$HOME/develop/flutter" ]
     [ ! -f "$TAR_LOG" ]
+}
+
+# --- system dependencies -----------------------------------------------------
+
+@test "install_flutter hands its dependencies to the package manager" {
+    _seed_installed_flutter_sdk
+    _write_fvm_stub
+
+    run install_flutter
+
+    [ "$status" -eq 0 ]
+    grep -qxF "unzip" "$INSTALL_LOG"
+    grep -qxF "zip" "$INSTALL_LOG"
 }
 
 # --- idempotent PATH append --------------------------------------------------
