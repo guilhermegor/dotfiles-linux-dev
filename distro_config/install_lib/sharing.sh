@@ -992,7 +992,7 @@ install_free_download_manager() {
 # ============================================================================
 
 INSTALL_REGISTRY+=(
-    "install_localsend:LocalSend File Sharing:Sharing:localsend_app.desktop"
+    "install_localsend:LocalSend File Sharing:Sharing:org.localsend.localsend_app.desktop"
     # gnome_folder is Infra, not Sharing: RustDesk was duplicated into both
     # Infra (this file's own hardcoded infra_app_names list in
     # ubuntu_workspace.sh) and Sharing (this registry entry) — Infra is the
