@@ -12,22 +12,66 @@ MANAGED_SLOT_COUNT=11
 # stale binding cannot survive in dconf on a machine set up before the retirement.
 CLEARED_SLOT_COUNT=16
 
-# function to check if a keybinding conflicts with a GNOME default binding.
-# Custom bindings are skipped — this script fully owns and overwrites that
-# array, so existing custom slots are never real conflicts.
+# Terminal shortcut schemas also checked for conflicts. A global custom binding
+# is grabbed by the shell before any app sees it, so a terminal key it shadows
+# silently stops working (Ptyxis copy/paste on <Ctrl><Shift>c/v, #1220).
+# A schema that is not installed makes gsettings fail and is skipped.
+TERMINAL_SHORTCUT_SCHEMAS=(
+    "org.gnome.Ptyxis.Shortcuts"
+    "org.gnome.Terminal.Legacy.Keybindings:/org/gnome/terminal/legacy/keybindings/"
+)
+
+# function to reduce an accelerator to a canonical form so '<ctrl><shift>c',
+# '<Shift><Control>C' and '<Primary><Shift>c' all compare equal
+normalize_accel() {
+    local accel="${1,,}"
+    local key mods
+    accel="${accel//<control>/<ctrl>}"
+    accel="${accel//<primary>/<ctrl>}"
+    key="${accel##*>}"
+    mods=$(grep -oE '<[a-z0-9_]+>' <<< "$accel" | sort | tr -d '\n')
+    printf '%s%s' "$mods" "$key"
+}
+
+# function to print the first `gsettings list-recursively` line whose value
+# holds the binding; reads the listing on stdin, returns 1 when none does
+find_binding_in_listing() {
+    local wanted
+    wanted=$(normalize_accel "$1")
+    local line value
+    while IFS= read -r line; do
+        while IFS= read -r value; do
+            value="${value//\'/}"
+            if [[ -n "$value" && "$(normalize_accel "$value")" == "$wanted" ]]; then
+                printf '%s\n' "$line"
+                return 0
+            fi
+        done < <(grep -oE "'[^']*'" <<< "$line")
+    done
+    return 1
+}
+
+# function to check if a keybinding conflicts with a GNOME default binding or
+# an installed terminal shortcut. Custom bindings are skipped — this script
+# fully owns and overwrites that array, so existing custom slots are never
+# real conflicts.
 keybinding_exists() {
     local binding="$1"
+    local hit schema
 
-    local default_bindings
-    default_bindings=$(gsettings list-recursively org.gnome.settings-daemon.plugins.media-keys \
-        | grep -v "custom-keybindings")
+    if hit=$(gsettings list-recursively org.gnome.settings-daemon.plugins.media-keys \
+        2>/dev/null | grep -v "custom-keybindings" | find_binding_in_listing "$binding"); then
+        echo "Conflict found in default keybinding: $hit"
+        return 0
+    fi
 
-    while read -r line; do
-        if [[ "$line" == *"'$binding'"* ]]; then
-            echo "Conflict found in default keybinding: $line"
+    for schema in "${TERMINAL_SHORTCUT_SCHEMAS[@]}"; do
+        if hit=$(gsettings list-recursively "$schema" 2>/dev/null \
+            | find_binding_in_listing "$binding"); then
+            echo "Conflict found in terminal shortcut: $hit"
             return 0
         fi
-    done <<< "$default_bindings"
+    done
 
     return 1
 }
@@ -147,7 +191,7 @@ elif [ "$1" = "--paste" ]; then
         # Restore original clipboard content after a delay
         (sleep 1; echo -n "$current_clip" | xclip -selection clipboard) &
     else
-        notify-send "No paths to paste" "Copy some files first with Ctrl+Shift+C"
+        notify-send "No paths to paste" "Copy some files first with Super+Shift+C"
     fi
 EOF
 
@@ -309,7 +353,7 @@ set_all_keybindings() {
     print_status success "Configuring GNOME custom keybindings..."
     
     # Define the keybindings we'll be using
-    local bindings=("<Super>e" "<Super>r" "<Super>t" "<Super><Ctrl>s" "<Ctrl><Shift>c" "<Ctrl><Shift>v" "<Ctrl><Shift>Escape" "<Super>c" "<Super><Shift>b" "<Super>j" "<Super><Alt>b")
+    local bindings=("<Super>e" "<Super>r" "<Super>t" "<Super><Ctrl>s" "<Super><Shift>c" "<Super><Shift>v" "<Ctrl><Shift>Escape" "<Super>c" "<Super><Shift>b" "<Super>j" "<Super><Alt>b")
     
     # Ask user if they want to verify conflicts
     read -p "Do you want to verify for shortcut conflicts before proceeding? [Y/n] " -r
@@ -338,8 +382,8 @@ set_all_keybindings() {
     set_individual_keybinding 1 "Restart PC" "systemctl reboot" "<Super>r"
     set_individual_keybinding 2 "Shutdown PC" "systemctl poweroff" "<Super>t"
     set_individual_keybinding 3 "Open Settings" "gnome-control-center" "<Super><Ctrl>s"
-    set_individual_keybinding 4 "Copy File Path" "$HOME/.local/bin/copy-path.sh" "<Ctrl><Shift>c"
-    set_individual_keybinding 5 "Paste File Path" "$HOME/.local/bin/copy-path.sh --paste" "<Ctrl><Shift>v"
+    set_individual_keybinding 4 "Copy File Path" "$HOME/.local/bin/copy-path.sh" "<Super><Shift>c"
+    set_individual_keybinding 5 "Paste File Path" "$HOME/.local/bin/copy-path.sh --paste" "<Super><Shift>v"
     set_individual_keybinding 6 "Gerenciador de Tarefas" "flatpak run io.missioncenter.MissionCenter" "<Ctrl><Shift>Escape"
     set_individual_keybinding 7 "Open Characters" "gnome-characters" "<Super>c"
     set_individual_keybinding 8 "Back Up AI State" "$HOME/.local/bin/ai-state-sync push" "<Super><Shift>b"
@@ -348,8 +392,8 @@ set_all_keybindings() {
 
     print_status success "All keybindings have been configured successfully!"
     print_status warning "You can now use:"
-    print_status warning "  - Ctrl+Shift+C in Nautilus to copy file paths"
-    print_status warning "  - Ctrl+Shift+V anywhere to paste the paths"
+    print_status warning "  - Super+Shift+C in Nautilus to copy file paths"
+    print_status warning "  - Super+Shift+V anywhere to paste the paths"
     print_status warning "  - Ctrl+Shift+Esc to open Task Manager"
     print_status warning "  - Super+C to open GNOME Characters"
     print_status warning "  - Super+Shift+B to back up AI state (ai-state-sync push)"

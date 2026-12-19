@@ -117,3 +117,20 @@ STUB
     run grep -F 'dconf reset -f /org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/custom11/' "$SCRIPT"
     [ "$status" -eq 0 ]
 }
+
+@test "copy-path binds Super+Shift+C/V, not the terminal's Ctrl+Shift+C/V (#1220)" {
+    run grep -F 'copy-path.sh" "<Super><Shift>c"' "$SCRIPT"
+    [ "$status" -eq 0 ]
+    run grep -F 'copy-path.sh --paste" "<Super><Shift>v"' "$SCRIPT"
+    [ "$status" -eq 0 ]
+    run grep -nE '<Ctrl><Shift>[cv]"|Ctrl\+Shift\+[CV]' "$SCRIPT"
+    [ "$status" -ne 0 ]
+}
+
+@test "the verified bindings list equals the assigned bindings, none held twice" {
+    declared=$(grep -E '^ +local bindings=\(' "$SCRIPT" | grep -oE '"<[^"]*"' | sort | tr '\n' ' ')
+    assigned=$(grep -E '^ +set_individual_keybinding [0-9]+' "$SCRIPT" | grep -oE '"<[^"]*"$' | sort | tr '\n' ' ')
+    [ -n "$declared" ]
+    [ "$declared" = "$assigned" ]
+    [ -z "$(tr ' ' '\n' <<<"$assigned" | grep -v '^$' | uniq -d)" ]
+}
