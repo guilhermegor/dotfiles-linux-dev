@@ -9,6 +9,42 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     exit 1
 fi
 
+PGADMIN_REPO_URL="https://ftp.postgresql.org/pub/pgadmin/pgadmin4/apt"
+# Fallback suites, newest first. Prepend the next LTS / stable when the vendor publishes it.
+PGADMIN_UBUNTU_SUITES=(resolute noble jammy)
+PGADMIN_DEBIAN_SUITES=(trixie bookworm)
+
+# PostgreSQL 17 removed adminpack, so create it only when the server offers it (#1253).
+# $LOG_FILE lives under $HOME (user-owned), so the user shell opens the redirects
+# correctly even though the commands run under sudo -u postgres.
+# shellcheck disable=SC2024
+_create_adminpack() {
+    local available
+
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        print_status "info" "[dry-run] would create the adminpack extension if the server offers it"
+        return 0
+    fi
+
+    if ! available="$(sudo -u postgres psql -tAc \
+        "SELECT 1 FROM pg_available_extensions WHERE name = 'adminpack'" 2>> "$LOG_FILE")"; then
+        print_status "warning" "Could not query PostgreSQL extensions, adminpack not checked"
+        return 0
+    fi
+
+    if [ "$available" != "1" ]; then
+        print_status "info" "adminpack is not offered by this PostgreSQL version, skipping"
+        return 0
+    fi
+
+    print_status "info" "Installing adminpack extension..."
+    if sudo -u postgres psql -c "CREATE EXTENSION IF NOT EXISTS adminpack;" &>> "$LOG_FILE"; then
+        print_status "success" "adminpack extension installed"
+    else
+        print_status "warning" "Could not install adminpack extension (may need manual setup)"
+    fi
+}
+
 install_postgresql() {
     print_status "section" "POSTGRESQL"
 
@@ -69,15 +105,7 @@ install_postgresql() {
             ;;
     esac
 
-    print_status "info" "Installing adminpack extension..."
-    # $LOG_FILE lives under $HOME (user-owned), so the user shell opens the
-    # redirect correctly even though the command runs under sudo -u postgres.
-    # shellcheck disable=SC2024
-    if sudo -u postgres psql -c "CREATE EXTENSION IF NOT EXISTS adminpack;" &>> "$LOG_FILE"; then
-        print_status "success" "adminpack extension installed"
-    else
-        print_status "warning" "Could not install adminpack extension (may need manual setup)"
-    fi
+    _create_adminpack
 
     print_status "warning" "PostgreSQL installed. You should set a password for the postgres user:"
     print_status "config" "Run: sudo -u postgres psql"
@@ -87,37 +115,113 @@ install_postgresql() {
     print_status "success" "PostgreSQL installed"
 }
 
+# Print "<family> <codename>" of the Ubuntu/Debian release this system is based on.
+# Mint and Pop!_OS name their base in UBUNTU_CODENAME, LMDE in DEBIAN_CODENAME.
+_pgadmin_base_release() (
+    unset ID VERSION_CODENAME UBUNTU_CODENAME DEBIAN_CODENAME
+    # shellcheck source=/dev/null
+    . "${OS_RELEASE_FILE:-/etc/os-release}" || exit 1
+    if [ "$ID" = "ubuntu" ] || [ -n "$UBUNTU_CODENAME" ]; then
+        echo "ubuntu ${UBUNTU_CODENAME:-$VERSION_CODENAME}"
+    else
+        echo "debian ${DEBIAN_CODENAME:-$VERSION_CODENAME}"
+    fi
+)
+
+_pgadmin_suite_exists() {
+    curl -fsSIL --retry 2 --connect-timeout 10 --max-time 30 -o /dev/null \
+        "$PGADMIN_REPO_URL/$1/dists/pgadmin4/Release" 2>> "$LOG_FILE"
+}
+
+# Print the suite to use: this release's own, else the newest fallback that exists.
+_resolve_pgadmin_suite() {
+    local family codename suite
+    local fallbacks=("${PGADMIN_DEBIAN_SUITES[@]}")
+
+    read -r family codename <<< "$(_pgadmin_base_release)"
+    [ "$family" = "ubuntu" ] && fallbacks=("${PGADMIN_UBUNTU_SUITES[@]}")
+
+    for suite in ${codename:+"$codename"} "${fallbacks[@]}"; do
+        if _pgadmin_suite_exists "$suite"; then
+            [ "$suite" = "$codename" ] \
+                || print_status "warning" "pgAdmin has no suite for '$codename', using '$suite'" >&2
+            echo "$suite"
+            return 0
+        fi
+    done
+    return 1
+}
+
 install_pgadmin() {
+    local suite
+    local keyring="/usr/share/keyrings/packages-pgadmin-org.gpg"
+
     print_status "section" "PGADMIN4"
 
-    print_status "info" "Adding pgAdmin repository..."
+    if [ "$PACKAGE_MANAGER" != "apt" ]; then
+        print_status "error" "This step installs pgAdmin4 from the vendor apt repository only"
+        return 1
+    fi
+
+    # Probe before writing: a source for a missing suite breaks every later apt update (#1253).
+    if ! suite="$(_resolve_pgadmin_suite)"; then
+        print_status "error" "No pgAdmin apt suite could be reached, repository not added"
+        return 1
+    fi
+
+    print_status "info" "Adding pgAdmin repository (suite: $suite)..."
     # Compare-and-replace on every run, never "skip if present" (#353).
     refresh_apt_keyring https://www.pgadmin.org/static/packages_pgadmin_org.pub \
-        /usr/share/keyrings/packages-pgadmin-org.gpg --dearmor || return 1
+        "$keyring" --dearmor || return 1
 
-    sudo sh -c 'echo "deb [signed-by=/usr/share/keyrings/packages-pgadmin-org.gpg] https://ftp.postgresql.org/pub/pgadmin/pgadmin4/apt/$(lsb_release -cs) pgadmin4 main" > /etc/apt/sources.list.d/pgadmin4.list'
+    # Rewritten on every run, so a source left for a missing suite is repaired.
+    if ! echo "deb [signed-by=$keyring] $PGADMIN_REPO_URL/$suite pgadmin4 main" \
+        | run_or_echo sudo tee /etc/apt/sources.list.d/pgadmin4.list; then
+        print_status "error" "Could not write the pgAdmin apt source"
+        return 1
+    fi
 
-    sudo apt update
+    run_or_echo sudo apt update \
+        || print_status "warning" "apt update reported errors, trying the install anyway"
 
     print_status "info" "Installing pgAdmin4..."
-    run_or_echo sudo apt install -y pgadmin4
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        $INSTALL_CMD pgadmin4
+        return 0
+    fi
+    if ! install_packages_verified pgadmin4 || ! package_landed pgadmin4; then
+        print_status "error" "pgAdmin4 was not installed"
+        return 1
+    fi
+
+    print_status "success" "pgAdmin4 installed"
 
     print_status "warning" "To configure pgAdmin4 web mode, run:"
     print_status "config" "sudo /usr/pgadmin4/bin/setup-web.sh"
-
-    print_status "success" "pgAdmin4 installed"
 }
 
 install_dbeaver() {
     print_status "section" "DBEAVER"
 
-    if snap list | grep -q dbeaver-ce; then
+    if ! command_exists snap; then
+        print_status "error" "snap not found. DBeaver requires snapd."
+        return 1
+    fi
+
+    if snap list dbeaver-ce &> /dev/null; then
         print_status "info" "DBeaver already installed"
         return 0
     fi
 
     print_status "info" "Installing DBeaver Community Edition..."
-    run_or_echo sudo snap install dbeaver-ce --classic
+    run_or_echo sudo snap install dbeaver-ce --classic \
+        || print_status "warning" "snap install exited non-zero, checking the result"
+    [ "${DRY_RUN:-0}" = "1" ] && return 0
+
+    if ! snap list dbeaver-ce &> /dev/null; then
+        print_status "error" "DBeaver was not installed"
+        return 1
+    fi
 
     print_status "success" "DBeaver installed"
 }

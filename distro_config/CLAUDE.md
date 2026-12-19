@@ -72,6 +72,15 @@ repository?"), which stops an unattended run (#1254). `_install_editor_deb DEB P
 `sudo env DEBIAN_FRONTEND=noninteractive`, and returns 0 only when `package_landed PKG`.
 `tests/install_editors_unattended.bats`.
 
+### pgAdmin apt suite (`install_pgadmin`)
+
+The vendor does not publish a suite for every release (`questing` is a 404), so `install_pgadmin`
+probes `<suite>/dists/pgadmin4/Release` before writing `pgadmin4.list`. With no suite for the base
+release it uses the first reachable entry of `PGADMIN_UBUNTU_SUITES` / `PGADMIN_DEBIAN_SUITES`
+(newest first; prepend the next LTS or stable when the vendor publishes it). With none reachable it
+writes nothing and fails. The source is rewritten on every run, which repairs a dead one (#1253,
+`tests/install_databases.bats`).
+
 ### Registry validation
 
 Before any install runs, `validate_registry` (from `_common.sh`) checks that every function named in `INSTALL_REGISTRY` is actually defined. A typo or a missing source file fails loudly at startup, not mid-run.
