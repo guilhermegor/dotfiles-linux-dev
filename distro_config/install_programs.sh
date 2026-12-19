@@ -61,13 +61,25 @@ create_dev_folder() {
 
 update_system() {
     print_status "section" "SYSTEM UPDATE"
+    [ "$PACKAGE_MANAGER" = "apt" ] && remove_dead_toolkit_sources
+
     print_status "info" "Updating package lists..."
-    $UPDATE_CMD || { print_status "error" "Failed to update package lists"; return 1; }
+    local out rc
+    out=$(mktemp)
+    $UPDATE_CMD 2>&1 | tee "$out"
+    rc=${PIPESTATUS[0]}
+    if [ "$rc" -ne 0 ]; then
+        print_status "warning" "Package lists did not update cleanly (exit $rc); continuing with the repositories that work"
+        grep -E '^(Err|Erro|Error|E):' "$out" | while IFS= read -r line; do
+            print_status "warning" "Failing source: $line"
+        done
+    fi
+    rm -f "$out"
 
     print_status "info" "Upgrading installed packages..."
     $UPGRADE_CMD || print_status "warning" "Some packages failed to upgrade"
 
-    print_status "success" "System updated successfully"
+    print_status "success" "System updated"
 }
 
 setup_firewall() {

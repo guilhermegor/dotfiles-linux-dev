@@ -213,6 +213,45 @@ package_landed() {
     esac
 }
 
+# apt_release_status BASE DIST — print the HTTP status of BASE/dists/DIST/Release ("000" when the
+# host cannot be reached). Callers tell 404 (the suite is gone) from every other answer (offline,
+# 5xx), because only a 404 is proof that a source is dead (#1277).
+apt_release_status() {
+    local code
+    code=$(curl -sIL --retry 2 --connect-timeout 10 --max-time 30 -o /dev/null \
+        -w '%{http_code}' "$1/dists/$2/Release" 2>> "$LOG_FILE")
+    echo "${code:-000}"
+}
+
+# apt_release_exists BASE DIST — 0 only when the Release file answers 200.
+apt_release_exists() {
+    [ "$(apt_release_status "$1" "$2")" = "200" ]
+}
+
+# Source files this toolkit writes (install_postgresql, install_pgadmin). Any other file in
+# sources.list.d belongs to someone else and is never inspected or removed.
+APT_TOOLKIT_SOURCES=(pgdg.list pgadmin4.list)
+
+# remove_dead_toolkit_sources — before `apt update`, remove each toolkit-owned source whose
+# Release file answers 404, so one dead repository stops failing every update (#1277). An
+# offline probe or any other status removes nothing.
+remove_dead_toolkit_sources() {
+    local dir="${APT_SOURCES_DIR:-/etc/apt/sources.list.d}"
+    local name file line url dist status
+    for name in "${APT_TOOLKIT_SOURCES[@]}"; do
+        file="$dir/$name"
+        [ -f "$file" ] || continue
+        line=$(grep -m1 '^deb ' "$file" | sed 's/\[[^]]*\]//')
+        read -r _ url dist _ <<< "$line"
+        if [ -z "$url" ] || [ -z "$dist" ]; then continue; fi
+        status=$(apt_release_status "$url" "$dist")
+        if [ "$status" = "404" ]; then
+            print_status "warning" "Removing dead apt source $file ($url $dist returns 404)"
+            run_or_echo sudo rm -f "$file"
+        fi
+    done
+}
+
 # install_packages_verified PKG... — run $INSTALL_CMD, and trust the package database over its
 # exit code. A pre-existing broken package (e.g. a kernel-module postinst failing) makes the
 # manager exit non-zero on EVERY invocation even when the requested packages unpacked and
