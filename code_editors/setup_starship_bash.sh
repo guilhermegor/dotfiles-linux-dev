@@ -385,317 +385,24 @@ install_bash_completion() {
     fi
 }
 
-write_starship_plain_text_config() {
-    print_status "section" "STARSHIP CONFIGURATION"
+resolve_starship_binary() {
+    if command_exists starship; then
+        echo "starship"
+    elif [ -x "$HOME/.local/bin/starship" ]; then
+        echo "$HOME/.local/bin/starship"
+    else
+        return 1
+    fi
+}
 
-    create_backup_set
-    mkdir -p "$(dirname "$STARSHIP_CONFIG_FILE")"
-
-    cat > "$STARSHIP_CONFIG_FILE" << 'EOF'
-"$schema" = 'https://starship.rs/config-schema.json'
-
+print_starship_overrides() {
+    cat << 'EOF'
 continuation_prompt = "[.](bright-black) "
 
 [character]
-success_symbol = "[>](bold green)"
-error_symbol = "[x](bold red)"
-vimcmd_symbol = "[<](bold green)"
 vimcmd_visual_symbol = "[<](bold yellow)"
 vimcmd_replace_symbol = "[<](bold purple)"
 vimcmd_replace_one_symbol = "[<](bold purple)"
-
-[git_commit]
-tag_symbol = " tag "
-
-[git_status]
-ahead = ">"
-behind = "<"
-diverged = "<>"
-renamed = "r"
-deleted = "x"
-
-[aws]
-symbol = "aws "
-
-[azure]
-symbol = "az "
-
-[battery]
-full_symbol = "full "
-charging_symbol = "charging "
-discharging_symbol = "discharging "
-unknown_symbol = "unknown "
-empty_symbol = "empty "
-
-[buf]
-symbol = "buf "
-
-[bun]
-symbol = "bun "
-
-[c]
-symbol = "C "
-
-[cpp]
-symbol = "C++ "
-
-[cobol]
-symbol = "cobol "
-
-[conda]
-symbol = "conda "
-
-[container]
-symbol = "container "
-
-[crystal]
-symbol = "cr "
-
-[cmake]
-symbol = "cmake "
-
-[daml]
-symbol = "daml "
-
-[dart]
-symbol = "dart "
-
-[deno]
-symbol = "deno "
-
-[dotnet]
-format = "via [$symbol($version )(target $tfm )]($style)"
-symbol = ".NET "
-
-[directory]
-read_only = " ro"
-
-[docker_context]
-symbol = "docker "
-
-[elixir]
-symbol = "exs "
-
-[elm]
-symbol = "elm "
-
-[erlang]
-symbol = "erl "
-
-[fennel]
-symbol = "fnl "
-
-[fortran]
-symbol = "fortran "
-
-[fossil_branch]
-symbol = "fossil "
-truncation_symbol = "..."
-
-[gcloud]
-symbol = "gcp "
-
-[git_branch]
-symbol = "git "
-truncation_symbol = "..."
-
-[gleam]
-symbol = "gleam "
-
-[golang]
-symbol = "go "
-
-[gradle]
-symbol = "gradle "
-
-[guix_shell]
-symbol = "guix "
-
-[haskell]
-symbol = "haskell "
-
-[haxe]
-symbol = "hx "
-
-[helm]
-symbol = "helm "
-
-[hg_branch]
-symbol = "hg "
-truncation_symbol = "..."
-
-[hostname]
-ssh_symbol = "ssh "
-
-[java]
-symbol = "java "
-
-[jobs]
-symbol = "*"
-
-[julia]
-symbol = "jl "
-
-[kotlin]
-symbol = "kt "
-
-[kubernetes]
-symbol = "kubernetes "
-
-[lua]
-symbol = "lua "
-
-[nodejs]
-symbol = "nodejs "
-
-[memory_usage]
-symbol = "memory "
-
-[meson]
-symbol = "meson "
-truncation_symbol = "..."
-
-[mojo]
-symbol = "mojo "
-
-[nats]
-symbol = "nats "
-
-[netns]
-symbol = "netns "
-
-[nim]
-symbol = "nim "
-
-[nix_shell]
-symbol = "nix "
-
-[ocaml]
-symbol = "ml "
-
-[odin]
-symbol = "odin "
-
-[opa]
-symbol = "opa "
-
-[openstack]
-symbol = "openstack "
-
-[os.symbols]
-AIX = "aix "
-Alpaquita = "alq "
-AlmaLinux = "alma "
-Alpine = "alp "
-ALTLinux = "alt "
-Amazon = "amz "
-Android = "andr "
-AOSC = "aosc "
-Arch = "rch "
-Artix = "atx "
-Bluefin = "blfn "
-CachyOS = "cach "
-CentOS = "cent "
-Debian = "deb "
-DragonFly = "dfbsd "
-Elementary = "elem "
-Emscripten = "emsc "
-EndeavourOS = "ndev "
-Fedora = "fed "
-FreeBSD = "fbsd "
-Garuda = "garu "
-Gentoo = "gent "
-HardenedBSD = "hbsd "
-Illumos = "lum "
-Ios = "ios "
-InstantOS = "inst "
-Kali = "kali "
-Linux = "lnx "
-Mabox = "mbox "
-Macos = "mac "
-Manjaro = "mjo "
-Mariner = "mrn "
-MidnightBSD = "mid "
-Mint = "mint "
-NetBSD = "nbsd "
-NixOS = "nix "
-Nobara = "nbra "
-OpenBSD = "obsd "
-OpenCloudOS = "ocos "
-openEuler = "oeul "
-openSUSE = "osuse "
-OracleLinux = "orac "
-PikaOS = "pika "
-Pop = "pop "
-Raspbian = "rasp "
-Redhat = "rhl "
-RedHatEnterprise = "rhel "
-RockyLinux = "rky "
-Redox = "redox "
-Solus = "sol "
-SUSE = "suse "
-Ubuntu = "ubnt "
-Ultramarine = "ultm "
-Unknown = "unk "
-Uos = "uos "
-Void = "void "
-Windows = "win "
-Zorin = "zorn "
-
-[package]
-symbol = "pkg "
-
-[perl]
-symbol = "pl "
-
-[php]
-symbol = "php "
-
-[pijul_channel]
-symbol = "pijul "
-truncation_symbol = "..."
-
-[pixi]
-symbol = "pixi "
-
-[pulumi]
-symbol = "pulumi "
-
-[purescript]
-symbol = "purs "
-
-[python]
-symbol = "py "
-
-[quarto]
-symbol = "quarto "
-
-[raku]
-symbol = "raku "
-
-[red]
-symbol = "red "
-
-[rlang]
-symbol = "r "
-
-[ruby]
-symbol = "rb "
-
-[rust]
-symbol = "rs "
-
-[scala]
-symbol = "scala "
-
-[shlvl]
-symbol = "shlvl "
-
-[spack]
-symbol = "spack "
-
-[solidity]
-symbol = "solidity "
 
 [status]
 symbol = "[x](bold red) "
@@ -704,28 +411,154 @@ not_found_symbol = "notfound"
 sigint_symbol = "sigint"
 signal_symbol = "sig"
 
-[sudo]
-symbol = "sudo "
+[git_branch]
+truncation_symbol = "..."
 
-[swift]
-symbol = "swift "
+[battery]
+full_symbol = "full "
+charging_symbol = "charging "
+discharging_symbol = "discharging "
+unknown_symbol = "unknown "
+empty_symbol = "empty "
 
-[typst]
-symbol = "typst "
+[container]
+symbol = "container "
 
-[vagrant]
-symbol = "vagrant "
+[hostname]
+ssh_symbol = "ssh "
 
-[terraform]
-symbol = "terraform "
+[jobs]
+symbol = "*"
 
-[xmake]
-symbol = "xmake "
+[kubernetes]
+symbol = "kubernetes "
 
-[zig]
-symbol = "zig "
+[shlvl]
+symbol = "shlvl "
 EOF
+}
 
+merge_starship_overrides() {
+    local base_file="$1"
+    local overrides_file="$2"
+
+    awk '
+        function flush(section,    i, n, keys, k, count) {
+            count = 0
+            n = split(order[section], keys, SUBSEP)
+            for (i = 1; i <= n; i++) {
+                k = keys[i]
+                if (k != "" && !((section, k) in written)) {
+                    print line[section, k]
+                    count++
+                }
+            }
+            return count
+        }
+        function key_of(text,    k) {
+            k = text
+            sub(/[ \t]*=.*/, "", k)
+            return k
+        }
+        function release_blanks() {
+            for (; blanks > 0; blanks--) { print "" }
+        }
+        NR == FNR {
+            if ($0 ~ /^\[.*\]$/) {
+                osec = $0
+                if (!(osec in known)) { known[osec] = 1; sec_order[++nsec] = osec }
+                next
+            }
+            if ($0 !~ /=/) { next }
+            k = key_of($0)
+            line[osec, k] = $0
+            order[osec] = order[osec] SUBSEP k
+            next
+        }
+        /^[ \t]*$/ { blanks++; next }
+        /^\[.*\]$/ {
+            if (flush(sec) > 0 && sec == "") { blanks = blanks > 0 ? blanks : 1 }
+            release_blanks()
+            sec = $0
+            seen[sec] = 1
+            print
+            next
+        }
+        {
+            release_blanks()
+            k = key_of($0)
+            if ($0 ~ /=/ && (sec, k) in line) {
+                print line[sec, k]
+                written[sec, k] = 1
+                next
+            }
+            print
+        }
+        END {
+            flush(sec)
+            for (i = 1; i <= nsec; i++) {
+                s = sec_order[i]
+                if (s in seen) { continue }
+                print ""
+                print s
+                flush(s)
+            }
+        }
+    ' "$overrides_file" "$base_file"
+}
+
+validate_starship_config() {
+    local config_file="$1"
+    local starship_binary="$2"
+    local cache_dir
+    local warnings
+
+    cache_dir=$(mktemp -d)
+    warnings=$(env -u STARSHIP_SESSION_KEY STARSHIP_CACHE="$cache_dir" \
+        STARSHIP_CONFIG="$config_file" "$starship_binary" print-config 2>&1 >/dev/null \
+        | grep 'WARN' || true)
+    rm -rf "$cache_dir"
+
+    if [ -n "$warnings" ]; then
+        printf '%s\n' "$warnings" | tee -a "$LOG_FILE" >&2
+        return 1
+    fi
+}
+
+write_starship_plain_text_config() {
+    print_status "section" "STARSHIP CONFIGURATION"
+
+    local starship_binary
+    local work_dir
+
+    if ! starship_binary=$(resolve_starship_binary); then
+        print_status "error" "Starship binary not found; run the install step first"
+        return 1
+    fi
+
+    create_backup_set
+    mkdir -p "$(dirname "$STARSHIP_CONFIG_FILE")"
+    work_dir=$(mktemp -d)
+
+    if ! "$starship_binary" preset plain-text-symbols -o "$work_dir/preset.toml" \
+        2>&1 | tee -a "$LOG_FILE"; then
+        rm -rf "$work_dir"
+        print_status "error" "starship preset plain-text-symbols failed"
+        return 1
+    fi
+
+    print_starship_overrides > "$work_dir/overrides.toml"
+    merge_starship_overrides "$work_dir/preset.toml" "$work_dir/overrides.toml" \
+        > "$work_dir/starship.toml"
+
+    if ! validate_starship_config "$work_dir/starship.toml" "$starship_binary"; then
+        rm -rf "$work_dir"
+        print_status "error" "Generated Starship config emits warnings; $STARSHIP_CONFIG_FILE left unchanged"
+        return 1
+    fi
+
+    mv "$work_dir/starship.toml" "$STARSHIP_CONFIG_FILE"
+    rm -rf "$work_dir"
     print_status "success" "Plain text Starship preset written to $STARSHIP_CONFIG_FILE"
 }
 
@@ -970,4 +803,6 @@ main() {
     print_status "config" "Reload Bash with: source ~/.bashrc"
 }
 
-main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi
