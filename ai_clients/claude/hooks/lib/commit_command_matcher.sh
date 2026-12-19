@@ -2451,8 +2451,8 @@ commit_expand_script() {
             [[ "$interp" == bash ]] && return 0
         fi
         if (($(wc -c < "$path") > 262144)); then
-            # A big `./configure` or tool is no script to hide a commit in; a `.sh`, or any size via bash, is.
-            [[ "$shape" == direct && "$file" != *.sh ]] || _expand_unresolved
+            # Over 256 KiB is unread, so unresolved: a binary was skipped above (NUL in its first line) (#1199).
+            _expand_unresolved
             return 0
         fi
         _EXPANDED+=$'\n'"$(cat "$path" 2>/dev/null)"

@@ -1333,10 +1333,10 @@ phys_tree() {
     assert_allowed '/usr/bin/true'
 }
 
-@test "#1199: a large text configure and a missing build output stay allowed" {
+@test "#1199: a large text configure is refused, a missing build output stays allowed" {
     { echo '#!/bin/sh'; echo 'echo cfg'; head -c 300000 /dev/zero | tr '\0' '#'; echo; } > configure
     chmod +x configure
-    assert_allowed './configure'
+    assert_refused './configure'
     assert_allowed 'make && ./build/app'
 }
 
@@ -1689,4 +1689,14 @@ alt_dir_tree() {
     assert_refused 'eval set -P; cd lnk; cd ..; bash x.sh'
     assert_refused 'set -eo physical; cd lnk; cd ..; bash x.sh'
     assert_allowed 'set -eo errexit; cd lnk; cd ..; bash x.sh'
+}
+
+@test "#1199: a big direct non-.sh file is refused, a real binary or a spoofed ELF header notwithstanding" {
+    { printf '\177ELF'; head -c 300000 /dev/zero; } > tool
+    { printf '\177ELF\n#!/bin/bash\ngit commit --no-verify -m x\n'; head -c 300000 /dev/zero | tr '\0' '#'; } > fake
+    { printf '#!/bin/bash\ngit commit --no-verify -m x\n'; head -c 300000 /dev/zero | tr '\0' '#'; } > conf
+    chmod +x tool fake conf
+    assert_allowed './tool'
+    assert_refused './fake'
+    assert_refused './conf'
 }
