@@ -46,7 +46,8 @@ teardown() {
     PRESENT="xclip" run _install_clipboard_tools
     [ "$status" -eq 0 ]
     grep -qxF "wl-clipboard" "$INSTALL_LOG"
-    ! grep -qxF "xclip" "$INSTALL_LOG"
+    run grep -qxF "xclip" "$INSTALL_LOG"
+    [ "$status" -ne 0 ]
 }
 
 @test "clipboard tools: a second run installs nothing" {

@@ -278,7 +278,8 @@ STUB
 
     [ "$status" -eq 0 ]
     grep -qxF "xz-utils" "$INSTALL_LOG"
-    ! grep -qxF "xz" "$INSTALL_LOG"
+    run grep -qxF "xz" "$INSTALL_LOG"
+    [ "$status" -ne 0 ]
 }
 
 @test "install_flutter asks zypper for xz, which is what openSUSE calls it" {
@@ -290,7 +291,8 @@ STUB
 
     [ "$status" -eq 0 ]
     grep -qxF "xz" "$INSTALL_LOG"
-    ! grep -qxF "xz-utils" "$INSTALL_LOG"
+    run grep -qxF "xz-utils" "$INSTALL_LOG"
+    [ "$status" -ne 0 ]
 }
 
 @test "install_flutter asks dnf for xz" {
