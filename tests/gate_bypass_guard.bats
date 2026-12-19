@@ -1547,6 +1547,17 @@ alt_dir_tree() {
     assert_allowed 'bash ok.sh'
 }
 
+@test "#1205: a brace word that becomes an option or the command word is refused" {
+    evil_script_tree
+    assert_refused 'bash {-x,evil.sh}'
+    assert_refused 'bash {-x,} evil.sh'
+    assert_refused '{bash,evil.sh}'
+    assert_refused '{evil,}.sh'
+    assert_refused 'ev*.sh'
+    assert_allowed 'bash ok.sh'
+    assert_allowed '{ bash ok.sh; }'
+}
+
 @test "#1205: a case after then/else/do keeps the outer case entry" {
     alt_dir_tree
     assert_refused 'case x in a) if true; then case y in b) true;; esac; cd sub;; esac; bash evil.sh'

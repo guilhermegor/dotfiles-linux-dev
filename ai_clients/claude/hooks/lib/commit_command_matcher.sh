@@ -2222,7 +2222,9 @@ commit_expand_script() {
         b="$(_brace_first "$1")" || rc=$?
         ((rc == 2)) && { _expand_unresolved; return 0; }
         ((rc)) && return 0
-        [[ -n "$b" && "$b" != "$1" ]] || return 0
+        # a brace word that makes an option (or nothing) is several argv words: the script is elsewhere
+        [[ -z "$b" || "$b" == -* ]] && { _expand_unresolved; return 0; }
+        [[ "$b" != "$1" ]] || return 0
         _XCANDS+=("$b") _XCNG+=(0)
         [[ "$b" == *[*?[]* ]] && { _XCANDS+=("$b"); _XCNG+=(2); }
         return 0
@@ -2354,6 +2356,11 @@ commit_expand_script() {
         ((_XDIR_CD)) && _expand_substitution
         # a globbed interpreter path (`/bin/ba?h`) runs the first file it names
         local first0="$first"
+        # a brace expression or glob in the command word of a script path is not modelled: refuse
+        if [[ "$first" != '{' && ( "$first" == *'{'*[,.]*'}'* || "$first" == *.sh && "$first" == *[*?[]* ) ]]; then
+            _expand_unresolved
+            return 0
+        fi
         if [[ "$first" == */* && "$first" == *[*?[]* ]]; then
             _expand_glob "$first"
             first="$_XGLOB"
