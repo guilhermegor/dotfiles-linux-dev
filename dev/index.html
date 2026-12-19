@@ -695,6 +695,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#review-ladder-key-per-machine-never-copied" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review-Ladder Key (per machine, never copied)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1661,6 +1672,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#review-ladder-key-per-machine-never-copied" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review-Ladder Key (per machine, never copied)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2272,6 +2294,15 @@ into an absent or empty DB and refuses otherwise. This is a backup plus a one-ti
 not a merge: use Codex's memory on one machine at a time (see <code>ai_clients/CLAUDE.md</code>). <code>auth.json</code> and everything else in
 <code>~/.codex</code> is never synced; <code>~/.qwen</code>, <code>~/.copilot</code> and <code>~/.kimi-code</code> hold no authored
 state beyond the <code>AGENTS.md</code> that <code>make ai_clients</code> deploys.</p>
+<h3 id="review-ladder-key-per-machine-never-copied">Review-Ladder Key (per machine, never copied)<a class="headerlink" href="#review-ladder-key-per-machine-never-copied" title="Permanent link">&para;</a></h3>
+<p>The reviewer ladder posts as the GitHub App <code>guilhermegor-review-ladder</code> and reads
+<code>~/.config/ladder/app.json</code> and <code>~/.config/ladder/app.pem</code> (mode 600). The
+<code>ladder_identity</code> step of <code>make ai_clients</code> creates the directory (700), writes
+<code>app.json</code> (no secret) and moves a <code>~/Downloads/guilhermegor-review-ladder.*.pem</code>
+into place. With no key it prints the steps and <strong>fails</strong>: open
+github.com/settings/apps/guilhermegor-review-ladder, click "Generate a private key",
+re-run. The key is regenerated on each new machine, never copied from the old one
+and never stored in this repo or in ai-clients-state.</p>
 <!-- slug: project-structure -->
 <h2 id="project-structure">Project Structure<a class="headerlink" href="#project-structure" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>dotfiles-linux-dev/
