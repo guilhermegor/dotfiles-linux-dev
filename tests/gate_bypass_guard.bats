@@ -1153,7 +1153,7 @@ evil_script_tree() {
     printf '%s\n' 'echo hi' > sub/evia.sh   # the glob matches this one after the cd, evil.sh before it
     assert_refused '[ -f nope ] && cd sub; bash evi*.sh'
     assert_refused 'false || cd sub; bash evi*.sh'
-    assert_allowed '[ -d sub ] && cd sub; bash o*.sh'
+    assert_allowed '[ -d sub ] && cd sub; bash ok*.sh'
 }
 
 @test "#1198: a glob script name is resolved to the file bash would run" {
@@ -1691,6 +1691,57 @@ alt_dir_tree() {
     assert_allowed 'set -eo errexit; cd lnk; cd ..; bash x.sh'
 }
 
+# --- #1304 / #1296: parser differentials in commit_command_matcher.sh ----------------------
+
+@test "#1304: a text script starting with the ELF magic is still read" {
+    evil_script_tree
+    { printf '\x7fELF\n'; cat evil.sh; } > elf.sh
+    assert_refused 'bash elf.sh'
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1304: a quoted or incomplete case word pushes no case frame" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused "(cd sub; 'case' x); bash evil.sh"
+    assert_refused '(cd sub; case x); bash evil.sh'
+    assert_allowed '(cd sub; case x in a) true;; esac); bash ok.sh'
+}
+
+@test "#1296: a glob script word reads every match, not the first" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > a1.sh
+    cp evil.sh b1.sh
+    assert_refused 'bash [ab]1.sh'
+    assert_refused 'LANG=C bash [ab]1.sh'
+    assert_refused 'GLOBIGNORE+=a1.sh; bash [ab]1.sh'
+    assert_refused ': ${GLOBIGNORE:=a1.sh}; bash [ab]1.sh'
+    assert_refused 'read GLOBIGNORE <<< a1.sh; bash [ab]1.sh'
+    assert_refused 'LC_ALL+=C; bash [ab]1.sh'
+    assert_allowed 'bash a1.sh'
+}
+
+@test "#1296: a glob matches dotfiles and other cases without a shopt" {
+    evil_script_tree
+    cp evil.sh .hid.sh
+    cp evil.sh Cap.sh
+    assert_refused 'bash *hid.sh'
+    assert_refused 'bash cap.s?'
+    rm Cap.sh
+    assert_refused 'bash CAP.s?'
+}
+
+@test "#1304: a glob interpreter word naming several files is unresolved" {
+    evil_script_tree
+    mkdir -p bin
+    : > bin/bash
+    : > bin/sh
+    assert_refused './bin/*sh evil.sh'
+    assert_refused './bin/ba?h evil.sh'
+    assert_refused 'b?sh evil.sh'
+    assert_allowed './bin/ls* ok.sh'
+}
+
 @test "#1199: a big direct non-.sh file is refused, a real binary or a spoofed ELF header notwithstanding" {
     { printf '\177ELF'; head -c 300000 /dev/zero; } > tool
     { printf '\177ELF\n#!/bin/bash\ngit commit --no-verify -m x\n'; head -c 300000 /dev/zero | tr '\0' '#'; } > fake
@@ -1707,4 +1758,51 @@ alt_dir_tree() {
     printf '%s\n' '#!/bin/bash' 'echo hi' > sub/configure
     chmod +x configure sub/configure
     assert_refused '[ -f nope ] && cd sub; ./configure'
+}
+
+@test "#1304: an unquoted case whose in is not read fails closed" {
+    evil_script_tree
+    assert_refused $'(case a\nin a) true;; esac); bash ok.sh'
+    assert_refused '(case $(echo a) in a) true;; esac); bash ok.sh'
+    assert_allowed '(case a in a) true;; esac); bash ok.sh'
+}
+
+@test "#1296: a negated class is unresolved, nocaseglob would change it" {
+    evil_script_tree
+    cp evil.sh A1.sh
+    printf '%s\n' 'echo hi' > a1.sh
+    assert_refused 'bash [!a]1.sh'
+    assert_refused 'bash [^a]1.sh'
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1296: an interpreter glob with no match is unresolved" {
+    evil_script_tree
+    assert_refused './nodir/ba?h ok.sh'
+    assert_allowed './nodir/ls* ok.sh'
+}
+
+@test "#1296: a glob match named with a dollar sign or backtick is still read" {
+    evil_script_tree
+    cp evil.sh 'x$y.sh'
+    printf '%s\n' 'echo hi' > evil.sh
+    assert_refused 'bash x?y.sh'
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1296: a glob skipped as non-.sh still reads the alternate directory's matches" {
+    evil_script_tree
+    : > sub/evx
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    cp sub/only.sh evil.sh
+    assert_refused '[ -f nope ] && cd sub; bash ev*'
+}
+
+@test "#1296: the total bytes a glob reads is capped" {
+    evil_script_tree
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34; do
+        { echo 'echo hi'; head -c 250000 /dev/zero | tr '\0' '#'; echo; } > "big$i.sh"
+    done
+    assert_refused 'bash big*.sh'
 }
