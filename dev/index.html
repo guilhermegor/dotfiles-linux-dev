@@ -1950,8 +1950,9 @@
 <li><a href="drivers/battery_threshold.sh">Battery Charge Threshold</a> - Caps laptop charging via the kernel's <code>charge_control_*_threshold</code> files (IdeaPad: <code>conservation_mode</code>), re-applied on boot by a systemd unit; a no-op on desktops (<code>make setup_battery</code>). Thresholds come from <code>.env</code> (<code>BATTERY_START_THRESHOLD</code>/<code>BATTERY_END_THRESHOLD</code>, default 75/80) — edit and re-run to change them; <code>make battery_full_charge</code> lifts the cap to 100%</li>
 <li><a href="drivers/yubikey.sh">YubiKey</a> - YubiKey software: <code>ykman</code>, <code>pcscd</code>, Yubico Authenticator, GPG/SSH and PAM (<code>make setup_yubikey</code>); part of <code>make run</code>, not of <code>setup_all_drivers</code></li>
 <li><a href="drivers/tplink_wifi_adapter.sh">WiFi Adapter</a> - TP-Link WiFi adapter driver installation (<code>make setup_wifi</code>) — machine-specific: skips when no TP-Link USB adapter is plugged in</li>
+<li><a href="drivers/displaylink.sh">DisplayLink Dock</a> - DisplayLink driver (<code>displaylink-driver</code> + <code>evdi</code> via DKMS) from the Synaptics APT repository, so monitors on a USB dock light up (<code>make setup_displaylink</code>) — machine-specific: skips when no DisplayLink USB device (<code>17e9:</code>) is plugged in; warns when Secure Boot requires signing <code>evdi</code></li>
 </ul>
-<p><strong>Quick setup:</strong> Run <code>make setup_all_drivers</code> to configure every driver that is safe on any PC (Bluetooth, keyboard, mouse, battery). <code>make setup_wifi</code> is not part of it — run it only on the machine that has the adapter.</p>
+<p><strong>Quick setup:</strong> Run <code>make setup_all_drivers</code> to configure every driver that is safe on any PC (Bluetooth, keyboard, mouse, battery). <code>make setup_wifi</code> and <code>make setup_displaylink</code> are not part of it — run them only on the machine that has the hardware.</p>
 <h3 id="storage-management">Storage Management<a class="headerlink" href="#storage-management" title="Permanent link">&para;</a></h3>
 <h4 id="drive-operations"><strong>Drive Operations</strong><a class="headerlink" href="#drive-operations" title="Permanent link">&para;</a></h4>
 <ul>
@@ -2180,9 +2181,10 @@ fails with the <code>av</code> version pip resolves today.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="w">   </span>make<span class="w"> </span>setup_all_drivers
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">   </span><span class="c1"># Or individually:</span>
 <a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">   </span>make<span class="w"> </span>setup_wifi<span class="w">    </span><span class="c1"># only on the PC with the TP-Link adapter</span>
-<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">   </span>make<span class="w"> </span>setup_bluetooth
-<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">   </span>make<span class="w"> </span>setup_keyboard
-<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">   </span>make<span class="w"> </span>setup_mouse
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">   </span>make<span class="w"> </span>setup_displaylink<span class="w">    </span><span class="c1"># only on the PC with a DisplayLink dock</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">   </span>make<span class="w"> </span>setup_bluetooth
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">   </span>make<span class="w"> </span>setup_keyboard
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">   </span>make<span class="w"> </span>setup_mouse
 </code></pre></div></p>
 <p><strong>Storage Setup</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="w">   </span>make<span class="w"> </span>storage_setup
@@ -2471,6 +2473,7 @@ run <code>make enable_pages</code> to serve Pages from that branch.</p>
 <li><code>make setup_keyboard</code> - Configure keyboard</li>
 <li><code>make setup_mouse</code> - Configure mouse</li>
 <li><code>make setup_wifi</code> - Setup TP-Link WiFi adapter</li>
+<li><code>make setup_displaylink</code> - Install the DisplayLink driver for USB docks (not part of <code>setup_all_drivers</code>)</li>
 <li><code>make setup_yubikey</code> - Install YubiKey software (ykman, pcscd, Authenticator, GPG/SSH, PAM)</li>
 </ul>
 <h3 id="storage-management_1">Storage Management<a class="headerlink" href="#storage-management_1" title="Permanent link">&para;</a></h3>
