@@ -1827,3 +1827,27 @@ alt_dir_tree() {
     assert_refused 'bash long.sh'
     assert_allowed 'bash ok.sh'
 }
+
+@test "#1304: a quoted esac does not close a one-line case" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused 'case a in "esac") cd sub;; esac; bash evil.sh'
+    assert_refused "case a in 'esac') cd sub;; esac; bash evil.sh"
+}
+
+@test "#1296: the line cap reads the text as the tokenizer does, without NULs and joined" {
+    evil_script_tree
+    { echo 'echo hi'; head -c 9000 /dev/zero | tr '\0' '#' | sed 's/#/#\x00/g'; echo; } > nul.sh
+    { for _ in 1 2 3 4 5 6; do head -c 2000 /dev/zero | tr '\0' '#'; printf '\\\n'; done; echo; } > cont.sh
+    assert_refused 'bash nul.sh'
+    assert_refused 'bash cont.sh'
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1296: nested substitutions share one text cap" {
+    evil_script_tree
+    yes 'echo hello hello hello hello hello hello' | head -c 40000 > p1.sh
+    cp p1.sh p2.sh
+    assert_refused 'cd .; echo $(bash p1.sh) $(bash p2.sh)'
+    assert_allowed 'cd .; echo $(bash p1.sh)'
+}

@@ -2026,6 +2026,7 @@ _expand_substitution() {
     for body in ${bodies[@]+"${bodies[@]}"}; do
         inner="$(_CCM_BYTES="$_XBYTES" commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1 "$_XPHYS" "$_XCDFUNCS")"
         _EXPANDED+="${inner#"$body"}"
+        _XBYTES=$((_XBYTES + ${#inner}))   # the nested call's text counts against the same cap
     done
 }
 
@@ -2169,7 +2170,7 @@ commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
     _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
-    _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES="${_CCM_BYTES:-0}" _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
+    _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES="${_CCM_BYTES:-0}" _XCAP=65536 _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
     _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     # _glob_all DIR PATTERN: every name PATTERN may expand to in DIR, NUL-separated (at most 257: the
@@ -2298,7 +2299,12 @@ commit_expand_script() {
     # limit the script is unresolved.
     _expand_budget() {
         _XBYTES=$((_XBYTES + $(wc -c < "$1")))
-        if ((_XBYTES > 65536)) || LC_ALL=C grep -qE '.{8192}' "$1"; then _expand_unresolved; return 1; fi
+        # the tokenizer reads the text without NULs and with backslash continuations joined: so does this
+        if ((_XBYTES > _XCAP)) || ! tr -d '\0' < "$1" | sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' \
+            | LC_ALL=C awk 'length > 8191 { exit 1 }'; then
+            _expand_unresolved
+            return 1
+        fi
     }
     # _expand_procsub_file: for `bash <(cmd)` / `. <(cmd)` the script is cmd's output. Only the
     # single-file `<(cat FILE)` reads FILE (sets file, procsub); any other body is unresolved (#1198).
@@ -2350,7 +2356,8 @@ commit_expand_script() {
         # only an unquoted `case WORD in` opens a case: a lone or quoted `case` is a plain command
         if [[ "$first" == case ]] && ((_XSTRIP || !(${_CMD_QLEAD[0]:-0} & 1))); then
             # `case a in esac` closes itself: its esac is in these words, so nothing is left open
-            [[ " ${_CMD_WORDS[*]:3} " == *' esac '* && "${_CMD_WORDS[2]:-}" == in ]] || _XCASE+=("${#_XFR_DIR[@]}")
+            ((!_XSTRIP && !(${_CMD_QLEAD[3]:-0} & 11) && !(${_CMD_QLEAD[2]:-0} & 11))) && [[ "${_CMD_WORDS[2]:-}" == in \
+                && "${_CMD_WORDS[3]:-}" == esac ]] || _XCASE+=("${#_XFR_DIR[@]}")
             # `in` not found right after the word (`case a\nin`, `case $(x) in`): the shape is not read
             [[ "${_CMD_WORDS[2]:-}" == in ]] || { _XCASEBAD=1 _XDIR_OK=0 _XDIR_CD=1; }
         fi
