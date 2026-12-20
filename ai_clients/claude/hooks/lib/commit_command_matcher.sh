@@ -2174,14 +2174,27 @@ commit_expand_script() {
     _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     # _glob_all DIR PATTERN: every name PATTERN may expand to in DIR, NUL-separated (at most 257: the
-    # caller refuses above 256). Case-insensitive and dotfiles included, so order, GLOBIGNORE, locale
-    # and inherited glob options cannot hide a file: only false positives grow (#1296).
+    # caller refuses above 256). The union of a case-insensitive and a case-sensitive pass, dotfiles
+    # included: nocaseglob folds both ends of a range (`[A-z]` loses `_`), so neither pass alone is a
+    # superset, and order, GLOBIGNORE, locale and inherited glob options cannot hide a file (#1296).
     _glob_all() {
         (CDPATH='' cd -- "$1" 2>/dev/null || exit 0
             unset GLOBIGNORE; shopt -u failglob; shopt -s nullglob nocaseglob dotglob; IFS=''
+            local pat="$2"
             # shellcheck disable=SC2086 # the glob must expand
-            set -- $2
-            (($# == 0)) || printf '%s\0' "${@:1:257}")
+            set -- $pat
+            local -A seen=()
+            local -a all=("$@")
+            shopt -u nocaseglob
+            # shellcheck disable=SC2086
+            set -- $pat
+            all+=("$@")
+            local f
+            for f in "${all[@]}"; do
+                [[ -n "${seen[$f]+x}" ]] && continue
+                seen[$f]=1
+                printf '%s\0' "$f"
+            done | head -z -n 257)
     }
     # _glob_hits DIR PATTERN: fill _XHITS from _glob_all; status 1 above the cap (unresolved).
     _glob_hits() {
@@ -2214,6 +2227,9 @@ commit_expand_script() {
     # interpreter (sets first); none or several are unresolved. A word that cannot name one is skipped.
     _expand_interp_glob() {
         local b="${1##*/}" dir=.
+        # a glob option the command set itself is not modelled: the match is unknown
+        if ((_XGLOBOPT)); then _expand_unresolved; return 0; fi
+        b="${b,,}"   # an inherited nocaseglob can match the name in another case
         # shellcheck disable=SC2053 # the word is the pattern, on purpose
         [[ bash == $b || sh == $b ]] || return 0
         if [[ "$1" != /* ]]; then

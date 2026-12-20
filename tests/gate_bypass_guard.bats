@@ -1851,3 +1851,19 @@ alt_dir_tree() {
     assert_refused 'cd .; echo $(bash p1.sh) $(bash p2.sh)'
     assert_allowed 'cd .; echo $(bash p1.sh)'
 }
+
+@test "#1296: a range under nocaseglob does not hide a case-sensitive match" {
+    evil_script_tree
+    cp evil.sh _vil.sh
+    printf '%s\n' 'echo hi' > evil.sh
+    assert_refused 'bash [A-z]vil.sh'
+    assert_refused 'bash [Z-a]vil.sh'
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1296: a command-set glob option leaves an interpreter glob unresolved" {
+    evil_script_tree
+    assert_refused 'shopt -s nocaseglob; /bin/BAS? evil.sh'
+    assert_refused '/bin/BAS? evil.sh'
+    assert_allowed '/bin/ls* ok.sh'
+}
