@@ -1884,7 +1884,9 @@ alt_dir_tree() {
     ((${#nl} == 30000))
     assert_refused "cd .; echo \$(echo x${nl}) \$(bash p1.sh) \$(bash p2.sh)"
     assert_refused "cd .; echo \$(bash p1.sh) \$(echo x${nl}) \$(bash p2.sh)"
-    # a script of newlines is charged by its raw size on read, so one over the cap is unresolved
+    # a script of newlines is charged by its raw size on read: over the cap it is unresolved, under it is read
+    { echo ':'; head -c 10000 /dev/zero | tr '\0' '\n'; } > nl_small.sh
+    assert_allowed 'bash nl_small.sh'
     { echo ':'; head -c 40000 /dev/zero | tr '\0' '\n'; } > nl.sh
     assert_refused 'bash nl.sh'
 }
