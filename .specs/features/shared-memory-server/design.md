@@ -214,7 +214,12 @@ on the server PC:
    refuses `/api/admin/*`. This blocks any client from connecting: if Serve
    cannot express it, a reverse proxy in front of the worker is required.
 3. `make ai_clients`: deploy client settings (`CLAUDE_MEM_WORKER_URL`, remote
-   host opt-in, `CLAUDE_MEM_API_TIMEOUT_MS`) and Codex/Kimi MCP entries.
+   host opt-in, `CLAUDE_MEM_API_TIMEOUT_MS`) and Codex/Kimi MCP entries. The
+   client also needs the server's `CLAUDE_MEM_LOCAL_API_TOKEN` (file-only, Q1)
+   and the ingest token, or every protected request gets 401. Tokens are
+   secrets: never in git or ai-clients-state; the owner copies them per
+   machine into a mode-600 file outside the repo, and the deploy step reads
+   that file and stops with a message when it is missing.
 4. Backup job on the server (`sqlite3 .backup`, keep last N, outside git).
 5. Data migration runbook from the existing database.
 6. Fallback and health check: client behavior and a `make` target reporting
