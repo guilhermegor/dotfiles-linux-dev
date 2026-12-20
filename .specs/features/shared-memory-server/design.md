@@ -59,8 +59,9 @@ feature.
   those paths at the proxy". The token only reaches the remote host when
   `CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST` equals `CLAUDE_MEM_WORKER_HOST`
   (configuration.mdx, "Remote worker capture").
-- `CLAUDE_MEM_ALLOWED_ORIGINS` must list the full origin with its scheme
-  (`https://<host>`), not the bare host, or the worker answers 403. Measured: a
+- `CLAUDE_MEM_ALLOWED_ORIGINS` must list the client-facing origin or the worker
+  answers 403; assumed format: full origin with scheme (`https://<host>`).
+  Measured: a
   spoofed `Host` header got 403. Whether the setting checks `Host`, `Origin` or
   both is NOT verified; read its handler before writing the value.
 - Remote limits: the MCP server refuses transcript-archive tools against a
@@ -81,9 +82,12 @@ feature.
 claude-mem's own MCP HTTP front (`src/servers/mcp-http.ts`) binds loopback
 only and refuses any other host ("serving that to a network is a product
 decision this transport does not make"). So non-Claude harnesses cannot use it
-across the network. What works instead: run claude-mem's stdio
+across the network. What should work instead: run claude-mem's stdio
 `mcp-server.cjs` on each client with `CLAUDE_MEM_WORKER_URL` set (the stdio
-server talks to the remote worker through `workerHttpRequest`; measured below).
+server talks to the remote worker through `workerHttpRequest`). Only its
+failure behavior was measured (Q5); a successful remote search is gate 1.
+This gives Codex and Kimi search only: capture comes from claude-mem's
+Claude Code hooks, and no capture path for them was found or tested.
 That needs the claude-mem plugin files on each client.
 
 Harness transports:
@@ -142,14 +146,21 @@ time and size of a real migration are a first implementation step. The database
 is not the whole state: the worker also owns the vector index and a processing
 spool (Q1), and neither was copied or tested. The runbook must drain the spool
 before the copy, and copy or rebuild the index, whichever a test on real data
-shows to work. Procedure proposal: first set `CLAUDE_MEM_WORKER_URL` to the
-(not yet running) server on every client and stop every local worker, so new
-hooks spool locally instead of restarting a local worker that would write
-after the copy (a running worker keeps writing; the URL only prevents new
-starts). Then drain the source spool, stop the source worker, `.backup` copy,
-transfer over Tailscale, start the server worker on it, compare row counts and
-sample searches with the source, and let the client spools upload. Keep the
-source data until that comparison passes.
+shows to work. Procedure proposal:
+
+1. Keep Serve off, so no client can reach the new worker yet.
+2. Set `CLAUDE_MEM_WORKER_URL` on every client and stop the local worker on
+   every client except the source machine (a running worker keeps writing;
+   the URL only prevents new starts). New events now wait in client spools.
+3. On the source, with its worker still running, wait until its spool is
+   empty, then stop that worker.
+4. `.backup` copy plus the index, transfer over Tailscale, start the server
+   worker on it, compare row counts and sample searches with the source.
+5. Turn Serve on; the client spools upload.
+
+Keep the source data until step 4 passes. This assumes ONE source database:
+databases cannot be merged, so local history on any other client is dropped
+unless the owner decides otherwise.
 Keep the same claude-mem version on both ends. `npx claude-mem restore`
 refuses to run when `CLAUDE_MEM_WORKER_URL` is set
 (`src/npx-cli/commands/restore.ts`), so run it on the server. Server-beta has
@@ -174,9 +185,10 @@ they always exit 0 and keep an outbox (hook health check 3 s,
 `src/shared/hook-constants.ts`); measured: the PostToolUse
 observation hook against the dropped-packet address and against a closed port
 both exited 0 in about 0.2 s and left the event in the client-local
-`state/hook-spool/` (upload is a detached process), so hooks never block the
-agent. Codex and Kimi per-server timeouts above
-bound their side independently.
+`state/hook-spool/` (upload is a detached process), so that hook does not
+block the agent. Hooks that read context synchronously (session start) were
+not measured and may wait for the 3 s health check or the API timeout. Codex
+and Kimi per-server timeouts above bound their side independently.
 
 ## Options
 
@@ -204,7 +216,14 @@ on the server PC:
 5. a migrated copy of real data returns the same search results;
 6. the observer's provider credentials and monthly cost on the server are
    accepted by the owner;
-7. Tailscale Funnel is off for the server (`tailscale funnel status`).
+7. Tailscale Funnel is off for the server (`tailscale funnel status`);
+8. with the token in the server's `settings.json`, `/api/admin/restart` from a
+   local process on the server needs it (seen unauthenticated only when the
+   token was set through the ineffective environment variable);
+9. a restored backup (database and index) returns the same searches;
+10. the owner accepts what lands on the server: tool output from every machine,
+    possibly with secrets or employer data, read by the observer's provider.
+    Decide exclusions, redaction, retention and encryption at rest first.
 
 ## Not verified / needs the server PC (first implementation step)
 
@@ -227,8 +246,8 @@ on the server PC:
    Check whether that token also grants `/api/admin/*`; if it does, every
    client holding it is an admin, and the proxy block in item 2 is the only
    barrier. Also set `CLAUDE_MEM_ALLOWED_ORIGINS`
-   listing the Serve origin with its scheme (`https://<host>.<tailnet>.ts.net`,
-   not the bare host; without it every remote request gets 403).
+   to the Serve origin with its scheme (`https://<host>.<tailnet>.ts.net`);
+   the scheme requirement is an assumption until its handler is read (Q1).
 2. Tailscale: tag, ACL grant, Serve on one port, and a path allowlist that
    refuses `/api/admin/*` and states whether `/api/health` is exposed. No
    client connects until this is done; if Serve cannot express it, a reverse
@@ -245,7 +264,12 @@ on the server PC:
    it that way. Codex and Kimi also need the claude-mem plugin files and a
    JS runtime on each client, installed by an `install_*` function, not
    only config.
-4. Backup job on the server (`sqlite3 .backup`, keep last N, outside git).
-5. Data migration runbook from the existing database.
+4. Backup job on the server (`sqlite3 .backup` plus the vector index or a
+   tested rebuild, keep last N, outside git) and a restore test.
+5. Data migration runbook from the existing database (Q4 procedure).
 6. Fallback and health check: client behavior and a `make` target reporting
    server reachability.
+7. Token lifecycle: rotate and revoke procedure for a lost machine, and
+   whether ingest tokens can be issued per client.
+8. Version pinning: same claude-mem version on server and clients, and the
+   order for upgrades.
