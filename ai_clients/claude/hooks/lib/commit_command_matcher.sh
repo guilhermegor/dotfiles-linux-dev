@@ -2356,7 +2356,7 @@ commit_expand_script() {
         if [[ "$first" == case ]] && ((_XSTRIP || !(${_CMD_QLEAD[0]:-0} & 1))); then
             # `case a in esac` closes itself: its esac is in these words, so nothing is left open
             ((!_XSTRIP && !(${_CMD_QLEAD[3]:-0} & 11) && !(${_CMD_QLEAD[2]:-0} & 11))) && [[ "${_CMD_WORDS[2]:-}" == in \
-                && "${_CMD_WORDS[3]:-}" == esac ]] || _XCASE+=("${#_XFR_DIR[@]}")
+                && "${_CMD_WORDS[3]:-}" == "esac" ]] || _XCASE+=("${#_XFR_DIR[@]}")
             # `in` not found right after the word (`case a\nin`, `case $(x) in`): the shape is not read
             [[ "${_CMD_WORDS[2]:-}" == in ]] || { _XCASEBAD=1 _XDIR_OK=0 _XDIR_CD=1; }
         fi
