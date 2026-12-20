@@ -236,7 +236,8 @@ stub() {
 
     [ "$status" -eq 1 ]
     [[ "$output" == *"apt-get update failed"* ]]
-    ! grep -q "install -y displaylink-driver" "$LOG"
+    run grep -q "install -y displaylink-driver" "$LOG"
+    [ "$status" -ne 0 ]
 }
 
 @test "a held displaylink-driver counts as installed" {
