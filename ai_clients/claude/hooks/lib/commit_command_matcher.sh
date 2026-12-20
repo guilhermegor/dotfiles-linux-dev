@@ -2294,9 +2294,8 @@ commit_expand_script() {
         _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
     }
     # _expand_budget PATH: charge PATH to the text cap (64 KiB in total, carried into nested calls) and
-    # refuse a line over 8 KiB: the guards tokenise one line quadratically (measured: 20 KB 8 s, 60 KB
-    # 65 s against a 30 s hook timeout, which fails open) but many short lines linearly. Past either
-    # limit the script is unresolved.
+    # refuse a line over 8 KiB. The guards scan the text in quadratic time (20 KB 8 s, 63 KB 103 s, so
+    # a hook with no timeout stays under its 600 s default): past either limit the script is unresolved.
     _expand_budget() {
         _XBYTES=$((_XBYTES + $(wc -c < "$1")))
         # the tokenizer reads the text without NULs and with backslash continuations joined: so does this
