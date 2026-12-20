@@ -6,8 +6,7 @@
 
 set -euo pipefail
 
-LOG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOG_FILE="${LOG_FILE:-$LOG_DIR/git_aliases_$(date +%Y%m%d_%H%M%S).log}"
+LOG_FILE="${LOG_FILE:-$HOME/git_aliases_$(date +%Y%m%d_%H%M%S).log}"
 
 LOG_HISTORY_NAME="log-history"
 LOG_HISTORY_VALUE="log --graph --stat --date=format:'%d/%m/%Y %H:%M' --format=format:'%C(bold blue)%h%C(reset)%C(auto)%d%C(reset)%n  %C(white)%s%C(reset)%n  %C(dim)%an <%ae> · %ad (%ar)%C(reset)'"

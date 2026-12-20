@@ -33,6 +33,8 @@ run:  ## Complete initial setup (RECOMMENDED first-time entry point)
 	@echo "║  ✅ VS Code configured with extensions                     ║"
 	@echo "║  ✅ IRPF (Brazilian tax software) downloaded               ║"
 	@echo "║  ✅ Custom shortcuts configured                            ║"
+	@echo "║  ✅ Git alias, git hooks and battery cap set               ║"
+	@echo "║  ✅ YubiKey software installed                             ║"
 	@echo "║  ✅ Ubuntu workspace configured                            ║"
 	@echo "║                                                            ║"
 	@echo "║  Next steps:                                               ║"

@@ -13,7 +13,7 @@
 # real installers):
 #   MAKE_BIN          — the make binary to invoke (default: make)
 #   RUN_CHAIN_TARGETS — array of target names to run, in order
-#                       (default: the 14 `make run` targets)
+#                       (default: the 17 `make run` targets)
 #
 # Ordering (issue #298): the network-free, idempotent, $HOME/gsettings-only
 # targets `bash_profile` and `set_shortcuts` run early, ahead of the
@@ -22,7 +22,11 @@
 # them. `ubuntu_workspace` stays last on purpose: it places .desktop entries
 # for apps the installs above provide (distro_config/ubuntu_workspace.sh
 # find_desktop_file), so moving it earlier means placing against a smaller
-# app set. Every other target's position is unchanged — each was verified
+# app set. `git_aliases`, `git_hooks` and `setup_battery` (#1316) are the same
+# kind of fast local target, so they sit right after `set_shortcuts`.
+# `setup_yubikey` runs just before `ubuntu_workspace` so Yubico Authenticator
+# exists when the app folders are placed; the chain exports RUN_CHAIN_ACTIVE so
+# it skips its own offer to run `ubuntu_workspace`. Every other target's position is unchanged — each was verified
 # against the code it depends on (see PR #298 description), not assumed.
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
@@ -36,6 +40,7 @@ source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/../ai_clients/lib/upstream_guard.sh"
 
 MAKE_BIN="${MAKE_BIN:-make}"
+export RUN_CHAIN_ACTIVE=1
 
 # Each target below is its own `make` invocation — that is what makes a single
 # failure catchable instead of fatal — so make's per-process prerequisite dedup
@@ -57,6 +62,9 @@ if [ -z "${RUN_CHAIN_TARGETS+set}" ]; then
         setup_env
         bash_profile
         set_shortcuts
+        git_aliases
+        git_hooks
+        setup_battery
         install_programs
         install_espanso_packages
         install_coding
@@ -64,6 +72,7 @@ if [ -z "${RUN_CHAIN_TARGETS+set}" ]; then
         starship_setup
         vscode_setup
         irpf_download
+        setup_yubikey
         ubuntu_workspace
     )
 fi

@@ -11,7 +11,7 @@
 #
 # Never invokes the real installers: MAKE_BIN points at a stub "make" script
 # that just records which fake target it was called with, and
-# RUN_CHAIN_TARGETS overrides the real 14-target chain with fake names.
+# RUN_CHAIN_TARGETS overrides the real 17-target chain with fake names.
 #
 # Run locally: bats tests/
 
@@ -206,4 +206,31 @@ target_index() {
     [[ "$output" != *"editors_setup"* ]]
     [[ "$output" == *"vscode_setup"* ]]
     [[ "$output" == *"ai_clients"* ]]
+}
+
+# --- #1316: the safe one-time setup targets are part of the chain -------------
+
+@test "default chain: git_aliases, git_hooks, setup_battery and setup_yubikey are present" {
+    run default_chain_targets
+    local t
+    for t in git_aliases git_hooks setup_battery setup_yubikey; do
+        [[ "$output" == *"$t"* ]]
+    done
+}
+
+@test "default chain: the fast local targets run before install_programs" {
+    run default_chain_targets
+    local targets="$output" t
+    for t in git_aliases git_hooks setup_battery; do
+        [ "$(target_index "$t" "$targets")" -lt "$(target_index install_programs "$targets")" ]
+    done
+}
+
+@test "default chain: setup_yubikey runs before ubuntu_workspace" {
+    run default_chain_targets
+    [ "$(target_index setup_yubikey "$output")" -lt "$(target_index ubuntu_workspace "$output")" ]
+}
+
+@test "the chain exports RUN_CHAIN_ACTIVE for the targets it runs" {
+    [ "$RUN_CHAIN_ACTIVE" = "1" ]
 }
