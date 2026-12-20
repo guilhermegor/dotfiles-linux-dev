@@ -1972,6 +1972,7 @@ _expand_strip_prefix() {
     done
     if ((_XCHDIR)); then _XDIR_OK=0; fi   # `env -C DIR` / `sudo -D DIR` run the command elsewhere: unknown
     ((i > n)) && i=$n
+    _XNDROP=$i   # _CMD_QLEAD is not shifted: the word now first sits at _CMD_QLEAD[_XNDROP]
     _CMD_WORDS=(${w[@]+"${w[@]:i}"})
 }
 
@@ -2179,7 +2180,7 @@ commit_expand_script() {
     # `ca''se`, `\case`, `es''ac`: the tokenizer drops the quotes, so whether the word is the keyword is
     # unreadable. Seen anywhere in the text, the directory stays unknown for the whole command.
     local _q="['\"\\]" _qr
-    _qr="c${_q}+a${_q}*s${_q}*e|ca${_q}+s${_q}*e|cas${_q}+e|e${_q}+s${_q}*a${_q}*c|es${_q}+a${_q}*c|esa${_q}+c|${_q}+esac|${_q}+case"
+    _qr="c${_q}+a${_q}*s${_q}*e|ca${_q}+s${_q}*e|cas${_q}+e|e${_q}+s${_q}*a${_q}*c|es${_q}+a${_q}*c|esa${_q}+c|${_q}+esac|${_q}+case|case(''|\"\"|\\\\)|esac(''|\"\"|\\\\)"
     [[ "$1" =~ $_qr ]] && { _XCASEBAD=1 _XDIR_OK=0; }
     # _glob_all DIR PATTERN: every name PATTERN may expand to in DIR, NUL-separated (at most 257: the
     # caller refuses above 256). The union of a case-insensitive and a case-sensitive pass, dotfiles
@@ -2381,9 +2382,9 @@ commit_expand_script() {
         # only an unquoted `case WORD in` opens a case: a lone or quoted `case` is a plain command
         if [[ "$first" == case ]] && ((_XPFX)); then
             _XCASEBAD=1 _XDIR_OK=0 _XDIR_CD=1   # `command case`: no reserved word, nothing the guard reads
-        elif [[ "$first" == case ]] && ((_XSTRIP || !(${_CMD_QLEAD[0]:-0} & 1))); then
+        elif [[ "$first" == case ]] && ((!(${_CMD_QLEAD[_XNDROP]:-0} & 1))); then
             # `case a in esac` closes itself: its esac is in these words, so nothing is left open
-            ((!_XSTRIP && !(${_CMD_QLEAD[3]:-0} & 11) && !(${_CMD_QLEAD[2]:-0} & 11))) && [[ "${_CMD_WORDS[2]:-}" == in \
+            ((!(${_CMD_QLEAD[_XNDROP + 3]:-0} & 11) && !(${_CMD_QLEAD[_XNDROP + 2]:-0} & 11))) && [[ "${_CMD_WORDS[2]:-}" == in \
                 && "${_CMD_WORDS[3]:-}" == "esac" ]] || _XCASE+=("${#_XFR_DIR[@]}")
             # `in` not found right after the word (`case a\nin`, `case $(x) in`): the shape is not read
             [[ "${_CMD_WORDS[2]:-}" == in ]] || { _XCASEBAD=1 _XDIR_OK=0 _XDIR_CD=1; }

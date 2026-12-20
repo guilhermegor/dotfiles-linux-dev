@@ -1837,6 +1837,24 @@ alt_dir_tree() {
     assert_allowed '(cd sub; case a in esac; bash ok.sh)'
 }
 
+@test "#1304: a one-line case a in esac behind then/else/do leaves no case frame open" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused '(cd sub; if :; then case a in esac; fi); bash evil.sh'
+    assert_refused '(cd sub; if :; then :; else case a in esac; fi); bash evil.sh'
+    assert_refused '(cd sub; for i in 1; do case a in esac; done); bash evil.sh'
+    assert_allowed '(cd sub; if :; then case a in esac; bash ok.sh; fi)'
+}
+
+@test "#1304: a quoted keyword behind then is a plain command, a trailing quote on case/esac is unreadable" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused "(cd sub; if :; then 'case' x in y); bash evil.sh"
+    assert_refused "(cd sub; case'' x in y); bash evil.sh"
+    assert_refused '(cd sub; case"" x in y); bash evil.sh'
+    assert_refused "(cd sub; esac''); bash evil.sh"
+}
+
 @test "#1296: the scripts one call reads are capped at 36 KiB in total, nested calls included" {
     evil_script_tree
     yes 'echo hello hello hello hello hello hello' | head -c 20000 > p1.sh
