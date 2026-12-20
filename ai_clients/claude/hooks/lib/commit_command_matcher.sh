@@ -1914,7 +1914,7 @@ _expand_strip_prefix() {
             # `b=$(cmd` is a substitution, not a prefix, and `a-b=c` is no assignment: bash runs it as the command
             [A-Za-z_]*=*) [[ "$a" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break; [[ "$a" == *['$`(']* ]] && break ;;
             nohup) ;;
-            rtk) [[ "${w[j]:-}" == proxy ]] && j=$((j + 1)) ;;   # `rtk [proxy] ./bin/g?t` runs the glob's match (#1327)
+            rtk) [[ "${w[j]:-}" == proxy || "${w[j]:-}" == bypass ]] && j=$((j + 1)) ;;   # `rtk [proxy] ./bin/g?t` runs the glob's match (#1327)
             command | builtin)
                 while [[ "${w[j]:-}" == -p || "${w[j]:-}" == -- ]]; do j=$((j + 1)); done
                 [[ "${w[j]:-}" == -v || "${w[j]:-}" == -V ]] && break ;;

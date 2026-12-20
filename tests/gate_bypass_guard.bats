@@ -1957,6 +1957,8 @@ alt_dir_tree() {
     assert_refused 'FOO=1 ./bin/g?t commit --no-verify -m x'
     assert_refused 'sudo ./bin/g?t commit --no-verify -m x'
     assert_refused 'rtk ./bin/g?t commit --no-verify -m x'
+    assert_refused 'rtk proxy ./bin/g?t commit --no-verify -m x'
+    assert_refused 'rtk bypass ./bin/g?t commit --no-verify -m x'
     assert_refused 'echo hi | ./bin/g?t commit --no-verify -m x'
 }
 
