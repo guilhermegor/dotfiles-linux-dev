@@ -8,12 +8,14 @@ setup() {
     command -v node >/dev/null 2>&1 || skip "node not installed"
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
     REFRESH="$REPO_ROOT/ai_clients/claude/claudestatus_bar/refresh.mjs"
+    local real_node
+    real_node="$(node -p process.execPath)"
     export HOME="$BATS_TEST_TMPDIR/home"
     NVM_BIN="$BATS_TEST_TMPDIR/nvm/bin"
     local pkg="$BATS_TEST_TMPDIR/nvm/lib/claudestatus"
     mkdir -p "$HOME" "$NVM_BIN" "$pkg/dist"
     # a copy, not a symlink: process.execPath resolves symlinks to the real install
-    cp "$(node -p process.execPath)" "$NVM_BIN/node"
+    cp "$real_node" "$NVM_BIN/node"
     echo '{"type":"module"}' > "$pkg/package.json"
     echo 'export const listAccounts = () => [{ name: "taken" }];' > "$pkg/dist/accounts.js"
     echo 'export const fetchAllUsage = async () => [];' > "$pkg/dist/api.js"

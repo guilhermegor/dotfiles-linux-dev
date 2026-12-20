@@ -33,7 +33,7 @@ function claudestatusBin() {
         return execFileSync("asdf", ["which", "claudestatus"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     } catch {
         try {
-            return execFileSync("which", ["claudestatus"], { encoding: "utf8" }).trim();
+            return execFileSync("which", ["claudestatus"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
         } catch {
             // one line: the extension shows only the last stderr line
             console.error(`claudestatus not found on PATH or beside ${process.execPath}`);
