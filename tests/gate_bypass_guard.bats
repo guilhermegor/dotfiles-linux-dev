@@ -1500,7 +1500,7 @@ alt_dir_tree() {
     assert_refused '/bin/ba?h evil.sh'
     assert_refused '/b*/bash evil.sh'
     assert_allowed '/bin/ba?h ok.sh'
-    assert_refused '/bin/ls*'   # #1327: any glob command word is unmodelled
+    assert_refused '/bin/ls*'   # #1327: it matches real files, so the expansion is unmodelled
 }
 
 @test "#1205: a case pattern paren does not close the subshell around it" {
@@ -1944,7 +1944,7 @@ alt_dir_tree() {
     evil_script_tree
     assert_refused 'shopt -s nocaseglob; /bin/BAS? evil.sh'
     assert_refused '/bin/BAS? evil.sh'
-    assert_refused '/bin/ls* ok.sh'   # #1327: any glob command word is unmodelled
+    assert_refused '/bin/ls* ok.sh'   # #1327: it matches real files, so the expansion is unmodelled
 }
 
 # --- #1327: a glob command word, an extglob command word or script name ------------------------
