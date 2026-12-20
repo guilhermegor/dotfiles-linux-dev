@@ -171,13 +171,28 @@ During the setup process, you will be prompted to enter your system password mul
 
 **🔄 What to Expect**
 
-The `make run` command runs these targets in order (`lib/run_chain.sh`); a failing step
-is recorded and the chain continues, with a summary at the end:
-- ✅ `banner`, `permissions`, `setup_env`, `bash_profile`, `set_shortcuts`
-- ✅ `git_aliases`, `git_hooks`, `setup_battery` (no-op on a desktop)
-- ✅ `install_programs`, `install_espanso_packages`, `install_coding`
-- ✅ `ai_clients`, `starship_setup`, `vscode_setup`
-- ✅ `irpf_download`, `setup_yubikey`, then `ubuntu_workspace` last (it places the apps installed above)
+The `make run` command runs these targets in order; a failing step is recorded and the
+chain continues, with a summary at the end. The source of truth is `RUN_CHAIN_TARGETS` in
+[`lib/run_chain.sh`](lib/run_chain.sh) (`make help` lists the same targets with their
+descriptions, and a bats test keeps this list in sync):
+
+1. `banner`
+2. `permissions`
+3. `setup_env`
+4. `bash_profile`
+5. `set_shortcuts`
+6. `git_aliases`
+7. `git_hooks`
+8. `setup_battery`
+9. `install_programs`
+10. `install_espanso_packages`
+11. `install_coding`
+12. `ai_clients`
+13. `starship_setup`
+14. `vscode_setup`
+15. `irpf_download`
+16. `setup_yubikey`
+17. `ubuntu_workspace`
 
 
 After `make run` completes, you can optionally run:

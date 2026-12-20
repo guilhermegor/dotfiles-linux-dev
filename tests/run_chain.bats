@@ -234,3 +234,50 @@ target_index() {
 @test "the chain exports RUN_CHAIN_ACTIVE for the targets it runs" {
     [ "$RUN_CHAIN_ACTIVE" = "1" ]
 }
+
+# --- #1316: README, `make help` and the banner follow RUN_CHAIN_TARGETS --------
+
+# README's numbered list of `make run` targets, in order. RUN_CHAIN_README
+# overrides the file so the stale-list case can be exercised.
+readme_chain_targets() {
+    sed -n 's/^[0-9]\+\. `\([a-z_]\+\)`.*/\1/p' "${RUN_CHAIN_README:-$REPO_ROOT/README.md}"
+}
+
+@test "README's ordered target list equals RUN_CHAIN_TARGETS" {
+    run default_chain_targets
+    local want="$output"
+    run readme_chain_targets
+    [ "$output" = "$want" ]
+}
+
+@test "the README comparison fails on a stale list" {
+    RUN_CHAIN_README="$WORK_DIR/stale.md"
+    grep -v '`setup_yubikey`' "$REPO_ROOT/README.md" > "$RUN_CHAIN_README"
+    run default_chain_targets
+    local want="$output"
+    run readme_chain_targets
+    [ "$output" != "$want" ]
+}
+
+@test "every default chain target has a ## description in the Makefile" {
+    local t
+    for t in $(default_chain_targets); do
+        [ -n "$(target_description "$t")" ] || { echo "no description: $t"; return 1; }
+    done
+}
+
+@test "make help lists every chain target, in order, under run" {
+    run bash "$REPO_ROOT/lib/run_chain.sh" --list
+    [ "$status" -eq 0 ]
+    local got want
+    got="$(sed -n 's/^ *\x1b\[2m *[0-9]*\.\x1b\[0m \x1b\[36m\([a-z_]*\) .*/\1/p' <<< "$output")"
+    want="$(default_chain_targets)"
+    [ "$got" = "$want" ]
+}
+
+@test "the completion banner marks a failed target and only that one" {
+    FAIL_TARGETS="beta" run main
+    [[ "$output" == *"❌ beta"* ]]
+    [[ "$output" == *"✅ alpha"* ]]
+    [[ "$output" != *"✅ beta"* ]]
+}
