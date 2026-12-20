@@ -1811,6 +1811,9 @@ _expand_cd() {
     _XDIR_CD=1
     # `set -P` may or may not have run (_XPHYS 2): where a cd lands is unknown.
     if ((_XPHYS == 2)); then _XDIR_OK=0; return 0; fi
+    # a link the command retargeted may change where a physical cd lands; a second cd while a failed
+    # `cd &&` is still pending runs only if the first one worked: both worlds, so unknown
+    if ((_XPHYS && _XLINKED || _XPEND)); then _XDIR_OK=0 _XPEND=0; return 0; fi
     if ((_XFORK)) && [[ "$target" != /* ]]; then _XDIR_OK=0; return 0; fi
     [[ "$target" == /* ]] && _XFORK=0
     case "$target" in
@@ -1912,7 +1915,7 @@ _expand_strip_prefix() {
             then | else | elif | do) _XCOND=1 ;;   # the branch may not run: a `set -P` behind it is unknown
             if | while | until | '{' | '!') ;;
             # `b=$(cmd` is a substitution, not a prefix, and `a-b=c` is no assignment: bash runs it as the command
-            [A-Za-z_]*=*) [[ "$a" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break; [[ "$a" == *['$`(']* ]] && break ;;
+            [A-Za-z_]*=*) [[ "$a" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break; [[ "$a" == *['`(']* ]] && break ;;
             nohup) ;;
             command | builtin)
                 while [[ "${w[j]:-}" == -p || "${w[j]:-}" == -- ]]; do j=$((j + 1)); done
@@ -1976,6 +1979,12 @@ _expand_strip_prefix() {
     _CMD_WORDS=(${w[@]+"${w[@]:i}"})
 }
 
+# _expand_redefined_cd
+# A function named like a directory builtin replaces it: every later cd is the function, unknown.
+_expand_redefined_cd() {
+    case "$_XDEFN" in cd | pushd | popd) _XCDFUNCS+="$_XDEFN " ;; esac
+}
+
 # _expand_function_cd
 # Track the functions whose body runs `cd`: the definition opens `name()` (a word that ends at the
 # `)`) or `function name`, and its body runs up to a command that starts with `}`. A cd inside the
@@ -1983,18 +1992,26 @@ _expand_strip_prefix() {
 _expand_function_cd() {
     local w first="${_CMD_WORDS[0]:-}"
     if [[ "$first" == function && -n "${_CMD_WORDS[1]:-}" ]]; then
-        _XDEFN="${_CMD_WORDS[1]}"
+        _XDEFN="${_CMD_WORDS[1]%%(*}" _XDEFD=0
     elif [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 && "$_CMD_END" == 16 ]]; then
-        _XDEFN="${first%(}"
+        _XDEFN="${first%(}" _XDEFD=0
+        _expand_redefined_cd
         return 0
     elif [[ -z "$_XDEFN" ]]; then
         [[ -n "$first" && " $_XCDFUNCS" == *" $first "* ]] && return 1
         return 0
-    elif [[ "$first" == '}' || "$first" == '(' ]]; then
+    elif [[ "$first" == '(' ]]; then
         _XDEFN=''
         return 0
+    elif [[ "$first" == '}' ]]; then
+        # a nested `{ ..; }` group closes before the function body does
+        _XDEFD=$((_XDEFD - 1))
+        ((_XDEFD > 0)) || _XDEFN=''
+        return 0
     fi
+    _expand_redefined_cd
     for w in "${_CMD_WORDS[@]}"; do
+        [[ "$w" == '{' ]] && _XDEFD=$((_XDEFD + 1))
         if [[ "$w" == cd || "$w" == pushd || "$w" == popd ]]; then
             _XCDFUNCS+="$_XDEFN "
             return 2
@@ -2061,11 +2078,14 @@ commit_block_unresolved_script() {
 _expand_sourcepath() {
     local dir entry
     local -a entries
+    if ((_XPATHBAD)); then _expand_unresolved; return 1; fi
     IFS=: read -r -a entries <<< "${PATH:-}"
     for entry in ${entries[@]+"${entries[@]}"}; do
         dir="$entry"
         [[ -z "$dir" ]] && dir="$_XDIR"
         [[ "$dir" == /* ]] || dir="${_XDIR:+$_XDIR/}$dir"
+        # a FIFO or device is read by bash but skipped by -f: unresolved
+        if [[ -e "$dir/$1" && ! -f "$dir/$1" && ! -d "$dir/$1" ]]; then _expand_unresolved; return 1; fi
         if [[ -f "$dir/$1" && -r "$dir/$1" ]]; then _XSRCFILE="$dir/$1"; return 0; fi
     done
     return 1
@@ -2080,7 +2100,7 @@ _expand_shebang_is_bash() {
     local w
     for w in ${words[@]+"${words[@]}"}; do
         [[ "${w##*/}" == env || "$w" == -* ]] && continue
-        [[ "${w##*/}" == bash ]]
+        [[ "$w" == bash || "$w" == /bin/bash || "$w" == /usr/bin/bash || "$w" == /usr/local/bin/bash ]]
         return
     done
     return 1
@@ -2176,7 +2196,7 @@ _expand_frames_close() {
 commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
-    _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
+    _XLASTPIPE=0 _XSRCPATH=1 _XPATHBAD=0 _XLINKED=0 _XDEFD=0 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
     _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES="$([[ "${_CCM_BYTES:-}" =~ ^[0-9]+$ ]] && echo "$_CCM_BYTES" || echo 0)" _XCAP=36864 _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
     _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
@@ -2380,8 +2400,11 @@ commit_expand_script() {
         for w in "${_CMD_WORDS[@]}"; do   # CDPATH changes where a relative cd goes: the directory is unknown
             [[ "$w" == CDPATH=* ]] && { _XDIR_OK=0 _XDIR_CD=1; }
         done
+        # a PATH set here is where a slash-less source name is read from: not modelled, so unresolved
+        for w in "${_CMD_WORDS[@]}"; do [[ "$w" == *PATH=* || "$w" == *PATH+=* ]] && _XPATHBAD=1; done
         _expand_strip_prefix
         first="${_CMD_WORDS[0]:-}"
+        [[ "$first" == ln ]] && _XLINKED=1
         # only an unquoted `case WORD in` opens a case: a lone or quoted `case` is a plain command
         if [[ "$first" == case ]] && ((_XPFX)); then
             _XCASEBAD=1 _XDIR_OK=0 _XDIR_CD=1   # `command case`: no reserved word, nothing the guard reads
@@ -2402,6 +2425,7 @@ commit_expand_script() {
         fi
         [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' lastpipe '* ]] && _XLASTPIPE=1
         [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' sourcepath '* && " ${_CMD_WORDS[*]} " == *' -u '* ]] && _XSRCPATH=0
+        [[ "$first" == shopt && " ${_CMD_WORDS[*]} " == *' sourcepath '* && " ${_CMD_WORDS[*]} " == *' -s '* ]] && _XSRCPATH=1
         # `set -P` and `set -o physical` make `cd ..` follow the physical parent of a linked directory.
         # Options end at `--`, a lone `-` or the first operand. A pipeline/background child never reaches
         # this shell; a set after `&&`/`||` (or a last pipe element under lastpipe) may not have run: 2.
@@ -2432,8 +2456,8 @@ commit_expand_script() {
             fi
         fi
         case "$first" in
-            # `eval` runs a string that may hold a cd: the directory is unknown from here on.
             builtin | command) _expand_wrapped_cd && _expand_dir_unknown ;;
+            # `eval` runs a string that may hold a cd: the directory is unknown from here on.
             eval)
                 [[ " ${_CMD_WORDS[*]:1} " =~ [^[:alnum:]_./-](cd|pushd|popd)[^[:alnum:]_./-] ]] && _expand_dir_unknown ;;
             # A cd that ends at a pipe or `&`, or follows a pipe, runs in a child shell and moves nothing,
@@ -2441,6 +2465,7 @@ commit_expand_script() {
             cd | pushd | popd)
                 if ((_CMD_END & 96)); then return 0; fi
                 if ((_CMD_PREV & 32)); then ((_XLASTPIPE)) && { _XDIR_OK=0 _XDIR_CD=1; }; return 0; fi
+                [[ " $_XCDFUNCS" == *" $first "* ]] && return 0   # a function of that name: already unknown
                 # inside a case the branch may not run: a cd there leaves the directory unknown
                 if ((${#_XCASE[@]})); then _expand_dir_unknown; return 0; fi
                 local was_dir="$_XDIR" was_ok="$_XDIR_OK"
