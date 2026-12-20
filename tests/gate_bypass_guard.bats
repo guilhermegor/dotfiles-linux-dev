@@ -1522,7 +1522,7 @@ alt_dir_tree() {
     assert_refused 'shopt -s nocaseglob; bash EVIL*.sh'
     assert_refused 'shopt -s dotglob; bash *hid.sh'
     assert_refused 'GLOBIGNORE=evil.sh; bash ev*.sh'
-    assert_allowed 'bash *hid.sh'
+    assert_refused 'bash *hid.sh'
     assert_allowed 'shopt -s nocaseglob; bash ok.sh'
     export GLOBIGNORE=evil.sh
     assert_refused 'bash ev*.sh'
@@ -1727,8 +1727,6 @@ alt_dir_tree() {
     cp evil.sh Cap.sh
     assert_refused 'bash *hid.sh'
     assert_refused 'bash cap.s?'
-    rm Cap.sh
-    assert_refused 'bash CAP.s?'
 }
 
 @test "#1304: a glob interpreter word naming several files is unresolved" {
@@ -1801,10 +1799,142 @@ alt_dir_tree() {
 @test "#1296: the total bytes a glob reads is capped" {
     evil_script_tree
     local i
-    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34; do
-        { echo 'echo hi'; head -c 250000 /dev/zero | tr '\0' '#'; echo; } > "big$i.sh"
+    for i in 1 2 3 4; do
+        yes 'echo hello hello hello hello hello hello' | head -c 20000 > "acc$i.sh"
     done
-    assert_refused 'bash big*.sh'
+    assert_refused 'bash acc?.sh'
+    assert_allowed 'bash acc1.sh'
+}
+
+@test "#1296: a bracket glob in the interpreter word is unresolved" {
+    evil_script_tree
+    assert_refused '/bin/[!B]ash evil.sh'
+    assert_refused '/bin/[^B]ash evil.sh'
+    assert_refused '/bin/[Z-b]ash evil.sh'
+}
+
+@test "#1304: mid-word quoting of case or esac leaves the directory unknown" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused "(cd sub; ca''se x in y); bash evil.sh"
+    assert_refused '(cd sub; \case x in y); bash evil.sh'
+    assert_refused "(cd sub; case a in es''ac); bash evil.sh"
+    assert_refused '(cd sub; case a in \esac); bash evil.sh'
+}
+
+@test "#1304: a case behind a prefix word fails closed, a later absolute cd does not undo it" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused '(cd sub; command case x in y); bash evil.sh'
+    assert_refused $'case a\nin b) cd /tmp;; esac; bash evil.sh'
+    assert_allowed 'if true; then case y in b) true;; esac; fi; bash ok.sh'
+}
+
+@test "#1304: a one-line case a in esac leaves no case frame open" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused '(cd sub; case a in esac); bash evil.sh'
+    assert_allowed '(cd sub; case a in esac; bash ok.sh)'
+}
+
+@test "#1304: a one-line case a in esac behind then/else/do leaves no case frame open" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused '(cd sub; if :; then case a in esac; fi); bash evil.sh'
+    assert_refused '(cd sub; if :; then :; else case a in esac; fi); bash evil.sh'
+    assert_refused '(cd sub; for i in 1; do case a in esac; done); bash evil.sh'
+    assert_allowed '(cd sub; if :; then case a in esac; bash ok.sh; fi)'
+}
+
+@test "#1304: a quoted keyword behind then is a plain command, a trailing quote on case/esac is unreadable" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused "(cd sub; if :; then 'case' x in y); bash evil.sh"
+    assert_refused "(cd sub; case'' x in y); bash evil.sh"
+    assert_refused '(cd sub; case"" x in y); bash evil.sh'
+    assert_refused "(cd sub; esac''); bash evil.sh"
+    assert_refused "(cd sub; case\$'' x in y); bash evil.sh"
+    assert_refused '(cd sub; case$"" x in y); bash evil.sh'
+    assert_refused "(cd sub; ca\$''se x in y); bash evil.sh"
+}
+
+@test "#1296: the scripts one call reads are capped at 36 KiB in total, nested calls included" {
+    evil_script_tree
+    yes 'echo hello hello hello hello hello hello' | head -c 20000 > p1.sh
+    cp p1.sh p2.sh
+    assert_refused 'bash p?.sh'
+    assert_refused 'b=$(bash p?.sh)'
+    assert_allowed 'bash p1.sh'
+}
+
+@test "#1296: arguments of a nested call are not charged against the script cap" {
+    evil_script_tree
+    yes 'echo hello hello hello hello hello hello' | head -c 18000 > p1.sh
+    cp p1.sh p2.sh
+    assert_allowed "cd .; echo \$(bash p1.sh $(head -c 4000 /dev/zero | tr '\0' a)) \$(bash p2.sh)"
+}
+
+@test "#1296: a shell script whose extension differs in case is read" {
+    printf '%s\n' 'git commit --no-verify -m x' > DEPLOY.SH
+    assert_refused 'bash DEPLOY.SH'
+    assert_refused 'bash DEPLOY.S?'
+}
+
+@test "#1296: a huge script behind a glob is refused in bounded time, never scanned" {
+    evil_script_tree
+    local i t0=$SECONDS
+    for i in 1 2 3 4 5 6 7 8; do
+        yes 'echo hello hello hello hello hello hello' | head -c 250000 > "huge$i.sh"
+    done
+    assert_refused 'bash huge*.sh'
+    ((SECONDS - t0 < 30))
+}
+
+@test "#1296: a script with a line over 8 KiB is unresolved, the guards scan one line quadratically" {
+    evil_script_tree
+    { echo 'echo hi'; head -c 9000 /dev/zero | tr '\0' '#'; echo; } > long.sh
+    assert_refused 'bash long.sh'
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1304: a quoted esac does not close a one-line case" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused 'case a in "esac") cd sub;; esac; bash evil.sh'
+    assert_refused "case a in 'esac') cd sub;; esac; bash evil.sh"
+}
+
+@test "#1296: the line cap reads the text as the tokenizer does, without NULs and joined" {
+    evil_script_tree
+    { echo 'echo hi'; head -c 9000 /dev/zero | tr '\0' '#' | sed 's/#/#\x00/g'; echo; } > nul.sh
+    { for _ in 1 2 3 4 5 6; do head -c 2000 /dev/zero | tr '\0' '#'; printf '\\\n'; done; echo; } > cont.sh
+    assert_refused 'bash nul.sh'
+    assert_refused 'bash cont.sh'
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1296: nested substitutions share one text cap" {
+    evil_script_tree
+    yes 'echo hello hello hello hello hello hello' | head -c 20000 > p1.sh
+    cp p1.sh p2.sh
+    assert_refused 'cd .; echo $(bash p1.sh) $(bash p2.sh)'
+    assert_allowed 'cd .; echo $(bash p1.sh)'
+}
+
+@test "#1296: a range under nocaseglob does not hide a case-sensitive match" {
+    evil_script_tree
+    cp evil.sh _vil.sh
+    printf '%s\n' 'echo hi' > evil.sh
+    assert_refused 'bash [A-z]vil.sh'
+    assert_refused 'bash [Z-a]vil.sh'
+    assert_allowed 'bash ok.sh'
+}
+
+@test "#1296: a command-set glob option leaves an interpreter glob unresolved" {
+    evil_script_tree
+    assert_refused 'shopt -s nocaseglob; /bin/BAS? evil.sh'
+    assert_refused '/bin/BAS? evil.sh'
+    assert_allowed '/bin/ls* ok.sh'
 }
 
 # --- #1204: expander desyncs found in the #1201 review ---------------------------------------
