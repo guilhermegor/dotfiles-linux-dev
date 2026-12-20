@@ -123,8 +123,8 @@ Memory, Letta.
 - Defense in depth: tailnet ACL, https via Serve, claude-mem local API token +
   ingest token, worker bound to loopback behind Serve, `/api/admin/*` blocked
   at the proxy (see pitfall above). Not verified: whether `tailscale serve`
-  path mounts can express an allowlist that omits `/api/admin/*`; if not, put
-  a small reverse proxy (e.g. Caddy) between Serve and the worker.
+  path mounts can express an allowlist that omits `/api/admin/*`; if not, a
+  small reverse proxy (e.g. Caddy) between Serve and the worker is mandatory.
 
 ## Q4. Migrating existing data
 
@@ -134,9 +134,14 @@ Measured on scratch data only (never the live database): `sqlite3 <db>
 file booted to `initialized: true` (v17.14.1), so the DB file is portable
 between hosts of the same claude-mem version. The scratch DB was empty (81
 schema objects, user_version 278), so it proves the mechanism, not the volume:
-time and size of a real migration are a first implementation step. Procedure
-proposal: stop the source worker, `.backup` copy, transfer over Tailscale,
-start the server worker on it, then switch clients to `CLAUDE_MEM_WORKER_URL`.
+time and size of a real migration are a first implementation step. The database
+is not the whole state: the worker also owns the vector index and a processing
+spool (Q1), and neither was copied or tested. The runbook must drain the spool
+before the copy, and copy or rebuild the index, whichever a test on real data
+shows to work. Procedure proposal: drain the spool, stop the source worker,
+`.backup` copy, transfer over Tailscale, start the server worker on it, compare
+row counts and sample searches with the source, then switch clients to
+`CLAUDE_MEM_WORKER_URL`. Keep the source data until that comparison passes.
 Keep the same claude-mem version on both ends. `npx claude-mem restore`
 refuses to run when `CLAUDE_MEM_WORKER_URL` is set
 (`src/npx-cli/commands/restore.ts`), so run it on the server. Server-beta has
@@ -171,9 +176,18 @@ B. One legacy claude-mem worker on the server PC, reached via `CLAUDE_MEM_WORKER
 C. claude-mem Server beta (Postgres + Valkey).
 D. A different MCP memory server (table in Q2).
 
-Provisional recommendation: B, with A as the automatic fallback; adopt only
-after the server PC measurements below. C and D rejected for now (reasons
-above). Final choice belongs to the owner.
+Provisional recommendation: B, on top of A. A is not switched on by a failure:
+the text layer is always loaded, so when the server is down only history search
+is missing. C and D rejected for now (reasons above). Final choice belongs to
+the owner.
+
+Go / no-go: B is a candidate, not a decision. Stay on A unless all of these pass
+on the server PC:
+
+1. two machines capturing at once lose, duplicate or reorder no observation;
+2. `/api/admin/*` is refused from another tailnet machine;
+3. the outbox drains completely after an outage;
+4. a migrated copy of real data returns the same search results.
 
 ## Not verified / needs the server PC (first implementation step)
 
@@ -190,7 +204,9 @@ above). Final choice belongs to the owner.
 
 1. Provision the Ubuntu Server: claude-mem worker as a systemd unit, bound to
    loopback, tokens in a root-owned file.
-2. Tailscale: tag, ACL grant, Serve on one port, `/api/admin/*` blocked.
+2. Tailscale: tag, ACL grant, Serve on one port, and a path allowlist that
+   refuses `/api/admin/*`. This blocks any client from connecting: if Serve
+   cannot express it, a reverse proxy in front of the worker is required.
 3. `make ai_clients`: deploy client settings (`CLAUDE_MEM_WORKER_URL`, remote
    host opt-in, `CLAUDE_MEM_API_TIMEOUT_MS`) and Codex/Kimi MCP entries.
 4. Backup job on the server (`sqlite3 .backup`, keep last N, outside git).
