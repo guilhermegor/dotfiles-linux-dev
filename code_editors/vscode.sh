@@ -178,7 +178,21 @@ install_extensions() {
             print_status "warning" "Extension already installed: $extension"
             skipped_count=$((skipped_count + 1))
         else
-            if code --install-extension "$extension" --force; then
+            # Transient network drops (ECONNRESET, TLS handshake) are common mid-run
+            # (dotfiles-linux-dev#1295): retry with a growing pause, fail only after the last try.
+            local attempt=1 max_attempts="${EXTENSION_INSTALL_ATTEMPTS:-3}" ok=false
+            local retry_delay="${EXTENSION_INSTALL_RETRY_DELAY:-3}"
+            # A non-numeric knob would make the -ge test fail forever, so the loop never stops.
+            [[ $max_attempts =~ ^[1-9][0-9]*$ ]] || max_attempts=3
+            [[ $retry_delay =~ ^[0-9]+$ ]] || retry_delay=3
+            while true; do
+                if code --install-extension "$extension" --force; then ok=true; break; fi
+                [[ $attempt -ge $max_attempts ]] && break
+                print_status "warning" "Install failed (attempt $attempt/$max_attempts), retrying: $extension"
+                sleep $((attempt * 10#$retry_delay))
+                attempt=$((attempt + 1))
+            done
+            if $ok; then
                 print_status "success" "Successfully installed: $extension"
                 installed_count=$((installed_count + 1))
             else
