@@ -83,7 +83,7 @@ starship_undo_original:  ## Roll back Starship/Bash setup to the original config
 
 ##@ Hardware Drivers
 
-.PHONY: setup_bluetooth setup_keyboard setup_mouse setup_battery battery_full_charge setup_wifi setup_displaylink setup_yubikey setup_all_drivers
+.PHONY: setup_bluetooth setup_keyboard setup_mouse setup_battery battery_full_charge setup_lid setup_wifi setup_displaylink setup_yubikey setup_all_drivers
 
 setup_bluetooth:  ## Setup Bluetooth adapter
 	@echo "Setting up Bluetooth adapter..."
@@ -102,6 +102,9 @@ setup_battery:  ## Cap laptop battery charging (.env BATTERY_*_THRESHOLD, defaul
 
 battery_full_charge:  ## Lift the battery cap: charge to 100% (until setup_battery runs again)
 	@bash drivers/battery_threshold.sh --full
+
+setup_lid:  ## Pin lid close behavior: lock when alone (never suspend), keep running when docked (no-op on desktops)
+	@bash drivers/lid_switch.sh
 
 # Not part of setup_all_drivers: it builds an out-of-tree kernel module for one
 # specific USB adapter, so it runs only when asked for on the machine that has it.

@@ -11,7 +11,7 @@
 #
 # Never invokes the real installers: MAKE_BIN points at a stub "make" script
 # that just records which fake target it was called with, and
-# RUN_CHAIN_TARGETS overrides the real 17-target chain with fake names.
+# RUN_CHAIN_TARGETS overrides the real 18-target chain with fake names.
 #
 # Run locally: bats tests/
 
@@ -210,10 +210,10 @@ target_index() {
 
 # --- #1316: the safe one-time setup targets are part of the chain -------------
 
-@test "default chain: git_aliases, git_hooks, setup_battery and setup_yubikey are present" {
+@test "default chain: git_aliases, git_hooks, setup_battery, setup_lid and setup_yubikey are present" {
     run default_chain_targets
     local t
-    for t in git_aliases git_hooks setup_battery setup_yubikey; do
+    for t in git_aliases git_hooks setup_battery setup_lid setup_yubikey; do
         [[ "$output" == *"$t"* ]]
     done
 }
@@ -221,7 +221,7 @@ target_index() {
 @test "default chain: the fast local targets run before install_programs" {
     run default_chain_targets
     local targets="$output" t
-    for t in git_aliases setup_battery; do
+    for t in git_aliases setup_battery setup_lid; do
         [ "$(target_index "$t" "$targets")" -lt "$(target_index install_programs "$targets")" ]
     done
 }

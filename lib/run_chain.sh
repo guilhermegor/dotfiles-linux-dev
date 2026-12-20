@@ -22,8 +22,8 @@
 # them. `ubuntu_workspace` stays last on purpose: it places .desktop entries
 # for apps the installs above provide (distro_config/ubuntu_workspace.sh
 # find_desktop_file), so moving it earlier means placing against a smaller
-# app set. `git_aliases` and `setup_battery` (#1316) are the same kind of fast
-# local target, so they sit right after `set_shortcuts`. `git_hooks` is not:
+# app set. `git_aliases`, `setup_battery` (#1316) and `setup_lid` (#1326) are the
+# same kind of fast local target, so they sit right after `set_shortcuts`. `git_hooks` is not:
 # it needs gitlint, which it installs through pipx, and pipx comes from
 # `install_coding` — so it runs right after that target.
 # `setup_yubikey` runs just before `ubuntu_workspace` so Yubico Authenticator
@@ -67,6 +67,7 @@ if [ -z "${RUN_CHAIN_TARGETS+set}" ]; then
         set_shortcuts
         git_aliases
         setup_battery
+        setup_lid
         install_programs
         install_espanso_packages
         install_coding
