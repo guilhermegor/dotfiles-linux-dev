@@ -1806,3 +1806,61 @@ alt_dir_tree() {
     done
     assert_refused 'bash big*.sh'
 }
+
+# --- #1204: expander desyncs found in the #1201 review ---------------------------------------
+
+# dirty ./x.sh, clean sub/x.sh and clean ./ok.sh
+desync_tree() {
+    mkdir -p sub
+    printf '%s\n' 'git commit --no-verify -m x' > x.sh
+    printf '%s\n' 'echo hi' > sub/x.sh
+    printf '%s\n' 'echo hi' > ok.sh
+}
+
+@test "#1204: a failed cd chained to a second cd leaves the directory unknown" {
+    desync_tree
+    assert_refused 'cd nowhere && cd ../sub; bash x.sh'
+    assert_allowed 'cd sub && bash x.sh'
+}
+
+@test "#1204: a redefined cd leaves the directory unknown" {
+    desync_tree
+    assert_refused 'cd() { :; }; cd sub; bash x.sh'
+    assert_refused 'function cd { :; }; cd /; bash x.sh'
+    assert_allowed 'cd sub; bash x.sh'
+}
+
+@test "#1204: a nested group does not end a function body early" {
+    desync_tree
+    assert_refused 'f() { { :; }; cd sub; }; bash x.sh'
+    assert_allowed 'f() { { :; }; true; }; bash ok.sh'
+}
+
+@test "#1204: a PATH set in the command makes a sourcepath name unresolved" {
+    desync_tree
+    mkdir bin
+    printf '%s\n' 'git commit --no-verify -m x' > bin/t.sh
+    printf '%s\n' 'echo hi' > t.sh
+    assert_refused 'export PATH="$PWD/bin:$PATH"; source t.sh'
+    assert_refused 'PATH=bin:$PATH source t.sh'
+    assert_allowed 'source ./t.sh'
+}
+
+@test "#1204: shopt -s sourcepath after -u turns the PATH lookup back on" {
+    desync_tree
+    mkdir bin
+    printf '%s\n' 'git commit --no-verify -m x' > bin/t.sh
+    printf '%s\n' 'echo hi' > t.sh
+    export PATH="$TEST_TMP/bin:$PATH"
+    assert_refused 'shopt -u sourcepath; shopt -s sourcepath; source t.sh'
+    assert_allowed 'shopt -u sourcepath; source t.sh'
+}
+
+@test "#1204: a link retargeted by the command leaves a physical cd unknown" {
+    mkdir -p other/deep real
+    ln -s real lnk
+    printf '%s\n' 'echo hi' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > other/x.sh
+    assert_refused 'ln -sfn other/deep lnk; set -P; cd lnk; cd ..; bash x.sh'
+    assert_allowed 'set -P; cd lnk; cd ..; bash x.sh'
+}
