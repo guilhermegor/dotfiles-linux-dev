@@ -47,5 +47,29 @@ teardown() {
     run configure_statusline
     [ "$status" -eq 0 ]
     [ "$(cat "$CFG")" = "{broken" ]
-    [[ "$output" == *"not valid JSON"* ]]
+    [[ "$output" == *"not a JSON object"* ]]
+}
+
+@test "leaves a valid but non-object config.json untouched" {
+    mkdir -p "$(dirname "$CFG")"
+    echo '[]' > "$CFG"
+    run configure_statusline
+    [ "$status" -eq 0 ]
+    [ "$(cat "$CFG")" = "[]" ]
+}
+
+@test "treats an empty config.json as missing" {
+    mkdir -p "$(dirname "$CFG")"
+    : > "$CFG"
+    run configure_statusline
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.display.sevenDayThreshold' "$CFG")" = "0" ]
+}
+
+@test "fails loudly and leaves no temp file when the source is missing" {
+    SCRIPT_DIR="$TMP/nowhere"
+    run configure_hud_options
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"missing or not a JSON object"* ]]
+    [ ! -e "$CFG.tmp" ]
 }

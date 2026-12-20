@@ -1351,7 +1351,8 @@ run always skipped the status line. Now:
   `settings.json` does not define it.
 - `configure_statusline` also deep-merges `config/claude-hud.json` into
   `~/.claude/plugins/claude-hud/config.json` (source wins, live-only keys
-  survive, unparsable file left alone). It sets
+  survive, a non-object file left alone, an empty one treated as missing;
+  re-run `statusline` after installing the plugin later). It sets
   `display.sevenDayThreshold: 0` so the weekly bar always shows
   (dotfiles-linux-dev#1335). Test: `tests/claude_hud_config.bats`.
 
