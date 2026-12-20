@@ -165,6 +165,7 @@ with_home() {
 @test "configure_xcompose is idempotent" {
     mkdir -p "$TMP/home"
     run with_home configure_xcompose
+    [ "$status" -eq 0 ]
     cp "$TMP/home/.XCompose" "$TMP/first"
     run with_home configure_xcompose
     [ "$status" -eq 0 ]
