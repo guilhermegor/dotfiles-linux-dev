@@ -59,11 +59,14 @@ feature.
   those paths at the proxy". The token only reaches the remote host when
   `CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST` equals `CLAUDE_MEM_WORKER_HOST`
   (configuration.mdx, "Remote worker capture").
-- `CLAUDE_MEM_ALLOWED_ORIGINS` must list the DNS host or the worker answers
-  403; measured: a spoofed `Host` header got 403.
+- `CLAUDE_MEM_ALLOWED_ORIGINS` must list the full origin with its scheme
+  (`https://<host>`), not the bare host, or the worker answers 403. Measured: a
+  spoofed `Host` header got 403. Whether the setting checks `Host`, `Origin` or
+  both is NOT verified; read its handler before writing the value.
 - Remote limits: the MCP server refuses transcript-archive tools against a
   non-loopback worker and drops transcripts from `/api/search`
-  (`src/servers/mcp-server.ts` lines ~198-222). The worker's observer runs on
+  (`src/servers/mcp-server.ts`, the transcript-tool guard, lines ~198-222 in
+  17.14.1). The worker's observer runs on
   the server, so the server needs the observer provider credentials
   (`CLAUDE_MEM_PROVIDER`, default `claude`). Cost and credential placement are
   a decision for the owner.
@@ -131,19 +134,22 @@ Memory, Letta.
 Measured on scratch data only (never the live database): `sqlite3 <db>
 ".backup '<new>'"` produced a copy that passed `PRAGMA integrity_check`
 (`ok`), and a worker started on a fresh data directory containing only that
-file booted to `initialized: true` (v17.14.1), so the DB file is portable
-between hosts of the same claude-mem version. The scratch DB was empty (81
+file booted to `initialized: true` (v17.14.1). That shows `.backup` produces a
+usable file on the same machine; moving it to another host is untested. The
+scratch DB was empty (81
 schema objects, user_version 278), so it proves the mechanism, not the volume:
 time and size of a real migration are a first implementation step. The database
 is not the whole state: the worker also owns the vector index and a processing
 spool (Q1), and neither was copied or tested. The runbook must drain the spool
 before the copy, and copy or rebuild the index, whichever a test on real data
-shows to work. Procedure proposal: drain the spool, stop the source worker,
-`.backup` copy, transfer over Tailscale, start the server worker on it, compare
-row counts and sample searches with the source, stop the local worker on every
-client machine (setting `CLAUDE_MEM_WORKER_URL` only prevents new starts; a
-running worker keeps writing locally), then switch clients to
-`CLAUDE_MEM_WORKER_URL`. Keep the source data until that comparison passes.
+shows to work. Procedure proposal: first set `CLAUDE_MEM_WORKER_URL` to the
+(not yet running) server on every client and stop every local worker, so new
+hooks spool locally instead of restarting a local worker that would write
+after the copy (a running worker keeps writing; the URL only prevents new
+starts). Then drain the source spool, stop the source worker, `.backup` copy,
+transfer over Tailscale, start the server worker on it, compare row counts and
+sample searches with the source, and let the client spools upload. Keep the
+source data until that comparison passes.
 Keep the same claude-mem version on both ends. `npx claude-mem restore`
 refuses to run when `CLAUDE_MEM_WORKER_URL` is set
 (`src/npx-cli/commands/restore.ts`), so run it on the server. Server-beta has
@@ -161,7 +167,9 @@ Measured with the stdio MCP server against a scratch worker, tool `search`:
 | non-routable, `CLAUDE_MEM_API_TIMEOUT_MS=3000` in client settings | same clean error | 3.0 s |
 
 So there is no hang, but a dropped-packet failure costs 30 s per tool call by
-default; the client setting must be lowered (proposal: 3000). Hooks: docs say
+default; the client setting must be lowered. 3000 ms was tuned only against a
+dropped-packet address; set it from the measured real-link search latency,
+and keep it a per-machine setting. Hooks: docs say
 they always exit 0 and keep an outbox (hook health check 3 s,
 `src/shared/hook-constants.ts`); measured: the PostToolUse
 observation hook against the dropped-packet address and against a closed port
@@ -189,14 +197,20 @@ on the server PC:
 1. from two client machines, an MCP search over https with the token returns
    results stored by the other machine (the core feature, unverified here);
 2. two machines capturing at once lose, duplicate or reorder no observation;
-3. `/api/admin/*` is refused from another tailnet machine;
+3. from another tailnet machine, `/api/admin/*` is refused, and `/api/search`,
+   `/api/stats` and ingest without a token get 401 through the proxy (the
+   token layer may be bypassed for requests that look local, Q1);
 4. the outbox drains completely after an outage;
-5. a migrated copy of real data returns the same search results.
+5. a migrated copy of real data returns the same search results;
+6. the observer's provider credentials and monthly cost on the server are
+   accepted by the owner;
+7. Tailscale Funnel is off for the server (`tailscale funnel status`).
 
 ## Not verified / needs the server PC (first implementation step)
 
 - Success-path search through `https` + token to a non-loopback host (only
-  loopback HTTP was reachable here, and loopback never receives the token).
+  loopback HTTP was reachable here, and clients never forward the token to a
+  loopback worker).
 - Real tailnet latency, Serve certificate flow, ACL grant text.
 - Outbox drain after the server returns (retry and dedup on a real link).
 - Observer provider credentials and cost on the server.
@@ -206,20 +220,31 @@ on the server PC:
 
 ## Proposed follow-up issues (NOT filed; owner picks the option first)
 
-1. Provision the Ubuntu Server: claude-mem worker as a systemd unit, bound to
-   loopback, tokens in a root-owned file, and `CLAUDE_MEM_ALLOWED_ORIGINS`
+1. Provision the Ubuntu Server: claude-mem worker as a systemd unit under a
+   dedicated service user, bound to loopback. The local API token is
+   file-only (Q1), so it lives in that user's claude-mem `settings.json`,
+   owned by the service user, mode 600 (not a systemd `EnvironmentFile`).
+   Check whether that token also grants `/api/admin/*`; if it does, every
+   client holding it is an admin, and the proxy block in item 2 is the only
+   barrier. Also set `CLAUDE_MEM_ALLOWED_ORIGINS`
    listing the Serve origin with its scheme (`https://<host>.<tailnet>.ts.net`,
    not the bare host; without it every remote request gets 403).
 2. Tailscale: tag, ACL grant, Serve on one port, and a path allowlist that
-   refuses `/api/admin/*`. This blocks any client from connecting: if Serve
-   cannot express it, a reverse proxy in front of the worker is required.
+   refuses `/api/admin/*` and states whether `/api/health` is exposed. No
+   client connects until this is done; if Serve cannot express it, a reverse
+   proxy in front of the worker is required.
 3. `make ai_clients`: deploy client settings (`CLAUDE_MEM_WORKER_URL`, remote
    host opt-in, `CLAUDE_MEM_API_TIMEOUT_MS`) and Codex/Kimi MCP entries. The
    client also needs the server's `CLAUDE_MEM_LOCAL_API_TOKEN` (file-only, Q1)
    and the ingest token, or every protected request gets 401. Tokens are
    secrets: never in git or ai-clients-state; the owner copies them per
    machine into a mode-600 file outside the repo, and the deploy step reads
-   that file and stops with a message when it is missing.
+   that file and stops with a message when it is missing. The deploy writes
+   the token into claude-mem's `settings.json` under `~/.claude-mem/`, which
+   is outside ai-clients-state's work tree (`~/.claude`); a check must keep
+   it that way. Codex and Kimi also need the claude-mem plugin files and a
+   JS runtime on each client, installed by an `install_*` function, not
+   only config.
 4. Backup job on the server (`sqlite3 .backup`, keep last N, outside git).
 5. Data migration runbook from the existing database.
 6. Fallback and health check: client behavior and a `make` target reporting
