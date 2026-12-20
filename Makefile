@@ -18,31 +18,6 @@
 run: export MAKE_BIN := $(MAKE)
 run:  ## Complete initial setup (RECOMMENDED first-time entry point)
 	@bash lib/run_chain.sh
-	@echo ""
-	@echo "╔════════════════════════════════════════════════════════════╗"
-	@echo "║                                                            ║"
-	@echo "║  🎉 Initial System Setup Complete!                         ║"
-	@echo "║                                                            ║"
-	@echo "║  ✅ Permissions set for all scripts                        ║"
-	@echo "║  ✅ Essential programs installed                           ║"
-	@echo "║  ✅ AI clients configured (Claude Code)                    ║"
-	@echo "║  ✅ Espanso packages installed                             ║"
-	@echo "║  ✅ Coding environment installed                           ║"
-	@echo "║  ✅ Bash profile loads ~/.bashrc                           ║"
-	@echo "║  ✅ Starship prompt and autocomplete configured            ║"
-	@echo "║  ✅ VS Code configured with extensions                     ║"
-	@echo "║  ✅ IRPF (Brazilian tax software) downloaded               ║"
-	@echo "║  ✅ Custom shortcuts configured                            ║"
-	@echo "║  ✅ Ubuntu workspace configured                            ║"
-	@echo "║                                                            ║"
-	@echo "║  Next steps:                                               ║"
-	@echo "║    • make setup_all_drivers  (configure hardware)          ║"
-	@echo "║    • make storage_setup      (configure storage)           ║"
-	@echo "║    • make vm_setup           (setup virtual machines)      ║"
-	@echo "║    • make help               (see all commands)            ║"
-	@echo "║                                                            ║"
-	@echo "╚════════════════════════════════════════════════════════════╝"
-	@echo ""
 
 ##@ System Setup
 
@@ -394,7 +369,7 @@ help:  ## Show this help message
 		printf "Usage:\n  make \033[36m<target>\033[0m\n"; \
 	} \
 	/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5); next } \
-	/^[a-zA-Z_][a-zA-Z_-]*:.*?## / { printf "  \033[36m%-25s\033[0m %s\n", $$1, $$2 }' \
+	/^[a-zA-Z_][a-zA-Z_-]*:.*?## / { printf "  \033[36m%-25s\033[0m %s\n", $$1, $$2; if ($$1 == "run") { fflush(); system("bash lib/run_chain.sh --list") } }' \
 	$(MAKEFILE_LIST)
 	@echo ""
 	@echo "💡 Common flows:"
