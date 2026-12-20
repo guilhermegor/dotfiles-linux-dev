@@ -3050,8 +3050,11 @@ loadable layout is a <em>live</em> artifact: a renamed command shipped both the 
 new name for months before this was caught.</p>
 <p><code>lib/prune.sh</code> → <code>prune_orphans()</code> is the delete path, exposed as the <code>prune</code>
 step. It diffs each artifact type against its source directory and removes only
-what has no source counterpart, <strong>always asking first</strong>. Source is authoritative
-and every removal is recoverable from git history.</p>
+what has no source counterpart, <strong>always asking first</strong>. Source is authoritative,
+but a removal cannot be undone by prune itself (the prompt says so): it never
+offers a path tracked by the ai-clients-state git dir, since that artifact exists
+only in the private state repo, and it fails closed (treats the path as tracked)
+when that state is unreadable (#1294).</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>./ai_clients/claude/main.sh<span class="w"> </span>prune
 </code></pre></div>
 <p>Artifact types are registered in the <code>PRUNE_TARGETS</code> map as
