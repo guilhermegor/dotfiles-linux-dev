@@ -103,6 +103,13 @@ minimal_path() {
     [ -z "$output" ]
 }
 
+@test "rtk git in an isolated worktree is still stripped when rtk is off PATH (#1315)" {
+    minimal_path
+    run bash -c "PATH='$BATS_TEST_TMPDIR/minpath' bash '$HOOK'" <<<"$(payload /x/.claude/worktrees/agent-abc123 'rtk git status')"
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.hookSpecificOutput.updatedInput.command' <<<"$output")" = "git status" ]
+}
+
 @test "rtk on PATH still rewrites (#1315)" {
     run_hook /x 'npm test'
     [ "$status" -eq 0 ]

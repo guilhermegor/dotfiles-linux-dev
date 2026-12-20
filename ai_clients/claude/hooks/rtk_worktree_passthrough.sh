@@ -26,15 +26,16 @@
 # payload, cwd not reported). rtk itself is optional and must resolve on the PATH THIS hook
 # receives: the rewritten command runs under that same session PATH, so an rtk found only under a
 # Homebrew prefix would be rewritten to a bare `rtk ...` that exits 127 (dotfiles-linux-dev#1285,
-# #1315). When rtk is not on PATH the command passes through silently, unrewritten.
+# #1315). When rtk is not on PATH the command passes through silently, unrewritten; the
+# worktree git-prefix strip needs no rtk and still runs.
 set -u
 
-command -v rtk >/dev/null 2>&1 || exit 0
-rtk_bin=rtk
+have_rtk=0
+command -v rtk >/dev/null 2>&1 && have_rtk=1
 
 # jq parses the hook payload; without it we cannot classify the command, so fail open to the
 # normal rewrite path. Checked BEFORE reading stdin so `exec` hands rtk an untouched pipe.
-command -v jq >/dev/null 2>&1 || exec "$rtk_bin" hook claude
+command -v jq >/dev/null 2>&1 || { [ "$have_rtk" = 1 ] || exit 0; exec rtk hook claude; }
 
 payload="$(cat)"
 cwd="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
@@ -55,4 +56,5 @@ if [[ "$cwd" =~ /\.claude/worktrees/agent-[^/]+(/|$) ]]; then
 	fi
 fi
 
-printf '%s' "$payload" | "$rtk_bin" hook claude
+[ "$have_rtk" = 1 ] || exit 0
+printf '%s' "$payload" | rtk hook claude
