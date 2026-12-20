@@ -100,7 +100,7 @@ easy_switch = true
 virtual_thumbwheel = false
 pointer_scaling = false
 force_sensing = false
-disable_keys = false
+disable_keys = true
 onboard_profiles = false
 button_spy = false
 sidetone = false
@@ -133,7 +133,7 @@ easy_switch = true
 virtual_thumbwheel = false
 pointer_scaling = false
 force_sensing = false
-disable_keys = false
+disable_keys = true
 onboard_profiles = false
 button_spy = false
 sidetone = false
@@ -162,7 +162,6 @@ button_spy = false
 sidetone = false
 
 [devices."unit:f9f575c5"]
-invert_scroll = true
 
 [devices."serial:2045lz0bf858".links."receiver:ab749923:slot:1".capabilities]
 buttons = true

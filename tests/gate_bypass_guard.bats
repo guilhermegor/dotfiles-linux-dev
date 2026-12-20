@@ -1874,6 +1874,16 @@ alt_dir_tree() {
     assert_allowed "cd .; echo \$(bash p1.sh $(head -c 4000 /dev/zero | tr '\0' a)) \$(bash p2.sh)"
 }
 
+@test "#1296: trailing newlines in a substitution body do not refund the script cap" {
+    evil_script_tree
+    yes 'echo hello hello hello hello hello hello' | head -c 20000 > p1.sh
+    cp p1.sh p2.sh
+    local nl
+    nl="$(head -c 30000 /dev/zero | tr '\0' '\n')"
+    assert_refused "cd .; echo \$(echo x${nl}) \$(bash p1.sh) \$(bash p2.sh)"
+    assert_refused "cd .; echo \$(bash p1.sh) \$(echo x${nl}) \$(bash p2.sh)"
+}
+
 @test "#1296: a shell script whose extension differs in case is read" {
     printf '%s\n' 'git commit --no-verify -m x' > DEPLOY.SH
     assert_refused 'bash DEPLOY.SH'

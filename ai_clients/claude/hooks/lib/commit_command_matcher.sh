@@ -2009,7 +2009,7 @@ _expand_function_cd() {
 # cd left, which the caller scanning that body on its own cannot know: expand it here, with the
 # tracked directory, and keep only what it appended.
 _expand_substitution() {
-    local text="${_XWORDS_TEXT-${_CMD_WORDS[*]}}" body inner c start=0 depth=0 bt=0 i
+    local text="${_XWORDS_TEXT-${_CMD_WORDS[*]}}" body inner appended c start=0 depth=0 bt=0 i
     local -a bodies=()
     for ((i = 0; i < ${#text}; i++)); do
         c="${text:i:1}"
@@ -2029,9 +2029,12 @@ _expand_substitution() {
     done
     ((depth || bt)) && bodies+=("${text:start}")   # never closed: read the rest, not less
     for body in ${bodies[@]+"${bodies[@]}"}; do
-        inner="$(_CCM_BYTES="$_XBYTES" commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1 "$_XPHYS" "$_XCDFUNCS")"
-        _EXPANDED+="${inner#"$body"}"
-        _XBYTES=$((_XBYTES + ${#inner} - ${#body}))   # only the script text the nested call appended counts
+        # the trailing `x` keeps the newlines `$(...)` would strip, so the suffix length is exact
+        inner="$(_CCM_BYTES="$_XBYTES" commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1 "$_XPHYS" "$_XCDFUNCS"; printf x)"
+        inner="${inner%x}"
+        appended="${inner#"$body"}"
+        _EXPANDED+="$appended"
+        _XBYTES=$((_XBYTES + $(printf %s "$appended" | wc -c)))   # only the script text the nested call appended
     done
 }
 

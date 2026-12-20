@@ -1125,8 +1125,11 @@ new name for months before this was caught.
 
 `lib/prune.sh` → `prune_orphans()` is the delete path, exposed as the `prune`
 step. It diffs each artifact type against its source directory and removes only
-what has no source counterpart, **always asking first**. Source is authoritative
-and every removal is recoverable from git history.
+what has no source counterpart, **always asking first**. Source is authoritative,
+but a removal cannot be undone by prune itself (the prompt says so): it never
+offers a path tracked by the ai-clients-state git dir, since that artifact exists
+only in the private state repo, and it fails closed (treats the path as tracked)
+when that state is unreadable (#1294).
 
 ```bash
 ./ai_clients/claude/main.sh prune

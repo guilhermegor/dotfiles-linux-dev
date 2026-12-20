@@ -94,11 +94,24 @@ minimal_path() {
     [ ! -s "$BATS_TEST_TMPDIR/err" ]
 }
 
-@test "rtk under a Homebrew prefix is used when absent from PATH" {
+@test "rtk only under a Homebrew prefix is not used: the rewrite would not resolve (#1315)" {
     mkdir -p "$BATS_TEST_TMPDIR/brew/bin"
     cp "$FAKE_BIN/rtk" "$BATS_TEST_TMPDIR/brew/bin/rtk"
     minimal_path
     run bash -c "PATH='$BATS_TEST_TMPDIR/minpath' RTK_BREW_PREFIXES='$BATS_TEST_TMPDIR/brew' bash '$HOOK'" <<<"$(payload /x 'npm test')"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "rtk git in an isolated worktree is still stripped when rtk is off PATH (#1315)" {
+    minimal_path
+    run bash -c "PATH='$BATS_TEST_TMPDIR/minpath' bash '$HOOK'" <<<"$(payload /x/.claude/worktrees/agent-abc123 'rtk git status')"
+    [ "$status" -eq 0 ]
+    [ "$(jq -r '.hookSpecificOutput.updatedInput.command' <<<"$output")" = "git status" ]
+}
+
+@test "rtk on PATH still rewrites (#1315)" {
+    run_hook /x 'npm test'
     [ "$status" -eq 0 ]
     [[ "$output" == *FAKE_RTK_CALLED* ]]
 }

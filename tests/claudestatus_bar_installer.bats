@@ -86,3 +86,17 @@ STUB
         "$REPO_ROOT/distro_config/install_lib/system_utils.sh"
     [ "$status" -eq 0 ]
 }
+
+@test "warns when the running GNOME Shell major is not in shell-version" {
+    printf '#!/bin/bash\necho "GNOME Shell 99.1"\n' > "$BATS_TEST_TMPDIR/bin/gnome-shell"
+    run install_claudestatus_bar
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"GNOME Shell 99 is not in the top-bar's shell-version"* ]]
+}
+
+@test "no version warning when the running GNOME Shell major is declared" {
+    printf '#!/bin/bash\necho "GNOME Shell 49.2"\n' > "$BATS_TEST_TMPDIR/bin/gnome-shell"
+    run install_claudestatus_bar
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"is not in the top-bar's shell-version"* ]]
+}

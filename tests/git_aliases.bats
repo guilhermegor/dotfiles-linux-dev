@@ -37,3 +37,12 @@ teardown() {
     run grep -q "^git_aliases:  ## " "$REPO_ROOT/Makefile"
     [ "$status" -eq 0 ]
 }
+
+@test "the default log lands in HOME, not in the repo root" {
+    export HOME="$WORK_DIR/home"; mkdir -p "$HOME"
+    unset LOG_FILE
+    run bash "$REPO_ROOT/code_editors/setup_git_aliases.sh"
+    [ "$status" -eq 0 ]
+    [ -n "$(ls "$HOME"/git_aliases_*.log)" ]
+    [ -z "$(ls "$REPO_ROOT"/git_aliases_*.log 2>/dev/null)" ]
+}

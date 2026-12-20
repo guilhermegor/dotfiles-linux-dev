@@ -143,6 +143,7 @@ ADVISORY_FAIL_OPEN=(
     "kanban_lifecycle.sh:board bookkeeping, cannot refuse"
     "release_due_nudge.sh:nudge only"
     "quota_gap_rescue.sh:rescue notice only"
+    "rtk_worktree_passthrough.sh:rewriter; no rtk on PATH means pass through unrewritten (#1315)"
     "push_pr_head_guard.sh:PostToolUse, push already ran; exit 2 is a notice, not a refusal"
 )
 

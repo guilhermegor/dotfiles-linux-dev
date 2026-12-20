@@ -22,13 +22,23 @@ if (!["usage", "billing", "add"].includes(kind)) {
     process.exit(2);
 }
 
+// The GNOME session PATH has no nvm (#1332): npm installs claudestatus beside this node, and its
+// `env node` shebang needs that directory too. Appended, so a claudestatus on PATH still wins.
+process.env.PATH = [process.env.PATH, path.dirname(process.execPath)].filter(Boolean).join(path.delimiter);
+
 // asdf shims are shell scripts, so realpath alone returns the shim; `asdf which` finds the real
 // binary (same approach as lib/patch_claudestatus.sh).
 function claudestatusBin() {
     try {
         return execFileSync("asdf", ["which", "claudestatus"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     } catch {
-        return execFileSync("which", ["claudestatus"], { encoding: "utf8" }).trim();
+        try {
+            return execFileSync("which", ["claudestatus"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+        } catch {
+            // one line: the extension shows only the last stderr line
+            console.error(`claudestatus not found on PATH or beside ${process.execPath}`);
+            process.exit(1);
+        }
     }
 }
 const bin = fs.realpathSync(claudestatusBin());

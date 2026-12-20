@@ -169,6 +169,47 @@ EOF
     fi
 }
 
+# GTK4 terminals (Ptyxis) ignore ~/.config/gtk-3.0/Compose and have no
+# `cedilla` IM module; ~/.XCompose is read by GTK4, IBus and Qt (#1328).
+# GTK3 prefers gtk-3.0/Compose when it exists, so it never reads this file.
+# Appends only the missing lines, so a hand-written file is never clobbered.
+configure_xcompose() {
+    local file="${HOME}/.XCompose"
+    local line
+    local added=0
+    local -a lines=(
+        '<dead_acute> <C> : "Ç" Ccedilla'
+        '<dead_acute> <c> : "ç" ccedilla'
+    )
+
+    if [ ! -e "$file" ]; then
+        {
+            printf 'include "%%L"\n\n'
+            printf "# ' + c types ç in us+alt-intl, where ' is dead_acute.\n"
+            printf '# Read by GTK4 (Ptyxis), IBus and Qt; gtk-3.0/Compose is GTK3 only.\n'
+        } > "$file" || { print_status "error" "Failed to create $file"; return 1; }
+    fi
+
+    # An existing file may end without a newline; appending would join lines.
+    if [ -s "$file" ] && [ -n "$(tail -c1 "$file")" ]; then
+        printf '\n' >> "$file" || { print_status "error" "Failed to update $file"; return 1; }
+    fi
+    grep -qxF 'include "%L"' "$file" ||
+        print_status "warning" "$file lacks include \"%L\"; locale compose sequences are not loaded"
+
+    for line in "${lines[@]}"; do
+        grep -qxF "$line" "$file" && continue
+        printf '%s\n' "$line" >> "$file" || { print_status "error" "Failed to update $file"; return 1; }
+        added=1
+    done
+
+    if [ $added -eq 1 ]; then
+        print_status "success" "Wrote cedilla sequences to the XCompose file (GTK4/IBus/Qt)"
+    else
+        print_status "success" "XCompose file already has the cedilla sequences"
+    fi
+}
+
 verify_configuration() {
     print_status "info" "Verifying configuration..."
 
@@ -188,6 +229,21 @@ verify_configuration() {
     else
         print_status "warning" "GTK Compose file not found"
     fi
+
+    if grep -qxF '<dead_acute> <c> : "ç" ccedilla' "$HOME/.XCompose" 2> /dev/null &&
+        grep -qxF '<dead_acute> <C> : "Ç" Ccedilla' "$HOME/.XCompose" 2> /dev/null; then
+        print_status "success" "XCompose file has the cedilla sequences"
+    else
+        print_status "warning" "XCompose file cedilla sequences not found (GTK4 terminals type ć)"
+    fi
+
+    local gtk4_compose="${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/Compose"
+    if [ -n "${XCOMPOSEFILE:-}" ] && [ "$XCOMPOSEFILE" != "$HOME/.XCompose" ]; then
+        print_status "warning" "XCOMPOSEFILE=$XCOMPOSEFILE shadows ~/.XCompose"
+    fi
+    if [ -e "$gtk4_compose" ]; then
+        print_status "warning" "$gtk4_compose shadows ~/.XCompose"
+    fi
 }
 
 main() {
@@ -199,6 +255,7 @@ main() {
     fi
     configure_cedilla
     configure_us_cedilla || return 1
+    configure_xcompose || return 1
     verify_configuration
     configure_espanso_layout || return 1
 
@@ -208,6 +265,7 @@ main() {
     print_status "config" "2. Super+Space switches between English (US) and Portuguese (Brazil)"
     print_status "config" "3. English (US) is us+alt-intl: ' and ~ are dead keys (' + a = á, ~ + a = ã)"
     print_status "config" "4. ' + c types ç (cedilla) once you have logged back in"
+    print_status "config" "5. Terminals (GTK4/Ptyxis) read ~/.XCompose; quit all Ptyxis windows (and run ibus restart) to pick it up"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
