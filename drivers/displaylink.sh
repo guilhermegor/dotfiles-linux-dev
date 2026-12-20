@@ -13,9 +13,10 @@
 #     DisplayLink device (USB vendor 17e9) on the bus.
 #   - The keyring .deb carries the key apt trusts for the whole repository and
 #     Synaptics publishes no checksum for it, so the key's fingerprint is
-#     pinned and checked before the package is installed. That vouches for the
-#     key only, not the rest of the .deb (as published it holds the key, a
-#     sources.list.d entry and a prerm, no postinst).
+#     pinned and checked before the package is installed. The rest of the .deb
+#     is held to what Synaptics publishes: exactly the key, one sources.list.d
+#     entry (https, signed-by that key, no other options), the docs and a
+#     known prerm, as regular files only, no postinst.
 #   - State-mutating commands go through run_or_echo so DRY_RUN=1 previews them.
 
 # shellcheck source=../lib/common.sh
@@ -28,6 +29,10 @@ KEYRING_PACKAGE="synaptics-repository-keyring"
 KEYRING_KEY_PATH="usr/share/keyrings/synaptics-repository-keyring.gpg"
 # Synaptics DisplayLink Driver Public Repository Signing Key (expires 2027-10-03).
 KEYRING_FINGERPRINT="5CEC0E83E4F6A8BA057792723ACFAA65A892E5A5"
+KEYRING_SOURCES_PATH="etc/apt/sources.list.d/synaptics.list"
+KEYRING_SOURCES_RE='^deb \[signed-by=/usr/share/keyrings/synaptics-repository-keyring\.gpg\] https://[^ ]+ [a-z]+ [a-z-]+$'
+# Runs as root on removal/upgrade of the keyring package; pinned verbatim.
+KEYRING_PRERM=$'#!/bin/bash\nrm -rf /etc/apt/apt.conf.d/99-vendor-synaptics'
 DRIVER_PACKAGE="displaylink-driver"
 SECURE_BOOT_DOC="https://support.displaylink.com/knowledgebase/articles/1181617"
 FRESH_INSTALL=0
@@ -35,7 +40,7 @@ FRESH_INSTALL=0
 # --- Helpers ---
 
 is_pkg_installed() {
-    dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"
+    dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q " ok installed$"
 }
 
 # --- Core Functions ---
@@ -87,14 +92,30 @@ fetch_verified_keyring() {
 
     # apt runs the package's control scripts as root and unpacks every file it
     # ships, so refuse anything beyond what the published package contains.
+    # Anything that is not a directory or an allowed regular file (symlinks
+    # included) is listed as extra.
     local extras
     extras="$(
-        find "$workdir/ctl" -type f -not -name control -not -name md5sums -not -name prerm -printf 'ctl/%f\n'
-        find "$workdir/pkg" -type f -not -path "$workdir/pkg/usr/share/*" \
-            -not -path "$workdir/pkg/etc/apt/sources.list.d/*" -printf 'pkg/%P\n'
+        find "$workdir/ctl" ! -type d ! \( -type f \( -path "$workdir/ctl/control" \
+            -o -path "$workdir/ctl/md5sums" -o -path "$workdir/ctl/prerm" \) \) -printf 'ctl/%P\n'
+        find "$workdir/pkg" ! -type d ! \( -type f \( -path "$workdir/pkg/$KEYRING_KEY_PATH" \
+            -o -path "$workdir/pkg/$KEYRING_SOURCES_PATH" \
+            -o -path "$workdir/pkg/usr/share/doc/$KEYRING_PACKAGE/*" \) \) -printf 'pkg/%P\n'
     )"
     if [ -n "$extras" ]; then
         print_status "error" "Keyring package has unexpected content (${extras//$'\n'/ }) — not installing"
+        return 1
+    fi
+
+    if [ "$(<"$workdir/ctl/prerm")" != "$KEYRING_PRERM" ]; then
+        print_status "error" "Keyring prerm differs from the published one — not installing"
+        return 1
+    fi
+    # The sources entry is what apt will trust the key for: only https lines
+    # signed-by this key, so no trusted=yes and no other keyring.
+    if grep -Ev '^[[:space:]]*(#.*)?$' "$workdir/pkg/$KEYRING_SOURCES_PATH" 2>/dev/null |
+        grep -Evq "$KEYRING_SOURCES_RE"; then
+        print_status "error" "Keyring sources entry is not https + signed-by the pinned key — not installing"
         return 1
     fi
 
@@ -154,19 +175,22 @@ install_driver() {
 
 verify_installation() {
     print_status "info" "Verifying installation..."
-    local ok=true
+    local ok=true level=error
+    # Right after a fresh install a not-yet-loaded module is expected, so it
+    # is not shown as an error (see verify_or_report_pending).
+    [ "${FRESH_INSTALL:-0}" = "1" ] && level=warning
 
     if lsmod | grep -q '^evdi'; then
         print_status "success" "evdi kernel module is loaded"
     else
-        print_status "error" "evdi kernel module is not loaded (check 'dkms status'; with Secure Boot it must be signed)"
+        print_status "$level" "evdi kernel module is not loaded (check 'dkms status'; with Secure Boot it must be signed)"
         ok=false
     fi
 
     if systemctl is-active --quiet "$DRIVER_PACKAGE"; then
         print_status "success" "$DRIVER_PACKAGE service is active"
     else
-        print_status "error" "$DRIVER_PACKAGE service is not active (journalctl -u $DRIVER_PACKAGE)"
+        print_status "$level" "$DRIVER_PACKAGE service is not active (journalctl -u $DRIVER_PACKAGE)"
         ok=false
     fi
 
