@@ -1053,6 +1053,25 @@ verify_openlogi() {
 # install_4k_video_downloader lives in media.sh; it'll be available at call time
 # because all install_lib/*.sh are sourced before any install runs.
 
+# Start CopyQ at login (#1322). Copies the packaged .desktop once; never overwrites the user's
+# entry and never launches the GUI.
+enable_copyq_autostart() {
+    local src="${COPYQ_DESKTOP_FILE:-/usr/share/applications/com.github.hluk.copyq.desktop}"
+    local dest="$HOME/.config/autostart/com.github.hluk.copyq.desktop"
+
+    command_exists copyq || return 0
+    [ -e "$dest" ] && return 0
+    if [ ! -f "$src" ]; then
+        print_status "warning" "CopyQ desktop entry not found at $src; autostart not enabled"
+        return 0
+    fi
+    if mkdir -p "$(dirname "$dest")" && cp "$src" "$dest"; then
+        print_status "success" "CopyQ will start at login"
+    else
+        print_status "warning" "Could not enable CopyQ autostart"
+    fi
+}
+
 # copy-path (#1262) and the espanso ssh helpers copy with wl-copy on Wayland and xclip on X11.
 # Both are installed, because the session type is only known at login. Idempotent: a package
 # already in the database is left alone.
@@ -1134,6 +1153,8 @@ install_utilities() {
             $INSTALL_CMD copyq shotwell libreoffice calibre f3 || true
             ;;
     esac
+
+    enable_copyq_autostart
 
     print_status "success" "System utilities installed"
     print_status "info" "Piper: Gaming device configuration tool"
