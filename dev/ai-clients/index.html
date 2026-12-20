@@ -3266,6 +3266,12 @@ run always skipped the status line. Now:</p>
 <li>Every step still runs alone: <code>./ai_clients/claude/main.sh statusline</code>.
   The base merge never removes <code>statusLine</code>, because the source
   <code>settings.json</code> does not define it.</li>
+<li><code>configure_statusline</code> also deep-merges <code>config/claude-hud.json</code> into
+  <code>~/.claude/plugins/claude-hud/config.json</code> (source wins, live-only keys
+  survive, a non-object file left alone, an empty one treated as missing;
+  re-run <code>statusline</code> after installing the plugin later). It sets
+  <code>display.sevenDayThreshold: 0</code> so the weekly bar always shows
+  (dotfiles-linux-dev#1335). Test: <code>tests/claude_hud_config.bats</code>.</li>
 </ul>
 <h2 id="readme-layout-blueprintx-toolkit-archetype-dotfiles-linux-dev828">README layout (BlueprintX <code>toolkit</code> archetype, dotfiles-linux-dev#828)<a class="headerlink" href="#readme-layout-blueprintx-toolkit-archetype-dotfiles-linux-dev828" title="Permanent link">&para;</a></h2>
 <p>The root <code>README.md</code> follows the BlueprintX house layout, not a layout of its own: the
