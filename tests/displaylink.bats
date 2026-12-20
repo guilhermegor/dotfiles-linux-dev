@@ -1,0 +1,99 @@
+#!/usr/bin/env bats
+#
+# Unit tests for drivers/displaylink.sh against stubbed lsusb, dpkg-query,
+# curl, gpg, sudo and friends — nothing here touches apt, the network or the
+# kernel. Every sudo call is only logged, so a test can read what would run.
+#
+# Run locally: bats tests/displaylink.bats
+
+setup() {
+    REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+    SCRIPT="$REPO_ROOT/drivers/displaylink.sh"
+    TMP="$(mktemp -d)"
+    LOG="$TMP/sudo.log"
+    : > "$LOG"
+    mkdir -p "$TMP/bin"
+    export LOG
+    export INSTALLED=""
+    export LSUSB_OUT="Bus 003 Device 011: ID 17e9:6006 DisplayLink"
+    export SB_STATE="SecureBoot disabled"
+    export EVDI_LOADED=1
+    export SERVICE_ACTIVE=1
+    export KEY_FPR="5CEC0E83E4F6A8BA057792723ACFAA65A892E5A5"
+
+    stub lsusb 'echo "$LSUSB_OUT"'
+    stub dpkg-query 'for p in $INSTALLED; do [ "$p" = "${@: -1}" ] && echo "install ok installed" && exit 0; done; exit 1'
+    stub sudo 'echo "sudo $*" >> "$LOG"'
+    stub curl 'while [ $# -gt 0 ]; do [ "$1" = "-o" ] && : > "$2"; shift; done'
+    stub dpkg-deb 'mkdir -p "$3/usr/share/keyrings"'
+    stub gpg 'echo "fpr:::::::::${KEY_FPR}:"'
+    stub mokutil 'echo "$SB_STATE"'
+    stub lsmod '[ "$EVDI_LOADED" = 1 ] && echo "evdi 123 0"; exit 0'
+    stub systemctl '[ "$SERVICE_ACTIVE" = 1 ]'
+    export PATH="$TMP/bin:$PATH"
+}
+
+teardown() {
+    rm -rf "$TMP"
+}
+
+stub() {
+    printf '#!/bin/bash\n%s\n' "$2" > "$TMP/bin/$1"
+    chmod +x "$TMP/bin/$1"
+}
+
+@test "no DisplayLink device on the bus is a no-op" {
+    LSUSB_OUT="" run bash "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"No DisplayLink USB device"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "already installed and healthy changes nothing" {
+    INSTALLED="synaptics-repository-keyring displaylink-driver" run bash "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"displaylink-driver already installed"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "Secure Boot on warns that evdi must be signed or enrolled" {
+    INSTALLED="displaylink-driver" SB_STATE="SecureBoot enabled" run bash "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Secure Boot is ON"* ]]
+    [[ "$output" == *"signed or MOK-enrolled"* ]]
+}
+
+@test "fresh install adds the keyring, updates apt and installs the driver" {
+    run bash "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Keyring fingerprint verified"* ]]
+    grep -q "^sudo apt-get install -y .*keyring.deb$" "$LOG"
+    grep -q "^sudo apt-get update$" "$LOG"
+    grep -q "^sudo apt-get install -y displaylink-driver$" "$LOG"
+}
+
+@test "a keyring whose key fingerprint differs is refused" {
+    KEY_FPR="0000000000000000000000000000000000000000" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"fingerprint mismatch"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "evdi not loaded after install is reported as failure" {
+    INSTALLED="displaylink-driver" EVDI_LOADED=0 run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"evdi kernel module is not loaded"* ]]
+}
+
+@test "inactive displaylink-driver service is reported as failure" {
+    INSTALLED="displaylink-driver" SERVICE_ACTIVE=0 run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"service is not active"* ]]
+}
