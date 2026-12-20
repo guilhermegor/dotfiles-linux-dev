@@ -1,8 +1,7 @@
 # Shared memory server for all machines and harnesses
 
 Issue: dotfiles-linux-dev#1308 (research; no implementation here).
-Status: DRAFT 1 - findings so far, recommendation provisional. Sections marked
-TODO are still being researched.
+Status: DRAFT 2 - all five questions answered; server-PC items listed below.
 
 ## Problem
 
@@ -123,19 +122,25 @@ Memory, Letta.
   restriction NOT verified, see "Not verified").
 - Defense in depth: tailnet ACL, https via Serve, claude-mem local API token +
   ingest token, worker bound to loopback behind Serve, `/api/admin/*` blocked
-  at the proxy (see pitfall above). TODO: confirm whether `tailscale serve`
-  path mounts can express an allowlist that omits `/api/admin/*`.
+  at the proxy (see pitfall above). Not verified: whether `tailscale serve`
+  path mounts can express an allowlist that omits `/api/admin/*`; if not, put
+  a small reverse proxy (e.g. Caddy) between Serve and the worker.
 
 ## Q4. Migrating existing data
 
-TODO. Known so far: the worker owns `claude-mem.db`; `npx claude-mem
-backup`/`restore` snapshot and replace the DB through the worker
-(`src/npx-cli/commands/backup.ts`, `restore.ts`; restore refuses to run when
-`CLAUDE_MEM_WORKER_URL` is set, so run it on the server). Copy-the-file
-migration (a `sqlite3 .backup` copy into the server data dir while the worker
-is stopped) is the simplest path; to be tested on a scratch copy, not the live
-file. Server-beta has no SQLite importer (parity map: `/api/import`
-unsupported).
+Measured on scratch data only (never the live database): `sqlite3 <db>
+".backup '<new>'"` produced a copy that passed `PRAGMA integrity_check`
+(`ok`), and a worker started on a fresh data directory containing only that
+file booted to `initialized: true` (v17.14.1), so the DB file is portable
+between hosts of the same claude-mem version. The scratch DB was empty (81
+schema objects, user_version 278), so it proves the mechanism, not the volume:
+time and size of a real migration are a first implementation step. Procedure
+proposal: stop the source worker, `.backup` copy, transfer over Tailscale,
+start the server worker on it, then switch clients to `CLAUDE_MEM_WORKER_URL`.
+Keep the same claude-mem version on both ends. `npx claude-mem restore`
+refuses to run when `CLAUDE_MEM_WORKER_URL` is set
+(`src/npx-cli/commands/restore.ts`), so run it on the server. Server-beta has
+no SQLite importer (parity map: `/api/import` unsupported).
 
 ## Q5. Degradation when the server is unreachable
 
@@ -151,8 +156,11 @@ Measured with the stdio MCP server against a scratch worker, tool `search`:
 So there is no hang, but a dropped-packet failure costs 30 s per tool call by
 default; the client setting must be lowered (proposal: 3000). Hooks: docs say
 they always exit 0 and keep an outbox (hook health check 3 s,
-`src/shared/hook-constants.ts`); a hook timing run on the blackhole case is
-pending (script written, not yet run). Codex and Kimi per-server timeouts above
+`src/shared/hook-constants.ts`); measured: the PostToolUse
+observation hook against the dropped-packet address and against a closed port
+both exited 0 in about 0.2 s and left the event in the client-local
+`state/hook-spool/` (upload is a detached process), so hooks never block the
+agent. Codex and Kimi per-server timeouts above
 bound their side independently.
 
 ## Options
@@ -172,7 +180,7 @@ above). Final choice belongs to the owner.
 - Success-path search through `https` + token to a non-loopback host (only
   loopback HTTP was reachable here, and loopback never receives the token).
 - Real tailnet latency, Serve certificate flow, ACL grant text.
-- Hook outbox behavior with a dropped-packet peer, and hook wall time.
+- Outbox drain after the server returns (retry and dedup on a real link).
 - Observer provider credentials and cost on the server.
 - Backup retention (`sqlite3 .backup`, keep last N) schedule; claude-mem also
   ships its own `backup` snapshots under `~/.claude-mem/backups/auto`.
