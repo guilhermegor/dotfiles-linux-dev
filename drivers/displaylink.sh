@@ -12,8 +12,10 @@
 #     DKMS for one specific device, so it exits 0 untouched without a
 #     DisplayLink device (USB vendor 17e9) on the bus.
 #   - The keyring .deb carries the key apt trusts for the whole repository and
-#     Synaptics publishes no checksum for it, so its key fingerprint is pinned
-#     and checked before the package is installed.
+#     Synaptics publishes no checksum for it, so the key's fingerprint is
+#     pinned and checked before the package is installed. That vouches for the
+#     key only, not the rest of the .deb (as published it holds the key, a
+#     sources.list.d entry and a prerm, no postinst).
 #   - State-mutating commands go through run_or_echo so DRY_RUN=1 previews them.
 
 # shellcheck source=../lib/common.sh
@@ -64,7 +66,13 @@ warn_secure_boot() {
 # Download the keyring package into the given dir and check the key inside it
 # against the pinned fingerprint. Never pipes into a shell.
 fetch_verified_keyring() {
-    local workdir="$1"
+    local workdir="$1" tool
+    for tool in curl dpkg-deb gpg; do
+        command_exists "$tool" || {
+            print_status "error" "$tool not found — install it and re-run"
+            return 1
+        }
+    done
 
     curl -fsSL -o "$workdir/keyring.deb" "$KEYRING_URL" || {
         print_status "error" "Could not download $KEYRING_URL"
@@ -75,11 +83,13 @@ fetch_verified_keyring() {
         return 1
     }
 
-    local fingerprint
-    fingerprint="$(gpg --show-keys --with-colons "$workdir/pkg/$KEYRING_KEY_PATH" 2>/dev/null |
-        awk -F: '/^fpr/ {print $10; exit}')"
-    if [ "$fingerprint" != "$KEYRING_FINGERPRINT" ]; then
-        print_status "error" "Keyring fingerprint mismatch (got '${fingerprint:-none}', expected $KEYRING_FINGERPRINT) — not installing"
+    # Primary-key fingerprints only (a primary's subkeys follow it), and the
+    # keyring must hold exactly the pinned one: apt trusts every key in the file.
+    local fingerprints
+    fingerprints="$(gpg --show-keys --with-colons "$workdir/pkg/$KEYRING_KEY_PATH" 2>/dev/null |
+        awk -F: '/^pub/ {want=1; next} /^sub/ {want=0} want && /^fpr/ {print $10; want=0}')"
+    if [ "$fingerprints" != "$KEYRING_FINGERPRINT" ]; then
+        print_status "error" "Keyring fingerprint mismatch (got '${fingerprints:-none}', expected only $KEYRING_FINGERPRINT) — not installing"
         return 1
     fi
     print_status "success" "Keyring fingerprint verified"
@@ -123,10 +133,9 @@ install_driver() {
         return 1
     }
     print_status "success" "$DRIVER_PACKAGE installed"
+    FRESH_INSTALL=1
 }
 
-# A fresh evdi build is not loaded until the dock is replugged or the machine
-# reboots, so a failure here is reported with that hint rather than hidden.
 verify_installation() {
     print_status "info" "Verifying installation..."
     local ok=true
@@ -148,7 +157,25 @@ verify_installation() {
     if $ok; then
         return 0
     fi
-    print_status "info" "After a fresh install, replug the dock or reboot, then re-run: make setup_displaylink"
+    return 1
+}
+
+# Nothing was installed under DRY_RUN, so there is nothing to verify. Right
+# after a fresh install evdi may not be loaded until the dock is replugged or
+# the machine reboots: that is reported as pending (exit 0), while the same
+# failure on a re-run of an installed driver is a real failure (exit 1).
+verify_or_report_pending() {
+    if [ "${DRY_RUN:-0}" = "1" ]; then
+        print_status "info" "Dry run — skipping verification"
+        return 0
+    fi
+    verify_installation && return 0
+
+    if [ "${FRESH_INSTALL:-0}" = "1" ]; then
+        print_status "warning" "Fresh install: replug the dock or reboot, then re-run 'make setup_displaylink' to verify"
+        return 0
+    fi
+    print_status "info" "If the DKMS build is missing for this kernel, try: sudo dkms autoinstall; then replug the dock or reboot"
     return 1
 }
 
@@ -159,7 +186,7 @@ main() {
     detect_displaylink
     warn_secure_boot
     install_driver || exit 1
-    verify_installation || exit 1
+    verify_or_report_pending || exit 1
 
     print_status "success" "DisplayLink setup completed"
 }

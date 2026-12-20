@@ -26,7 +26,8 @@ setup() {
     stub sudo 'echo "sudo $*" >> "$LOG"'
     stub curl 'while [ $# -gt 0 ]; do [ "$1" = "-o" ] && : > "$2"; shift; done'
     stub dpkg-deb 'mkdir -p "$3/usr/share/keyrings"'
-    stub gpg 'echo "fpr:::::::::${KEY_FPR}:"'
+    stub gpg 'printf "pub:::::::::\nfpr:::::::::%s:\nsub:::::::::\nfpr:::::::::SUBKEYFPR:\n" "$KEY_FPR"; [ -n "$EXTRA_KEY_FPR" ] && printf "pub:::::::::\nfpr:::::::::%s:\n" "$EXTRA_KEY_FPR"; exit 0'
+    export EXTRA_KEY_FPR=""
     stub mokutil 'echo "$SB_STATE"'
     stub lsmod '[ "$EVDI_LOADED" = 1 ] && echo "evdi 123 0"; exit 0'
     stub systemctl '[ "$SERVICE_ACTIVE" = 1 ]'
@@ -81,6 +82,30 @@ stub() {
 
     [ "$status" -eq 1 ]
     [[ "$output" == *"fingerprint mismatch"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "a keyring holding a second primary key is refused" {
+    EXTRA_KEY_FPR="1111111111111111111111111111111111111111" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"fingerprint mismatch"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "fresh install with evdi not yet loaded is pending, not a failure" {
+    EVDI_LOADED=0 SERVICE_ACTIVE=0 run bash "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"replug the dock or reboot"* ]]
+}
+
+@test "DRY_RUN previews the install and skips verification" {
+    EVDI_LOADED=0 DRY_RUN=1 run bash "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[dry-run] sudo apt-get install -y displaylink-driver"* ]]
+    [[ "$output" == *"skipping verification"* ]]
     [ ! -s "$LOG" ]
 }
 
