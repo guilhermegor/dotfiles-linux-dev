@@ -145,3 +145,57 @@ STUB
     grep -qx '  variant: alt-intl' "$TMP/espanso.yml"
     grep -qx 'restart' "$TMP/calls"
 }
+
+# Run a script function with HOME stubbed (never the real ~/.XCompose).
+with_home() {
+    HOME="$TMP/home" bash -c 'source "$1" && "$2"' _ "$SCRIPT" "$1"
+}
+
+@test "configure_xcompose creates ~/.XCompose with include and the two lines" {
+    mkdir -p "$TMP/home"
+    run with_home configure_xcompose
+    [ "$status" -eq 0 ]
+    grep -qxF 'include "%L"' "$TMP/home/.XCompose"
+    grep -qxF '<dead_acute> <c> : "ç" ccedilla' "$TMP/home/.XCompose"
+    grep -qxF '<dead_acute> <C> : "Ç" Ccedilla' "$TMP/home/.XCompose"
+    run grep -q '<apostrophe>' "$TMP/home/.XCompose"
+    [ "$status" -ne 0 ]
+}
+
+@test "configure_xcompose is idempotent" {
+    mkdir -p "$TMP/home"
+    run with_home configure_xcompose
+    cp "$TMP/home/.XCompose" "$TMP/first"
+    run with_home configure_xcompose
+    [ "$status" -eq 0 ]
+    cmp "$TMP/first" "$TMP/home/.XCompose"
+}
+
+@test "configure_xcompose keeps a user file and appends only missing lines" {
+    mkdir -p "$TMP/home"
+    printf '%s\n' 'include "%L"' '<Multi_key> <a> <b> : "X"' \
+        '<dead_acute> <c> : "ç" ccedilla' > "$TMP/home/.XCompose"
+    run with_home configure_xcompose
+    [ "$status" -eq 0 ]
+    grep -qxF '<Multi_key> <a> <b> : "X"' "$TMP/home/.XCompose"
+    [ "$(grep -cxF '<dead_acute> <c> : "ç" ccedilla' "$TMP/home/.XCompose")" -eq 1 ]
+    grep -qxF '<dead_acute> <C> : "Ç" Ccedilla' "$TMP/home/.XCompose"
+    [ "$(grep -c 'include' "$TMP/home/.XCompose")" -eq 1 ]
+}
+
+@test "configure_xcompose terminates a user file lacking a trailing newline" {
+    mkdir -p "$TMP/home"
+    printf 'include "%%L"\n<Multi_key> <a> <b> : "X"' > "$TMP/home/.XCompose"
+    run with_home configure_xcompose
+    [ "$status" -eq 0 ]
+    grep -qxF '<Multi_key> <a> <b> : "X"' "$TMP/home/.XCompose"
+    grep -qxF '<dead_acute> <c> : "ç" ccedilla' "$TMP/home/.XCompose"
+}
+
+@test "configure_xcompose warns when the user file lacks include" {
+    mkdir -p "$TMP/home"
+    : > "$TMP/home/.XCompose"
+    run with_home configure_xcompose
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'lacks include'* ]]
+}

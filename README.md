@@ -48,8 +48,9 @@
 - [Lid Switch](drivers/lid_switch.sh) - Pins what closing the lid does through a `/etc/systemd/logind.conf.d/50-lid-switch.conf` drop-in (`make setup_lid`, part of `make run`): a laptop alone (battery or charger) locks the session and never suspends; docked or with an external monitor it keeps running with the monitors on. `logind.conf` itself is never edited, and logind reloads without a reboot. To change the behavior, edit the `HandleLidSwitch*` values in `drivers/lid_switch.sh` and re-run it. "Docked" only counts once the external display is recognized, so DisplayLink monitors need their driver working first
 - [YubiKey](drivers/yubikey.sh) - YubiKey software: `ykman`, `pcscd`, Yubico Authenticator, GPG/SSH and PAM (`make setup_yubikey`); part of `make run`, not of `setup_all_drivers`
 - [WiFi Adapter](drivers/tplink_wifi_adapter.sh) - TP-Link WiFi adapter driver installation (`make setup_wifi`) — machine-specific: skips when no TP-Link USB adapter is plugged in
+- [DisplayLink Dock](drivers/displaylink.sh) - DisplayLink driver (`displaylink-driver` + `evdi` via DKMS) from the Synaptics APT repository, so monitors on a USB dock light up (`make setup_displaylink`) — machine-specific: skips when no DisplayLink USB device (`17e9:`) is plugged in; warns when Secure Boot requires signing `evdi`
 
-**Quick setup:** Run `make setup_all_drivers` to configure every driver that is safe on any PC (Bluetooth, keyboard, mouse, battery). `make setup_wifi` is not part of it — run it only on the machine that has the adapter.
+**Quick setup:** Run `make setup_all_drivers` to configure every driver that is safe on any PC (Bluetooth, keyboard, mouse, battery). `make setup_wifi` and `make setup_displaylink` are not part of it — run them only on the machine that has the hardware.
 
 ### Storage Management
 
@@ -321,6 +322,7 @@ fails with the `av` version pip resolves today.
    make setup_all_drivers
    # Or individually:
    make setup_wifi    # only on the PC with the TP-Link adapter
+   make setup_displaylink    # only on the PC with a DisplayLink dock
    make setup_bluetooth
    make setup_keyboard
    make setup_mouse
@@ -636,6 +638,7 @@ Run `make help` to see all available commands, or check these common recipes:
 - `make setup_keyboard` - Configure keyboard
 - `make setup_mouse` - Configure mouse
 - `make setup_wifi` - Setup TP-Link WiFi adapter
+- `make setup_displaylink` - Install the DisplayLink driver for USB docks (not part of `setup_all_drivers`)
 - `make setup_yubikey` - Install YubiKey software (ykman, pcscd, Authenticator, GPG/SSH, PAM)
 
 ### Storage Management

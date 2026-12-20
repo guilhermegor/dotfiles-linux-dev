@@ -83,7 +83,7 @@ starship_undo_original:  ## Roll back Starship/Bash setup to the original config
 
 ##@ Hardware Drivers
 
-.PHONY: setup_bluetooth setup_keyboard setup_mouse setup_battery battery_full_charge setup_lid setup_wifi setup_yubikey setup_all_drivers
+.PHONY: setup_bluetooth setup_keyboard setup_mouse setup_battery battery_full_charge setup_lid setup_wifi setup_displaylink setup_yubikey setup_all_drivers
 
 setup_bluetooth:  ## Setup Bluetooth adapter
 	@echo "Setting up Bluetooth adapter..."
@@ -111,6 +111,12 @@ setup_lid:  ## Pin lid close behavior: lock when alone (never suspend), keep run
 setup_wifi:  ## Setup TP-Link USB WiFi adapter driver (only on the PC that has the adapter)
 	@echo "Setting up TP-Link WiFi adapter..."
 	@bash drivers/tplink_wifi_adapter.sh
+
+# Not part of setup_all_drivers: it builds the evdi kernel module through DKMS for
+# DisplayLink docks, so it runs only when asked for on the machine that has one.
+setup_displaylink:  ## Install the DisplayLink driver for USB docks (skips without a DisplayLink device)
+	@echo "Setting up the DisplayLink driver..."
+	@bash drivers/displaylink.sh
 
 setup_yubikey:  ## Install YubiKey software (ykman, pcscd, Authenticator, GPG/SSH, PAM)
 	@echo "Setting up YubiKey software..."
