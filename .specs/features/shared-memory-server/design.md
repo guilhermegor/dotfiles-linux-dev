@@ -207,7 +207,8 @@ on the server PC:
 ## Proposed follow-up issues (NOT filed; owner picks the option first)
 
 1. Provision the Ubuntu Server: claude-mem worker as a systemd unit, bound to
-   loopback, tokens in a root-owned file.
+   loopback, tokens in a root-owned file, and `CLAUDE_MEM_ALLOWED_ORIGINS`
+   listing the Serve MagicDNS host (without it every remote request gets 403).
 2. Tailscale: tag, ACL grant, Serve on one port, and a path allowlist that
    refuses `/api/admin/*`. This blocks any client from connecting: if Serve
    cannot express it, a reverse proxy in front of the worker is required.
