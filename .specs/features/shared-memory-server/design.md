@@ -152,19 +152,29 @@ shows to work. Procedure proposal:
 
 1. Keep Serve off, so no client can reach the new worker yet. End every agent
    session on every machine, so no hook writes during the migration.
-2. On each machine, let its local worker drain its own spool (exact paths to
-   be named by the runbook issue), then stop it; only then set
-   `CLAUDE_MEM_WORKER_URL` there. The source machine goes last.
-3. `.backup` copy plus the index, and scrub it under the data policy below
-   (secrets, `.env` and key content, employer-project sessions) and verify
-   the scrub, before anything leaves the source machine.
-4. Transfer over Tailscale, start the server worker on it, compare row counts
-   and sample searches with the scrubbed copy.
+2. On the SOURCE machine, let its worker drain its own spool, then stop it.
+   On every other machine, stop the worker WITHOUT draining and set
+   `CLAUDE_MEM_WORKER_URL`, so its queued events wait for the server instead
+   of landing in a database that is discarded (spool portability across
+   workers is unverified; if it fails, those events are lost, on purpose).
+   Exact spool paths are named by the runbook issue. Set the URL on the
+   source last.
+3. Take a `.backup` copy of the database only, never touching the original
+   files, and scrub the COPY under the data policy below (secrets, `.env`
+   and key content, employer-project sessions), then verify the scrub. The
+   vector index is never copied: it is rebuilt on the server from the
+   scrubbed database, because an index keeps source text and would bypass
+   the scrub.
+4. Transfer over Tailscale, start the server worker on it, rebuild the index,
+   compare row counts and sample searches with the scrubbed copy.
 5. Turn Serve on.
 
-Rollback if step 4 fails: unset `CLAUDE_MEM_WORKER_URL`, restart the source
-worker on the untouched source data; events queued since step 2 stay in the
-client spools and upload to whichever worker the URL names next.
+Rollback before step 5: unset `CLAUDE_MEM_WORKER_URL`, restart the source
+worker on the untouched source data; queued events upload to whichever
+worker the URL names next. Rollback after step 5: the same, and every
+observation captured on the server since then is lost, since databases
+cannot be merged. Run the gates that need real use (2, 4, 11) on a trial
+period the owner accepts losing.
 
 Keep the source data until step 4 passes. This assumes ONE source database:
 databases cannot be merged, so local history on any other client is dropped
@@ -259,6 +269,15 @@ reads it, so the policy is about what enters, not only how long it stays.
 - Backup retention (`sqlite3 .backup`, keep last N) schedule; claude-mem also
   ships its own `backup` snapshots under `~/.claude-mem/backups/auto`.
 - Behavior with two machines capturing concurrently into one worker.
+- Whether client-side redaction (follow-up 9, gate 10) is possible without
+  patching claude-mem: it needs a pre-spool filter hook, which was not found.
+  If none exists, gate 10 means a maintained patch, in tension with version
+  pinning. This decides whether B is feasible at all.
+- Whether `CLAUDE_MEM_WORKER_HOST` is read when `CLAUDE_MEM_WORKER_URL` is
+  set, and whether Serve keeps the client's `Host`/`Origin` when it proxies
+  to loopback; both decide between silent 401/403 and a working setup.
+- Whether a full server disk still lets client hooks exit 0, and the
+  observer provider's own retention terms for content from every machine.
 
 ## Proposed follow-up issues (NOT filed; owner picks the option first)
 
@@ -289,8 +308,9 @@ reads it, so the policy is about what enters, not only how long it stays.
    it that way. Codex and Kimi also need the claude-mem plugin files and a
    JS runtime on each client, installed by an `install_*` function, not
    only config.
-4. Backup job on the server (`sqlite3 .backup` plus the vector index or a
-   tested rebuild, keep last N, outside git) copied to a second device off
+4. Backup job on the server (`sqlite3 .backup` of the live WAL database; the
+   index is rebuilt on restore rather than snapshotted separately, so the
+   two cannot drift; keep last N, outside git) copied to a second device off
    the server, protected like the database, plus a restore test.
 5. Data migration runbook from the existing database (Q4 procedure).
 6. Fallback and health check: client behavior and a `make` target reporting
