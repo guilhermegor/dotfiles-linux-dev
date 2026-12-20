@@ -17,7 +17,7 @@ setup() {
     # sudo runs the command as the test user; systemctl only records its call.
     printf '#!/bin/bash\nexec "$@"\n' > "$TMP/bin/sudo"
     printf '#!/bin/bash\necho "systemctl $*" >> "$STUB_LOG"\n' > "$TMP/bin/systemctl"
-    printf '#!/bin/bash\necho "gsettings $*" >> "$STUB_LOG"\n' > "$TMP/bin/gsettings"
+    printf '#!/bin/bash\necho "gsettings $*" >> "$STUB_LOG"\n[ "$1" = get ] && echo "'"'"'nothing'"'"'"\nexit 0\n' > "$TMP/bin/gsettings"
     chmod +x "$TMP/bin/gsettings" "$TMP/bin/sudo" "$TMP/bin/systemctl"
     export PATH="$TMP/bin:$PATH"
 }
@@ -91,6 +91,15 @@ teardown() {
     [ "$status" -eq 0 ]
     grep -qx 'gsettings set org.gnome.settings-daemon.plugins.power lid-close-ac-action nothing' "$STUB_LOG"
     grep -qx 'gsettings set org.gnome.settings-daemon.plugins.power lid-close-battery-action nothing' "$STUB_LOG"
+}
+
+@test "a GNOME pin that does not read back warns instead of claiming success" {
+    printf '#!/bin/bash\n[ "$1" = get ] && echo "'"'"'suspend'"'"'"\nexit 0\n' > "$TMP/bin/gsettings"
+
+    run bash "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Could not set GNOME"* ]]
 }
 
 @test "a machine without a lid switch is a no-op" {

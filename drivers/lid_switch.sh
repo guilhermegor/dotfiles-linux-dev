@@ -73,7 +73,9 @@ pin_gnome_lid_actions() {
     local key
     command -v gsettings > /dev/null || return 0
     for key in lid-close-ac-action lid-close-battery-action; do
-        if gsettings set org.gnome.settings-daemon.plugins.power "$key" nothing 2> /dev/null; then
+        # Read back: without a session bus gsettings "succeeds" on a throwaway backend.
+        gsettings set org.gnome.settings-daemon.plugins.power "$key" nothing 2> /dev/null || true
+        if [ "$(gsettings get org.gnome.settings-daemon.plugins.power "$key" 2> /dev/null)" = "'nothing'" ]; then
             print_status "success" "GNOME $key = nothing"
         else
             print_status "warning" "Could not set GNOME $key (no session bus?)"
