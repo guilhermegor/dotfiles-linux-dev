@@ -158,7 +158,8 @@ with_home() {
     grep -qxF 'include "%L"' "$TMP/home/.XCompose"
     grep -qxF '<dead_acute> <c> : "ç" ccedilla' "$TMP/home/.XCompose"
     grep -qxF '<dead_acute> <C> : "Ç" Ccedilla' "$TMP/home/.XCompose"
-    ! grep -q '<apostrophe>' "$TMP/home/.XCompose"
+    run grep -q '<apostrophe>' "$TMP/home/.XCompose"
+    [ "$status" -ne 0 ]
 }
 
 @test "configure_xcompose is idempotent" {
