@@ -237,8 +237,12 @@ verify_configuration() {
         print_status "warning" "XCompose file cedilla sequences not found (GTK4 terminals type ć)"
     fi
 
-    if [ -n "${XCOMPOSEFILE:-}" ] || [ -e "$HOME/.config/gtk-4.0/Compose" ]; then
-        print_status "warning" "XCOMPOSEFILE or ~/.config/gtk-4.0/Compose is set and shadows ~/.XCompose"
+    local gtk4_compose="${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/Compose"
+    if [ -n "${XCOMPOSEFILE:-}" ] && [ "$XCOMPOSEFILE" != "$HOME/.XCompose" ]; then
+        print_status "warning" "XCOMPOSEFILE=$XCOMPOSEFILE shadows ~/.XCompose"
+    fi
+    if [ -e "$gtk4_compose" ]; then
+        print_status "warning" "$gtk4_compose shadows ~/.XCompose"
     fi
 }
 
