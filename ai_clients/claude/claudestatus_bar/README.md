@@ -16,7 +16,7 @@ countdowns, renewal, data age) and two buttons. `model.mjs` shapes the data.
   rejects an empty name, a `/` or an existing account, then runs `claudestatus add <name>` (the
   browser login opens).
 - Prerequisites: `claudestatus` installed and patched (`ai_clients/claude/lib/patch_claudestatus.sh`),
-  `node`, GNOME Shell 46-48. Press **Refresh usage** once, because there is no snapshot
+  `node`, GNOME Shell 46-49. Press **Refresh usage** once, because there is no snapshot
   before that.
 - Finding node (#1238): the GNOME Shell session PATH does not include nvm, so
   `gnome-extension/node_resolve.js` tries, in order, `node` on PATH, the nvm default alias
