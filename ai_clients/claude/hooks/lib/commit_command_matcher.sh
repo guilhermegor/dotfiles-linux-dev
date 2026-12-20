@@ -2179,8 +2179,8 @@ commit_expand_script() {
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     # `ca''se`, `\case`, `es''ac`: the tokenizer drops the quotes, so whether the word is the keyword is
     # unreadable. Seen anywhere in the text, the directory stays unknown for the whole command.
-    local _q="['\"\\]" _qr
-    _qr="c${_q}+a${_q}*s${_q}*e|ca${_q}+s${_q}*e|cas${_q}+e|e${_q}+s${_q}*a${_q}*c|es${_q}+a${_q}*c|esa${_q}+c|${_q}+esac|${_q}+case|case(''|\"\"|\\\\)|esac(''|\"\"|\\\\)"
+    local _q="['\"\\$]" _qr   # `$''` and `$""` quote like `''`
+    _qr="c${_q}+a${_q}*s${_q}*e|ca${_q}+s${_q}*e|cas${_q}+e|e${_q}+s${_q}*a${_q}*c|es${_q}+a${_q}*c|esa${_q}+c|${_q}+esac|${_q}+case|case(''|\"\"|\\\\|\\$'|\\$\")|esac(''|\"\"|\\\\|\\$'|\\$\")"
     [[ "$1" =~ $_qr ]] && { _XCASEBAD=1 _XDIR_OK=0; }
     # _glob_all DIR PATTERN: every name PATTERN may expand to in DIR, NUL-separated (at most 257: the
     # caller refuses above 256). The union of a case-insensitive and a case-sensitive pass, dotfiles

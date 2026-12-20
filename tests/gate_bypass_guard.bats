@@ -1853,6 +1853,9 @@ alt_dir_tree() {
     assert_refused "(cd sub; case'' x in y); bash evil.sh"
     assert_refused '(cd sub; case"" x in y); bash evil.sh'
     assert_refused "(cd sub; esac''); bash evil.sh"
+    assert_refused "(cd sub; case\$'' x in y); bash evil.sh"
+    assert_refused '(cd sub; case$"" x in y); bash evil.sh'
+    assert_refused "(cd sub; ca\$''se x in y); bash evil.sh"
 }
 
 @test "#1296: the scripts one call reads are capped at 36 KiB in total, nested calls included" {
