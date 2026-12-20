@@ -1914,6 +1914,7 @@ _expand_strip_prefix() {
             # `b=$(cmd` is a substitution, not a prefix, and `a-b=c` is no assignment: bash runs it as the command
             [A-Za-z_]*=*) [[ "$a" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break; [[ "$a" == *['$`(']* ]] && break ;;
             nohup) ;;
+            rtk) [[ "${w[j]:-}" == proxy ]] && j=$((j + 1)) ;;   # `rtk [proxy] ./bin/g?t` runs the glob's match (#1327)
             command | builtin)
                 while [[ "${w[j]:-}" == -p || "${w[j]:-}" == -- ]]; do j=$((j + 1)); done
                 [[ "${w[j]:-}" == -v || "${w[j]:-}" == -V ]] && break ;;
@@ -2242,7 +2243,8 @@ commit_expand_script() {
         if [[ "$b" == *'['*']'* ]]; then _expand_unresolved; return 0; fi
         b="${b,,}"   # an inherited nocaseglob can match the name in another case
         # shellcheck disable=SC2053 # the word is the pattern, on purpose
-        [[ bash == $b || sh == $b ]] || return 0
+        # any other glob command word may name git or a wrapper: the expansion is not modelled (#1327)
+        [[ bash == $b || sh == $b ]] || { _expand_unresolved; return 0; }
         if [[ "$1" != /* ]]; then
             # a cd that may not have run leaves a second directory to resolve in: unresolved
             ((_XDIR_OK && !_XALT_OK)) || { _expand_unresolved; return 0; }
@@ -2453,7 +2455,9 @@ commit_expand_script() {
             _expand_unresolved
             return 0
         fi
-        [[ "$first" == *[*?[]* ]] && _expand_interp_glob "$first"
+        [[ "$first" == *[*?[]* && "$first" != '[' && "$first" != '[[' ]] && _expand_interp_glob "$first"
+        # an extglob command word (`@(g)it`) is the same unmodelled expansion (#1327)
+        [[ "$first" =~ [@!+]\( ]] && { _expand_unresolved; return 0; }
         if [[ "${first##*/}" == "bash" || "${first##*/}" == "sh" ]]; then
             shape=shell interp="${first##*/}"
             for w in "${_CMD_WORDS[@]:1}"; do
@@ -2481,6 +2485,8 @@ commit_expand_script() {
         # the word may be a glob, a brace expansion or a quoted glob: read every file it may stand for
         local -a cands cmodes
         local ci interp0="$interp" p
+        # an extglob script name (`bash @(evil).sh`) is not expanded here: refuse it (#1327)
+        if ((!cmode)) && [[ "$file" =~ [@?*+!]\( ]]; then _expand_unresolved; return 0; fi
         _expand_candidates "$file" "$literal"
         cands=("${_XCANDS[@]}") cmodes=("${_XCNG[@]}")
         for ((ci = 0; ci < ${#cands[@]}; ci++)); do

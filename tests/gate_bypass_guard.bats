@@ -1500,7 +1500,7 @@ alt_dir_tree() {
     assert_refused '/bin/ba?h evil.sh'
     assert_refused '/b*/bash evil.sh'
     assert_allowed '/bin/ba?h ok.sh'
-    assert_allowed '/bin/ls*'
+    assert_refused '/bin/ls*'   # #1327: any glob command word is unmodelled
 }
 
 @test "#1205: a case pattern paren does not close the subshell around it" {
@@ -1737,7 +1737,7 @@ alt_dir_tree() {
     assert_refused './bin/*sh evil.sh'
     assert_refused './bin/ba?h evil.sh'
     assert_refused 'b?sh evil.sh'
-    assert_allowed './bin/ls* ok.sh'
+    assert_refused './bin/ls* ok.sh'   # #1327: any glob command word is unmodelled
 }
 
 @test "#1199: a big direct non-.sh file is refused, a real binary or a spoofed ELF header notwithstanding" {
@@ -1777,7 +1777,7 @@ alt_dir_tree() {
 @test "#1296: an interpreter glob with no match is unresolved" {
     evil_script_tree
     assert_refused './nodir/ba?h ok.sh'
-    assert_allowed './nodir/ls* ok.sh'
+    assert_refused './nodir/ls* ok.sh'   # #1327: any glob command word is unmodelled
 }
 
 @test "#1296: a glob match named with a dollar sign or backtick is still read" {
@@ -1934,5 +1934,39 @@ alt_dir_tree() {
     evil_script_tree
     assert_refused 'shopt -s nocaseglob; /bin/BAS? evil.sh'
     assert_refused '/bin/BAS? evil.sh'
-    assert_allowed '/bin/ls* ok.sh'
+    assert_refused '/bin/ls* ok.sh'   # #1327: any glob command word is unmodelled
+}
+
+# --- #1327: a glob command word, an extglob command word or script name ------------------------
+
+@test "#1327: a glob command word naming git is refused" {
+    mkdir bin && ln -s "$(command -v git)" bin/git
+    assert_refused './bin/g?t commit --no-verify -m x'
+    assert_refused './bin/[g]it commit --no-verify -m x'
+    assert_refused '/usr/bin/gi* commit --no-verify -m x'
+    assert_refused 'FOO=1 ./bin/g?t commit --no-verify -m x'
+    assert_refused 'sudo ./bin/g?t commit --no-verify -m x'
+    assert_refused 'rtk ./bin/g?t commit --no-verify -m x'
+    assert_refused 'echo hi | ./bin/g?t commit --no-verify -m x'
+}
+
+@test "#1327: a glob command word naming a wrapper is refused" {
+    assert_refused '/usr/bin/en? bash evil.sh'
+}
+
+@test "#1327: an extglob script argument or command word is refused" {
+    assert_refused 'bash @(evil).sh'
+    assert_refused 'bash ?(evil).sh'
+    assert_refused 'bash +(evil).sh'
+    assert_refused './bin/@(g)it commit --no-verify -m x'
+}
+
+@test "#1327: globs in ordinary arguments and [ / [[ command words stay allowed" {
+    assert_allowed 'ls *.sh'
+    assert_allowed 'git add *.md'
+    assert_allowed 'rm -f /tmp/x*'
+    assert_allowed '[ -f a ] && echo hi'
+    assert_allowed '[[ -f a ]] && echo hi'
+    assert_allowed 'bash -c "echo $((2*(3)))"'
+    assert_allowed 'rtk git status'
 }
