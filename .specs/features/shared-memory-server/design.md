@@ -1,7 +1,8 @@
 # Shared memory server for all machines and harnesses
 
 Issue: dotfiles-linux-dev#1308 (research; no implementation here).
-Status: DRAFT 2 - all five questions answered; server-PC items listed below.
+Status: DRAFT 3 - five questions answered from docs and local measurements;
+end-to-end remote use is unverified (server-PC items listed below).
 
 ## Problem
 
@@ -32,7 +33,8 @@ cost against this.
 
 ## Q1. Can claude-mem's worker run on one host and serve remote clients?
 
-Yes, for the legacy SQLite worker, by design since the remote-worker-capture
+Supported by the documentation for the legacy SQLite worker (end-to-end
+unverified here), by design since the remote-worker-capture
 feature.
 
 - Source `docs/remote-worker-capture.md`: the shared worker "owns the database,
@@ -148,15 +150,21 @@ spool (Q1), and neither was copied or tested. The runbook must drain the spool
 before the copy, and copy or rebuild the index, whichever a test on real data
 shows to work. Procedure proposal:
 
-1. Keep Serve off, so no client can reach the new worker yet.
-2. Set `CLAUDE_MEM_WORKER_URL` on every client and stop the local worker on
-   every client except the source machine (a running worker keeps writing;
-   the URL only prevents new starts). New events now wait in client spools.
-3. On the source, with its worker still running, wait until its spool is
-   empty, then stop that worker.
-4. `.backup` copy plus the index, transfer over Tailscale, start the server
-   worker on it, compare row counts and sample searches with the source.
-5. Turn Serve on; the client spools upload.
+1. Keep Serve off, so no client can reach the new worker yet. End every agent
+   session on every machine, so no hook writes during the migration.
+2. On each machine, let its local worker drain its own spool (exact paths to
+   be named by the runbook issue), then stop it; only then set
+   `CLAUDE_MEM_WORKER_URL` there. The source machine goes last.
+3. `.backup` copy plus the index, and scrub it under the data policy below
+   (secrets, `.env` and key content, employer-project sessions) and verify
+   the scrub, before anything leaves the source machine.
+4. Transfer over Tailscale, start the server worker on it, compare row counts
+   and sample searches with the scrubbed copy.
+5. Turn Serve on.
+
+Rollback if step 4 fails: unset `CLAUDE_MEM_WORKER_URL`, restart the source
+worker on the untouched source data; events queued since step 2 stay in the
+client spools and upload to whichever worker the URL names next.
 
 Keep the source data until step 4 passes. This assumes ONE source database:
 databases cannot be merged, so local history on any other client is dropped
@@ -199,8 +207,9 @@ C. claude-mem Server beta (Postgres + Valkey).
 D. A different MCP memory server (table in Q2).
 
 Provisional recommendation: B, on top of A. A is not switched on by a failure:
-the text layer is always loaded, so when the server is down only history search
-is missing. C and D rejected for now (reasons above). Final choice belongs to
+the text layer is always loaded, so when the server is down history search is
+lost, new captures wait in the client spool, and session start may be slower
+(gate 11); nothing else is missing. C and D rejected for now (reasons above). Final choice belongs to
 the owner.
 
 Go / no-go: B is a candidate, not a decision. Stay on A unless all of these pass
@@ -221,7 +230,9 @@ on the server PC:
    local process on the server needs it (seen unauthenticated only when the
    token was set through the ineffective environment variable);
 9. a restored backup (database and index) returns the same searches;
-10. the data policy below is enforced and tested before the first real capture.
+10. the data policy below is enforced and tested before ANY real data reaches
+    the server, migrated or captured;
+11. with the server down, session-start latency on a client stays acceptable.
 
 ### Data policy (owner decision, 2026-12-20)
 
@@ -264,8 +275,10 @@ reads it, so the policy is about what enters, not only how long it stays.
    refuses `/api/admin/*` and states whether `/api/health` is exposed. No
    client connects until this is done; if Serve cannot express it, a reverse
    proxy in front of the worker is required.
-3. `make ai_clients`: deploy client settings (`CLAUDE_MEM_WORKER_URL`, remote
-   host opt-in, `CLAUDE_MEM_API_TIMEOUT_MS`) and Codex/Kimi MCP entries. The
+3. `make ai_clients`: deploy client settings (`CLAUDE_MEM_WORKER_URL`,
+   `CLAUDE_MEM_WORKER_HOST` and `CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST` set to
+   the same server host so the token is sent, `CLAUDE_MEM_API_TIMEOUT_MS`)
+   and Codex/Kimi MCP entries. The
    client also needs the server's `CLAUDE_MEM_LOCAL_API_TOKEN` (file-only, Q1)
    and the ingest token, or every protected request gets 401. Tokens are
    secrets: never in git or ai-clients-state; the owner copies them per
@@ -277,7 +290,8 @@ reads it, so the policy is about what enters, not only how long it stays.
    JS runtime on each client, installed by an `install_*` function, not
    only config.
 4. Backup job on the server (`sqlite3 .backup` plus the vector index or a
-   tested rebuild, keep last N, outside git) and a restore test.
+   tested rebuild, keep last N, outside git) copied to a second device off
+   the server, protected like the database, plus a restore test.
 5. Data migration runbook from the existing database (Q4 procedure).
 6. Fallback and health check: client behavior and a `make` target reporting
    server reachability.
@@ -285,3 +299,7 @@ reads it, so the policy is about what enters, not only how long it stays.
    whether ingest tokens can be issued per client.
 8. Version pinning: same claude-mem version on server and clients, and the
    order for upgrades.
+9. Data policy enforcement: redact credentials and drop `.env`/key content and
+   employer-project sessions on the CLIENT, before the spool write, so raw
+   secrets never cross the network; the 80% disk warning; export-then-delete.
+   Gate 10 depends on this issue.
