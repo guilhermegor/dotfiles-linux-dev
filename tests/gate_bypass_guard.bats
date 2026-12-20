@@ -1867,6 +1867,19 @@ alt_dir_tree() {
     assert_allowed 'bash p1.sh'
 }
 
+@test "#1296: arguments of a nested call are not charged against the script cap" {
+    evil_script_tree
+    yes 'echo hello hello hello hello hello hello' | head -c 18000 > p1.sh
+    cp p1.sh p2.sh
+    assert_allowed "cd .; echo \$(bash p1.sh $(head -c 4000 /dev/zero | tr '\0' a)) \$(bash p2.sh)"
+}
+
+@test "#1296: a shell script whose extension differs in case is read" {
+    printf '%s\n' 'git commit --no-verify -m x' > DEPLOY.SH
+    assert_refused 'bash DEPLOY.SH'
+    assert_refused 'bash DEPLOY.S?'
+}
+
 @test "#1296: a huge script behind a glob is refused in bounded time, never scanned" {
     evil_script_tree
     local i t0=$SECONDS

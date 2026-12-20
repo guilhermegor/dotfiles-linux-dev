@@ -2030,7 +2030,7 @@ _expand_substitution() {
     for body in ${bodies[@]+"${bodies[@]}"}; do
         inner="$(_CCM_BYTES="$_XBYTES" commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1 "$_XPHYS" "$_XCDFUNCS")"
         _EXPANDED+="${inner#"$body"}"
-        _XBYTES=$((_XBYTES + ${#inner}))   # the nested call's text counts against the same cap
+        _XBYTES=$((_XBYTES + ${#inner} - ${#body}))   # only the script text the nested call appended counts
     done
 }
 
@@ -2492,7 +2492,7 @@ commit_expand_script() {
             fi
             _expand_glob "$file" "${cmodes[ci]}"
             for file in "${_XGLOBS[@]}"; do
-                if [[ "$shape" == shell ]] && ((!procsub)) && [[ "$file" != *.sh ]]; then
+                if [[ "$shape" == shell ]] && ((!procsub)) && [[ "${file,,}" != *.sh ]]; then
                     # a glob that may name a `.sh` in a directory the guard cannot determine is unreadable
                     [[ "$_XPAT" == *[*?[]* && "$_XPAT" != /* ]] && ((!_XDIR_OK && !cmode)) && _expand_unresolved
                     [[ "$_XPAT" == *[*?[]* ]] && _expand_alt_append "$file" '' shell
