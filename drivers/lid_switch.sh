@@ -9,9 +9,8 @@
 #
 # logind decides per lid close, in this order: docked (a dock, or more than one
 # display connected) -> HandleLidSwitchDocked; else on mains power ->
-# HandleLidSwitchExternalPower; else HandleLidSwitch. ExternalPower is ignored
-# unless set explicitly, so all three keys are written even where one equals
-# today's default. While an external monitor is attached gnome-settings-daemon
+# HandleLidSwitchExternalPower; else HandleLidSwitch. ExternalPower falls back
+# to HandleLidSwitch when unset; all three keys are written explicitly anyway. While an external monitor is attached gnome-settings-daemon
 # also holds a "handle-lid-switch" inhibitor, which keeps logind out of it.
 #
 # Only a drop-in under /etc/systemd/logind.conf.d/ is written; /etc/systemd/
@@ -68,6 +67,20 @@ write_dropin() {
     run_root chmod 0644 "$DROPIN_FILE"
 }
 
+# gnome-settings-daemon can take its own handle-lid-switch inhibitor and then
+# suspends per these keys regardless of logind (default: suspend), so pin them.
+pin_gnome_lid_actions() {
+    local key
+    command -v gsettings > /dev/null || return 0
+    for key in lid-close-ac-action lid-close-battery-action; do
+        if gsettings set org.gnome.settings-daemon.plugins.power "$key" nothing 2> /dev/null; then
+            print_status "success" "GNOME $key = nothing"
+        else
+            print_status "warning" "Could not set GNOME $key (no session bus?)"
+        fi
+    done
+}
+
 main() {
     print_status "section" "LAPTOP LID BEHAVIOR"
 
@@ -86,6 +99,8 @@ main() {
         fi
         reload_logind
     fi
+
+    pin_gnome_lid_actions
 
     print_status "config" "alone, on battery: lock (never suspend)"
     print_status "config" "alone, on charger: lock (never suspend)"

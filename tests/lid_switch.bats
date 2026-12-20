@@ -17,7 +17,8 @@ setup() {
     # sudo runs the command as the test user; systemctl only records its call.
     printf '#!/bin/bash\nexec "$@"\n' > "$TMP/bin/sudo"
     printf '#!/bin/bash\necho "systemctl $*" >> "$STUB_LOG"\n' > "$TMP/bin/systemctl"
-    chmod +x "$TMP/bin/sudo" "$TMP/bin/systemctl"
+    printf '#!/bin/bash\necho "gsettings $*" >> "$STUB_LOG"\n' > "$TMP/bin/gsettings"
+    chmod +x "$TMP/bin/gsettings" "$TMP/bin/sudo" "$TMP/bin/systemctl"
     export PATH="$TMP/bin:$PATH"
 }
 
@@ -58,8 +59,10 @@ teardown() {
     [ "$status" -eq 0 ]
     [[ "$output" == *"already pinned"* ]]
     [ "$(cat "$LOGIND_DROPIN_DIR/50-lid-switch.conf")" = "$before" ]
-    [ ! -s "$STUB_LOG" ]
-    [ "$(ls "$LOGIND_DROPIN_DIR" | wc -l)" -eq 1 ]
+    run grep -c systemctl "$STUB_LOG"
+    [ "$output" = "0" ]
+    local files=("$LOGIND_DROPIN_DIR"/*)
+    [ "${#files[@]}" -eq 1 ]
 }
 
 @test "a drifted drop-in is backed up and restored" {
@@ -80,6 +83,14 @@ teardown() {
 
     [ "$status" -eq 0 ]
     [[ "$output" == *"next boot"* ]]
+}
+
+@test "pins GNOME lid-close actions to nothing so gsd cannot suspend" {
+    run bash "$SCRIPT"
+
+    [ "$status" -eq 0 ]
+    grep -qx 'gsettings set org.gnome.settings-daemon.plugins.power lid-close-ac-action nothing' "$STUB_LOG"
+    grep -qx 'gsettings set org.gnome.settings-daemon.plugins.power lid-close-battery-action nothing' "$STUB_LOG"
 }
 
 @test "a machine without a lid switch is a no-op" {
