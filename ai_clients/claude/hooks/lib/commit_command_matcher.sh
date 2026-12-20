@@ -1858,6 +1858,7 @@ _expand_cd() {
         _XPEND_DEST="$dest"
     fi
     _XDIR="$dest" _XDIR_OK=1
+    if ((_XCASEBAD)); then _XDIR_OK=0; fi
 }
 
 # _expand_end_chain
@@ -1903,7 +1904,7 @@ _expand_wrapped_cd() {
 _expand_strip_prefix() {
     local -a w=("${_CMD_WORDS[@]}")
     local i=0 n=${#w[@]} a j c k split
-    _XSTRIP=0 _XCOND=0 _XWORDS_TEXT="${_CMD_WORDS[*]}"
+    _XSTRIP=0 _XPFX=0 _XCOND=0 _XWORDS_TEXT="${_CMD_WORDS[*]}"
     while ((i < n)); do
         a="${w[i]}"
         j=$((i + 1))
@@ -1966,6 +1967,8 @@ _expand_strip_prefix() {
         i=$j
         # these always run the next word in this shell (`{ cd d; }`, `! cd d`, `X=1 cd d`): nothing unknown
         case "$a" in if | while | until | '{' | '!' | time | [A-Za-z_]*=*) ;; *) _XSTRIP=1 ;; esac
+        # only a keyword (not a command or assignment prefix) leaves the next `case` a reserved word
+        case "$a" in then | else | elif | do | if | while | until | '{' | '!') ;; *) _XPFX=1 ;; esac
     done
     if ((_XCHDIR)); then _XDIR_OK=0; fi   # `env -C DIR` / `sudo -D DIR` run the command elsewhere: unknown
     ((i > n)) && i=$n
@@ -2170,9 +2173,14 @@ commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
     _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
-    _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES="${_CCM_BYTES:-0}" _XCAP=65536 _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
+    _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES="$([[ "${_CCM_BYTES:-}" =~ ^[0-9]+$ ]] && echo "$_CCM_BYTES" || echo 0)" _XCAP=36864 _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
     _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
+    # `ca''se`, `\case`, `es''ac`: the tokenizer drops the quotes, so whether the word is the keyword is
+    # unreadable. Seen anywhere in the text, the directory stays unknown for the whole command.
+    local _q="['\"\\]" _qr
+    _qr="c${_q}+a${_q}*s${_q}*e|ca${_q}+s${_q}*e|cas${_q}+e|e${_q}+s${_q}*a${_q}*c|es${_q}+a${_q}*c|esa${_q}+c|${_q}+esac|${_q}+case"
+    [[ "$1" =~ $_qr ]] && { _XCASEBAD=1 _XDIR_OK=0; }
     # _glob_all DIR PATTERN: every name PATTERN may expand to in DIR, NUL-separated (at most 257: the
     # caller refuses above 256). The union of a case-insensitive and a case-sensitive pass, dotfiles
     # included: nocaseglob folds both ends of a range (`[A-z]` loses `_`), so neither pass alone is a
@@ -2229,6 +2237,8 @@ commit_expand_script() {
         local b="${1##*/}" dir=.
         # a glob option the command set itself is not modelled: the match is unknown
         if ((_XGLOBOPT)); then _expand_unresolved; return 0; fi
+        # a bracket expression (`[!B]`, `[Z-b]`) can match what the lowercase pre-filter below drops
+        if [[ "$b" == *'['*']'* ]]; then _expand_unresolved; return 0; fi
         b="${b,,}"   # an inherited nocaseglob can match the name in another case
         # shellcheck disable=SC2053 # the word is the pattern, on purpose
         [[ bash == $b || sh == $b ]] || return 0
@@ -2309,9 +2319,9 @@ commit_expand_script() {
         _expand_budget "$alt" || return 0
         _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
     }
-    # _expand_budget PATH: charge PATH to the text cap (64 KiB in total, carried into nested calls) and
-    # refuse a line over 8 KiB. The guards scan the text in quadratic time (20 KB 8 s, 63 KB 103 s, so
-    # a hook with no timeout stays under its 600 s default): past either limit the script is unresolved.
+    # _expand_budget PATH: charge PATH to the text cap (36 KiB in total, carried into nested calls) and
+    # refuse a line over 8 KiB. The guards scan the text in quadratic time (20 KB 8 s, 36 KB ~35 s, so
+    # the worst case stays near 35 s): past either limit the script is unresolved.
     _expand_budget() {
         _XBYTES=$((_XBYTES + $(wc -c < "$1")))
         # the tokenizer reads the text without NULs and with backslash continuations joined: so does this
@@ -2369,7 +2379,9 @@ commit_expand_script() {
         _expand_strip_prefix
         first="${_CMD_WORDS[0]:-}"
         # only an unquoted `case WORD in` opens a case: a lone or quoted `case` is a plain command
-        if [[ "$first" == case ]] && ((_XSTRIP || !(${_CMD_QLEAD[0]:-0} & 1))); then
+        if [[ "$first" == case ]] && ((_XPFX)); then
+            _XCASEBAD=1 _XDIR_OK=0 _XDIR_CD=1   # `command case`: no reserved word, nothing the guard reads
+        elif [[ "$first" == case ]] && ((_XSTRIP || !(${_CMD_QLEAD[0]:-0} & 1))); then
             # `case a in esac` closes itself: its esac is in these words, so nothing is left open
             ((!_XSTRIP && !(${_CMD_QLEAD[3]:-0} & 11) && !(${_CMD_QLEAD[2]:-0} & 11))) && [[ "${_CMD_WORDS[2]:-}" == in \
                 && "${_CMD_WORDS[3]:-}" == "esac" ]] || _XCASE+=("${#_XFR_DIR[@]}")

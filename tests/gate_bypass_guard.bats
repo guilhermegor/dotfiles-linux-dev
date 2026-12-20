@@ -1799,10 +1799,35 @@ alt_dir_tree() {
 @test "#1296: the total bytes a glob reads is capped" {
     evil_script_tree
     local i
-    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34; do
-        { echo 'echo hi'; head -c 250000 /dev/zero | tr '\0' '#'; echo; } > "big$i.sh"
+    for i in 1 2 3 4; do
+        yes 'echo hello hello hello hello hello hello' | head -c 20000 > "acc$i.sh"
     done
-    assert_refused 'bash big*.sh'
+    assert_refused 'bash acc?.sh'
+    assert_allowed 'bash acc1.sh'
+}
+
+@test "#1296: a bracket glob in the interpreter word is unresolved" {
+    evil_script_tree
+    assert_refused '/bin/[!B]ash evil.sh'
+    assert_refused '/bin/[^B]ash evil.sh'
+    assert_refused '/bin/[Z-b]ash evil.sh'
+}
+
+@test "#1304: mid-word quoting of case or esac leaves the directory unknown" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused "(cd sub; ca''se x in y); bash evil.sh"
+    assert_refused '(cd sub; \case x in y); bash evil.sh'
+    assert_refused "(cd sub; case a in es''ac); bash evil.sh"
+    assert_refused '(cd sub; case a in \esac); bash evil.sh'
+}
+
+@test "#1304: a case behind a prefix word fails closed, a later absolute cd does not undo it" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused '(cd sub; command case x in y); bash evil.sh'
+    assert_refused $'case a\nin b) cd /tmp;; esac; bash evil.sh'
+    assert_allowed 'if true; then case y in b) true;; esac; fi; bash ok.sh'
 }
 
 @test "#1304: a one-line case a in esac leaves no case frame open" {
@@ -1812,13 +1837,23 @@ alt_dir_tree() {
     assert_allowed '(cd sub; case a in esac; bash ok.sh)'
 }
 
-@test "#1296: the scripts one call reads are capped at 64 KiB in total, nested calls included" {
+@test "#1296: the scripts one call reads are capped at 36 KiB in total, nested calls included" {
     evil_script_tree
-    yes 'echo hello hello hello hello hello hello' | head -c 40000 > p1.sh
+    yes 'echo hello hello hello hello hello hello' | head -c 20000 > p1.sh
     cp p1.sh p2.sh
     assert_refused 'bash p?.sh'
     assert_refused 'b=$(bash p?.sh)'
     assert_allowed 'bash p1.sh'
+}
+
+@test "#1296: a huge script behind a glob is refused in bounded time, never scanned" {
+    evil_script_tree
+    local i t0=$SECONDS
+    for i in 1 2 3 4 5 6 7 8; do
+        yes 'echo hello hello hello hello hello hello' | head -c 250000 > "huge$i.sh"
+    done
+    assert_refused 'bash huge*.sh'
+    ((SECONDS - t0 < 30))
 }
 
 @test "#1296: a script with a line over 8 KiB is unresolved, the guards scan one line quadratically" {
@@ -1846,7 +1881,7 @@ alt_dir_tree() {
 
 @test "#1296: nested substitutions share one text cap" {
     evil_script_tree
-    yes 'echo hello hello hello hello hello hello' | head -c 40000 > p1.sh
+    yes 'echo hello hello hello hello hello hello' | head -c 20000 > p1.sh
     cp p1.sh p2.sh
     assert_refused 'cd .; echo $(bash p1.sh) $(bash p2.sh)'
     assert_allowed 'cd .; echo $(bash p1.sh)'
