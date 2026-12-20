@@ -22,12 +22,15 @@
 # them. `ubuntu_workspace` stays last on purpose: it places .desktop entries
 # for apps the installs above provide (distro_config/ubuntu_workspace.sh
 # find_desktop_file), so moving it earlier means placing against a smaller
-# app set. `git_aliases`, `git_hooks` and `setup_battery` (#1316) are the same
-# kind of fast local target, so they sit right after `set_shortcuts`.
+# app set. `git_aliases` and `setup_battery` (#1316) are the same kind of fast
+# local target, so they sit right after `set_shortcuts`. `git_hooks` is not:
+# it needs gitlint, which it installs through pipx, and pipx comes from
+# `install_coding` — so it runs right after that target.
 # `setup_yubikey` runs just before `ubuntu_workspace` so Yubico Authenticator
 # exists when the app folders are placed; the chain exports RUN_CHAIN_ACTIVE so
-# it skips its own offer to run `ubuntu_workspace`. Every other target's position is unchanged — each was verified
-# against the code it depends on (see PR #298 description), not assumed.
+# it skips its own offer to run `ubuntu_workspace`. Every other target's
+# position is unchanged — each was verified against the code it depends on
+# (see PR #298 description), not assumed.
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     set -euo pipefail
@@ -63,11 +66,11 @@ if [ -z "${RUN_CHAIN_TARGETS+set}" ]; then
         bash_profile
         set_shortcuts
         git_aliases
-        git_hooks
         setup_battery
         install_programs
         install_espanso_packages
         install_coding
+        git_hooks
         ai_clients
         starship_setup
         vscode_setup

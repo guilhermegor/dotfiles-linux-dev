@@ -182,11 +182,11 @@ descriptions, and a bats test keeps this list in sync):
 4. `bash_profile`
 5. `set_shortcuts`
 6. `git_aliases`
-7. `git_hooks`
-8. `setup_battery`
-9. `install_programs`
-10. `install_espanso_packages`
-11. `install_coding`
+7. `setup_battery`
+8. `install_programs`
+9. `install_espanso_packages`
+10. `install_coding`
+11. `git_hooks`
 12. `ai_clients`
 13. `starship_setup`
 14. `vscode_setup`

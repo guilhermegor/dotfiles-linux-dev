@@ -221,9 +221,14 @@ target_index() {
 @test "default chain: the fast local targets run before install_programs" {
     run default_chain_targets
     local targets="$output" t
-    for t in git_aliases git_hooks setup_battery; do
+    for t in git_aliases setup_battery; do
         [ "$(target_index "$t" "$targets")" -lt "$(target_index install_programs "$targets")" ]
     done
+}
+
+@test "default chain: git_hooks runs after install_coding (gitlint needs pipx)" {
+    run default_chain_targets
+    [ "$(target_index install_coding "$output")" -lt "$(target_index git_hooks "$output")" ]
 }
 
 @test "default chain: setup_yubikey runs before ubuntu_workspace" {
