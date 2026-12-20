@@ -140,7 +140,9 @@ spool (Q1), and neither was copied or tested. The runbook must drain the spool
 before the copy, and copy or rebuild the index, whichever a test on real data
 shows to work. Procedure proposal: drain the spool, stop the source worker,
 `.backup` copy, transfer over Tailscale, start the server worker on it, compare
-row counts and sample searches with the source, then switch clients to
+row counts and sample searches with the source, stop the local worker on every
+client machine (setting `CLAUDE_MEM_WORKER_URL` only prevents new starts; a
+running worker keeps writing locally), then switch clients to
 `CLAUDE_MEM_WORKER_URL`. Keep the source data until that comparison passes.
 Keep the same claude-mem version on both ends. `npx claude-mem restore`
 refuses to run when `CLAUDE_MEM_WORKER_URL` is set
@@ -184,10 +186,12 @@ the owner.
 Go / no-go: B is a candidate, not a decision. Stay on A unless all of these pass
 on the server PC:
 
-1. two machines capturing at once lose, duplicate or reorder no observation;
-2. `/api/admin/*` is refused from another tailnet machine;
-3. the outbox drains completely after an outage;
-4. a migrated copy of real data returns the same search results.
+1. from two client machines, an MCP search over https with the token returns
+   results stored by the other machine (the core feature, unverified here);
+2. two machines capturing at once lose, duplicate or reorder no observation;
+3. `/api/admin/*` is refused from another tailnet machine;
+4. the outbox drains completely after an outage;
+5. a migrated copy of real data returns the same search results.
 
 ## Not verified / needs the server PC (first implementation step)
 
