@@ -29,14 +29,22 @@ while [ $# -gt 0 ]; do [ "$1" = "-o" ] && : > "$2"; shift; done'
     export CTL_EXTRA="" PKG_EXTRA="" PKG_LINK="" EXTRA_KEY_FPR="" CURL_FAIL=0 SUDO_FAIL=""
     export SOURCES_LINE="deb [signed-by=/usr/share/keyrings/synaptics-repository-keyring.gpg] https://www.synaptics.com/sites/default/files/Ubuntu stable main"
     export PRERM_BODY=$'#!/bin/bash\nrm -rf /etc/apt/apt.conf.d/99-vendor-synaptics'
-    stub dpkg-deb 'if [ "$1" = "-e" ]; then mkdir -p "$3"; for f in control md5sums $CTL_EXTRA; do : > "$3/$f"; done
-printf "%s\n" "$PRERM_BODY" > "$3/prerm"
-else mkdir -p "$3/usr/share/keyrings" "$3/etc/apt/sources.list.d"
-: > "$3/usr/share/keyrings/synaptics-repository-keyring.gpg"
-printf "%s\n" "$SOURCES_LINE" > "$3/etc/apt/sources.list.d/synaptics.list"
-[ -n "$PKG_EXTRA" ] && mkdir -p "$(dirname "$3/$PKG_EXTRA")" && : > "$3/$PKG_EXTRA"
-[ -n "$PKG_LINK" ] && ln -s /etc/passwd "$3/$PKG_LINK"
-exit 0; fi'
+    export LIST_EXTRA="" PKG_DIR="" CTL_PACKAGE="synaptics-repository-keyring" CTL_DEPENDS="gpgv" CTL_RECOMMENDS="gnupg" CTL_BREAKS="apt (<< 0.7.25.1)"
+    export CTL_PRE_DEPENDS="" CTL_CONFLICTS="" CTL_REPLACES="" CTL_PROVIDES="" CTL_SUGGESTS="" CTL_ENHANCES=""
+    stub dpkg-deb 'case "$1" in
+-f) v="CTL_${3^^}"; v="${v//-/_}"; echo "${!v}"; exit 0;;
+-c) printf "drwxr-xr-x root/root 0 2025-05-28 08:43 ./\n-rw-r--r-- root/root 1304 2025-05-28 08:43 ./usr/share/keyrings/synaptics-repository-keyring.gpg\n"
+    [ -n "$LIST_EXTRA" ] && echo "$LIST_EXTRA"; exit 0;;
+-e) mkdir -p "$3"; for f in control md5sums $CTL_EXTRA; do : > "$3/$f"; done
+    printf "%s\n" "$PRERM_BODY" > "$3/prerm";;
+-x) mkdir -p "$3/usr/share/keyrings" "$3/etc/apt/sources.list.d"
+    : > "$3/usr/share/keyrings/synaptics-repository-keyring.gpg"
+    printf "%s\n" "$SOURCES_LINE" > "$3/etc/apt/sources.list.d/synaptics.list"
+    [ -n "$PKG_EXTRA" ] && mkdir -p "$(dirname "$3/$PKG_EXTRA")" && : > "$3/$PKG_EXTRA"
+    [ -n "$PKG_DIR" ] && mkdir -p "$3/$PKG_DIR"
+    [ -n "$PKG_LINK" ] && ln -s /etc/passwd "$3/$PKG_LINK";;
+esac
+exit 0'
     stub gpg '[ -f "${@: -1}" ] || exit 2
 printf "pub:::::::::\nfpr:::::::::%s:\nsub:::::::::\nfpr:::::::::SUBKEYFPR:\n" "$KEY_FPR"; [ -n "$EXTRA_KEY_FPR" ] && printf "pub:::::::::\nfpr:::::::::%s:\n" "$EXTRA_KEY_FPR"; exit 0'
     stub mokutil 'echo "$SB_STATE"'
@@ -148,6 +156,62 @@ stub() {
     SOURCES_LINE="deb [signed-by=/usr/share/keyrings/synaptics-repository-keyring.gpg] http://www.synaptics.com/x stable main" run bash "$SCRIPT"
 
     [ "$status" -eq 1 ]
+    [ ! -s "$LOG" ]
+}
+
+@test "a keyring package with an unexpected directory is refused" {
+    PKG_DIR="etc/cron.d" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"unexpected content (pkg/etc/cron.d/)"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "a keyring package with a world-writable directory is refused" {
+    LIST_EXTRA="drwxrwxrwx root/root 0 2025-05-28 08:43 ./usr/share/keyrings/" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"unsafe owner or mode"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "a keyring package with a setuid entry is refused" {
+    LIST_EXTRA="-rwsr-xr-x root/root 1 2025-05-28 08:43 ./usr/share/doc/x" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"unsafe owner or mode"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "a keyring package with a non-root owner is refused" {
+    LIST_EXTRA="-rw-r--r-- evil/evil 1 2025-05-28 08:43 ./usr/share/doc/x" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"unsafe owner or mode"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "a keyring package with an extra Depends is refused" {
+    CTL_DEPENDS="gpgv, evil-pkg" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"control field Depends"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "a keyring package with a Conflicts field is refused" {
+    CTL_CONFLICTS="ubuntu-minimal" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"control field Conflicts"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "a keyring package named differently is refused" {
+    CTL_PACKAGE="something-else" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"control field Package"* ]]
     [ ! -s "$LOG" ]
 }
 

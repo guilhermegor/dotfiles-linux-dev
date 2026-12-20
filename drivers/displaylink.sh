@@ -31,6 +31,18 @@ KEYRING_KEY_PATH="usr/share/keyrings/synaptics-repository-keyring.gpg"
 KEYRING_FINGERPRINT="5CEC0E83E4F6A8BA057792723ACFAA65A892E5A5"
 KEYRING_SOURCES_PATH="etc/apt/sources.list.d/synaptics.list"
 KEYRING_SOURCES_RE='^deb \[signed-by=/usr/share/keyrings/synaptics-repository-keyring\.gpg\] https://[^ ]+ [a-z]+ [a-z-]+$'
+# Relationship fields as published (empty = must be absent): a hostile one
+# makes apt install, remove or replace other packages as root.
+KEYRING_CONTROL_FIELDS="Package|$KEYRING_PACKAGE
+Depends|gpgv
+Recommends|gnupg
+Breaks|apt (<< 0.7.25.1)
+Pre-Depends|
+Suggests|
+Enhances|
+Conflicts|
+Replaces|
+Provides|"
 # Runs as root on removal/upgrade of the keyring package; pinned verbatim.
 KEYRING_PRERM=$'#!/bin/bash\nrm -rf /etc/apt/apt.conf.d/99-vendor-synaptics'
 DRIVER_PACKAGE="displaylink-driver"
@@ -92,8 +104,8 @@ fetch_verified_keyring() {
 
     # apt runs the package's control scripts as root and unpacks every file it
     # ships, so refuse anything beyond what the published package contains.
-    # Anything that is not a directory or an allowed regular file (symlinks
-    # included) is listed as extra.
+    # Anything that is not an allowed regular file (symlinks included) or one
+    # of the directories leading to them is listed as extra.
     local extras
     extras="$(
         find "$workdir/ctl" ! -type d ! \( -type f \( -path "$workdir/ctl/control" \
@@ -101,11 +113,38 @@ fetch_verified_keyring() {
         find "$workdir/pkg" ! -type d ! \( -type f \( -path "$workdir/pkg/$KEYRING_KEY_PATH" \
             -o -path "$workdir/pkg/$KEYRING_SOURCES_PATH" \
             -o -path "$workdir/pkg/usr/share/doc/$KEYRING_PACKAGE/*" \) \) -printf 'pkg/%P\n'
+        find "$workdir/pkg" -mindepth 1 -type d \
+            ! -path "$workdir/pkg/etc" ! -path "$workdir/pkg/etc/apt" ! -path "$workdir/pkg/etc/apt/sources.list.d" \
+            ! -path "$workdir/pkg/usr" ! -path "$workdir/pkg/usr/share" ! -path "$workdir/pkg/usr/share/doc" \
+            ! -path "$workdir/pkg/usr/share/doc/$KEYRING_PACKAGE" ! -path "$workdir/pkg/usr/share/keyrings" \
+            -printf 'pkg/%P/\n'
     )"
     if [ -n "$extras" ]; then
         print_status "error" "Keyring package has unexpected content (${extras//$'\n'/ }) — not installing"
         return 1
     fi
+
+    # dpkg applies the archive's owner and mode to every entry, directories
+    # included, so read them from the archive itself: root/root, no group- or
+    # world-write, no setuid/setgid/sticky.
+    local listing bad
+    listing="$(dpkg-deb -c "$workdir/keyring.deb")" || {
+        print_status "error" "Could not list the keyring package — not installing"
+        return 1
+    }
+    bad="$(awk '$2 != "root/root" || $1 !~ /^[-d][r-][w-][x-][r-]-[x-][r-]-[x-]$/ {print $NF}' <<<"$listing")"
+    if [ -n "$bad" ]; then
+        print_status "error" "Keyring package has entries with unsafe owner or mode (${bad//$'\n'/ }) — not installing"
+        return 1
+    fi
+
+    local field want
+    while IFS='|' read -r field want; do
+        if [ "$(dpkg-deb -f "$workdir/keyring.deb" "$field")" != "$want" ]; then
+            print_status "error" "Keyring control field $field differs from the published '$want' — not installing"
+            return 1
+        fi
+    done <<<"$KEYRING_CONTROL_FIELDS"
 
     if [ "$(<"$workdir/ctl/prerm")" != "$KEYRING_PRERM" ]; then
         print_status "error" "Keyring prerm differs from the published one — not installing"
