@@ -230,10 +230,19 @@ verify_configuration() {
         print_status "warning" "GTK Compose file not found"
     fi
 
-    if grep -qF '<dead_acute> <c> : "ç"' "$HOME/.XCompose" 2> /dev/null; then
+    if grep -qxF '<dead_acute> <c> : "ç" ccedilla' "$HOME/.XCompose" 2> /dev/null &&
+        grep -qxF '<dead_acute> <C> : "Ç" Ccedilla' "$HOME/.XCompose" 2> /dev/null; then
         print_status "success" "XCompose file has the cedilla sequences"
     else
         print_status "warning" "XCompose file cedilla sequences not found (GTK4 terminals type ć)"
+    fi
+
+    local gtk4_compose="${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0/Compose"
+    if [ -n "${XCOMPOSEFILE:-}" ] && [ "$XCOMPOSEFILE" != "$HOME/.XCompose" ]; then
+        print_status "warning" "XCOMPOSEFILE=$XCOMPOSEFILE shadows ~/.XCompose"
+    fi
+    if [ -e "$gtk4_compose" ]; then
+        print_status "warning" "$gtk4_compose shadows ~/.XCompose"
     fi
 }
 
@@ -256,7 +265,7 @@ main() {
     print_status "config" "2. Super+Space switches between English (US) and Portuguese (Brazil)"
     print_status "config" "3. English (US) is us+alt-intl: ' and ~ are dead keys (' + a = á, ~ + a = ã)"
     print_status "config" "4. ' + c types ç (cedilla) once you have logged back in"
-    print_status "config" "5. Terminals (GTK4/Ptyxis) read ~/.XCompose; reopen them to pick it up"
+    print_status "config" "5. Terminals (GTK4/Ptyxis) read ~/.XCompose; quit all Ptyxis windows (and run ibus restart) to pick it up"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

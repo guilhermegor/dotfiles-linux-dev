@@ -10,6 +10,7 @@ setup() {
     SCRIPT="$REPO_ROOT/drivers/setup_keyboard.sh"
     TMP="$(mktemp -d)"
     export GS_DIR="$TMP/gs"
+    unset XCOMPOSEFILE
     mkdir -p "$GS_DIR" "$TMP/bin"
     cat > "$TMP/bin/gsettings" << 'EOF'
 #!/bin/bash
@@ -165,6 +166,7 @@ with_home() {
 @test "configure_xcompose is idempotent" {
     mkdir -p "$TMP/home"
     run with_home configure_xcompose
+    [ "$status" -eq 0 ]
     cp "$TMP/home/.XCompose" "$TMP/first"
     run with_home configure_xcompose
     [ "$status" -eq 0 ]
@@ -198,4 +200,39 @@ with_home() {
     run with_home configure_xcompose
     [ "$status" -eq 0 ]
     [[ "$output" == *'lacks include'* ]]
+}
+
+# verify_configuration with a controlled HOME / XDG_CONFIG_HOME / XCOMPOSEFILE.
+verify() {
+    XDG_CONFIG_HOME="$TMP/xdg" \
+        bash -c 'HOME="$1" && source "$2" && verify_configuration' _ "$TMP/home" "$SCRIPT"
+}
+
+@test "verify_configuration accepts both cedilla lines and no shadow" {
+    mkdir -p "$TMP/home"
+    run with_home configure_xcompose
+    run verify
+    [[ "$output" == *'XCompose file has the cedilla sequences'* ]]
+    [[ "$output" != *'shadows'* ]]
+}
+
+@test "verify_configuration warns when the uppercase line is missing" {
+    mkdir -p "$TMP/home"
+    printf '%s\n' '<dead_acute> <c> : "ç" ccedilla' > "$TMP/home/.XCompose"
+    run verify
+    [[ "$output" == *'cedilla sequences not found'* ]]
+}
+
+@test "verify_configuration warns on a foreign XCOMPOSEFILE and a gtk-4.0 Compose" {
+    mkdir -p "$TMP/home" "$TMP/xdg/gtk-4.0"
+    : > "$TMP/xdg/gtk-4.0/Compose"
+    XCOMPOSEFILE="$TMP/other" run verify
+    [[ "$output" == *"XCOMPOSEFILE=$TMP/other shadows"* ]]
+    [[ "$output" == *"$TMP/xdg/gtk-4.0/Compose shadows"* ]]
+}
+
+@test "verify_configuration ignores XCOMPOSEFILE pointing at ~/.XCompose" {
+    mkdir -p "$TMP/home"
+    XCOMPOSEFILE="$TMP/home/.XCompose" run verify
+    [[ "$output" != *'XCOMPOSEFILE='* ]]
 }
