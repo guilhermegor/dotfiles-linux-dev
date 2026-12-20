@@ -170,7 +170,8 @@ EOF
 }
 
 # GTK4 terminals (Ptyxis) ignore ~/.config/gtk-3.0/Compose and have no
-# `cedilla` IM module; ~/.XCompose is read by GTK4, GTK3, IBus and Qt (#1328).
+# `cedilla` IM module; ~/.XCompose is read by GTK4, IBus and Qt (#1328).
+# GTK3 prefers gtk-3.0/Compose when it exists, so it never reads this file.
 # Appends only the missing lines, so a hand-written file is never clobbered.
 configure_xcompose() {
     local file="${HOME}/.XCompose"
@@ -179,17 +180,22 @@ configure_xcompose() {
     local -a lines=(
         '<dead_acute> <C> : "Ç" Ccedilla'
         '<dead_acute> <c> : "ç" ccedilla'
-        '<apostrophe> <C> : "Ç" Ccedilla'
-        '<apostrophe> <c> : "ç" ccedilla'
     )
 
     if [ ! -e "$file" ]; then
         {
             printf 'include "%%L"\n\n'
-            printf "# ' + c types ç in us+alt-intl (dead_acute) and plain us (apostrophe).\n"
-            printf '# Read by GTK4 (Ptyxis), GTK3, IBus and Qt; gtk-3.0/Compose is GTK3 only.\n'
+            printf "# ' + c types ç in us+alt-intl, where ' is dead_acute.\n"
+            printf '# Read by GTK4 (Ptyxis), IBus and Qt; gtk-3.0/Compose is GTK3 only.\n'
         } > "$file" || { print_status "error" "Failed to create $file"; return 1; }
     fi
+
+    # An existing file may end without a newline; appending would join lines.
+    if [ -s "$file" ] && [ -n "$(tail -c1 "$file")" ]; then
+        printf '\n' >> "$file" || { print_status "error" "Failed to update $file"; return 1; }
+    fi
+    grep -qxF 'include "%L"' "$file" ||
+        print_status "warning" "$file lacks include \"%L\"; locale compose sequences are not loaded"
 
     for line in "${lines[@]}"; do
         grep -qxF "$line" "$file" && continue
@@ -198,7 +204,7 @@ configure_xcompose() {
     done
 
     if [ $added -eq 1 ]; then
-        print_status "success" "Wrote cedilla sequences to the XCompose file (GTK4/GTK3/IBus/Qt)"
+        print_status "success" "Wrote cedilla sequences to the XCompose file (GTK4/IBus/Qt)"
     else
         print_status "success" "XCompose file already has the cedilla sequences"
     fi
@@ -224,7 +230,7 @@ verify_configuration() {
         print_status "warning" "GTK Compose file not found"
     fi
 
-    if grep -qF '<apostrophe> <c> : "ç"' "$HOME/.XCompose" 2> /dev/null; then
+    if grep -qF '<dead_acute> <c> : "ç"' "$HOME/.XCompose" 2> /dev/null; then
         print_status "success" "XCompose file has the cedilla sequences"
     else
         print_status "warning" "XCompose file cedilla sequences not found (GTK4 terminals type ć)"
