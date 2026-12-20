@@ -1967,6 +1967,7 @@ desync_tree() {
     desync_tree
     assert_refused 'cd() { :; }; cd sub; bash x.sh'
     assert_refused 'function cd { :; }; cd /; bash x.sh'
+    assert_refused 'function cd() { :; }; cd sub; bash x.sh'
     assert_allowed 'cd sub; bash x.sh'
 }
 

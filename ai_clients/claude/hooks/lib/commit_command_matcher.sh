@@ -1992,7 +1992,7 @@ _expand_redefined_cd() {
 _expand_function_cd() {
     local w first="${_CMD_WORDS[0]:-}"
     if [[ "$first" == function && -n "${_CMD_WORDS[1]:-}" ]]; then
-        _XDEFN="${_CMD_WORDS[1]}" _XDEFD=0
+        _XDEFN="${_CMD_WORDS[1]%%(*}" _XDEFD=0
     elif [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 && "$_CMD_END" == 16 ]]; then
         _XDEFN="${first%(}" _XDEFD=0
         _expand_redefined_cd
