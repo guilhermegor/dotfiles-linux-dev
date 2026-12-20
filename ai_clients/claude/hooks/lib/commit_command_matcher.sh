@@ -2024,7 +2024,7 @@ _expand_substitution() {
     done
     ((depth || bt)) && bodies+=("${text:start}")   # never closed: read the rest, not less
     for body in ${bodies[@]+"${bodies[@]}"}; do
-        inner="$(commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1 "$_XPHYS" "$_XCDFUNCS")"
+        inner="$(_CCM_BYTES="$_XBYTES" commit_expand_script "$body" "$_XDIR" "$_XDIR_OK" 1 "$_XPHYS" "$_XCDFUNCS")"
         _EXPANDED+="${inner#"$body"}"
     done
 }
@@ -2127,6 +2127,7 @@ _expand_frames_open() {
 _expand_frames_close() {
     local n=${#_XFR_DIR[@]} first="${_CMD_WORDS[0]:-}" _US=$'\x1f'
     ((_CMD_END & 16)) || return 0
+    ((_XCASEBAD)) && _XDIR_OK=0
     [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 ]] && return 0
     ((n)) || return 0
     # a `)` ending a case pattern at the frame depth the case started in closes nothing
@@ -2168,7 +2169,7 @@ commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
     _XLASTPIPE=0 _XSRCPATH=1 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
-    _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES=0 _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
+    _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES="${_CCM_BYTES:-0}" _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
     _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
     # _glob_all DIR PATTERN: every name PATTERN may expand to in DIR, NUL-separated (at most 257: the
@@ -2291,11 +2292,13 @@ commit_expand_script() {
         _expand_budget "$alt" || return 0
         _EXPANDED+=$'\n'"$(cat "$alt" 2>/dev/null)"
     }
-    # _expand_budget PATH: charge PATH's size to the per-call byte cap (8 MiB): past it the rest is
-    # unresolved, so a glob of many big files cannot run the hook out of its time (fail-open).
+    # _expand_budget PATH: charge PATH to the text cap (64 KiB in total, carried into nested calls) and
+    # refuse a line over 8 KiB: the guards tokenise one line quadratically (measured: 20 KB 8 s, 60 KB
+    # 65 s against a 30 s hook timeout, which fails open) but many short lines linearly. Past either
+    # limit the script is unresolved.
     _expand_budget() {
         _XBYTES=$((_XBYTES + $(wc -c < "$1")))
-        ((_XBYTES <= 8388608)) || { _expand_unresolved; return 1; }
+        if ((_XBYTES > 65536)) || LC_ALL=C grep -qE '.{8192}' "$1"; then _expand_unresolved; return 1; fi
     }
     # _expand_procsub_file: for `bash <(cmd)` / `. <(cmd)` the script is cmd's output. Only the
     # single-file `<(cat FILE)` reads FILE (sets file, procsub); any other body is unresolved (#1198).
@@ -2346,7 +2349,8 @@ commit_expand_script() {
         first="${_CMD_WORDS[0]:-}"
         # only an unquoted `case WORD in` opens a case: a lone or quoted `case` is a plain command
         if [[ "$first" == case ]] && ((_XSTRIP || !(${_CMD_QLEAD[0]:-0} & 1))); then
-            _XCASE+=("${#_XFR_DIR[@]}")
+            # `case a in esac` closes itself: its esac is in these words, so nothing is left open
+            [[ " ${_CMD_WORDS[*]:3} " == *' esac '* && "${_CMD_WORDS[2]:-}" == in ]] || _XCASE+=("${#_XFR_DIR[@]}")
             # `in` not found right after the word (`case a\nin`, `case $(x) in`): the shape is not read
             [[ "${_CMD_WORDS[2]:-}" == in ]] || { _XCASEBAD=1 _XDIR_OK=0 _XDIR_CD=1; }
         fi

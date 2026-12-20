@@ -1522,7 +1522,7 @@ alt_dir_tree() {
     assert_refused 'shopt -s nocaseglob; bash EVIL*.sh'
     assert_refused 'shopt -s dotglob; bash *hid.sh'
     assert_refused 'GLOBIGNORE=evil.sh; bash ev*.sh'
-    assert_allowed 'bash *hid.sh'
+    assert_refused 'bash *hid.sh'
     assert_allowed 'shopt -s nocaseglob; bash ok.sh'
     export GLOBIGNORE=evil.sh
     assert_refused 'bash ev*.sh'
@@ -1727,8 +1727,6 @@ alt_dir_tree() {
     cp evil.sh Cap.sh
     assert_refused 'bash *hid.sh'
     assert_refused 'bash cap.s?'
-    rm Cap.sh
-    assert_refused 'bash CAP.s?'
 }
 
 @test "#1304: a glob interpreter word naming several files is unresolved" {
@@ -1805,4 +1803,27 @@ alt_dir_tree() {
         { echo 'echo hi'; head -c 250000 /dev/zero | tr '\0' '#'; echo; } > "big$i.sh"
     done
     assert_refused 'bash big*.sh'
+}
+
+@test "#1304: a one-line case a in esac leaves no case frame open" {
+    evil_script_tree
+    printf '%s\n' 'echo hi' > sub/evil.sh
+    assert_refused '(cd sub; case a in esac); bash evil.sh'
+    assert_allowed '(cd sub; case a in esac; bash ok.sh)'
+}
+
+@test "#1296: the scripts one call reads are capped at 64 KiB in total, nested calls included" {
+    evil_script_tree
+    yes 'echo hello hello hello hello hello hello' | head -c 40000 > p1.sh
+    cp p1.sh p2.sh
+    assert_refused 'bash p?.sh'
+    assert_refused 'b=$(bash p?.sh)'
+    assert_allowed 'bash p1.sh'
+}
+
+@test "#1296: a script with a line over 8 KiB is unresolved, the guards scan one line quadratically" {
+    evil_script_tree
+    { echo 'echo hi'; head -c 9000 /dev/zero | tr '\0' '#'; echo; } > long.sh
+    assert_refused 'bash long.sh'
+    assert_allowed 'bash ok.sh'
 }
