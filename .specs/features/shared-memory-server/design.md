@@ -130,8 +130,11 @@ Memory, Letta.
   port (tailscale.com/kb/1337/acl-syntax; exact grant syntax with a port
   restriction NOT verified, see "Not verified").
 - Defense in depth: tailnet ACL, https via Serve, claude-mem local API token +
-  ingest token, worker bound to loopback behind Serve, `/api/admin/*` blocked
-  at the proxy (see pitfall above). Not verified: whether `tailscale serve`
+  ingest token (the local token may be skipped for requests that arrive via
+  a same-host proxy and look local, Q1 and gate 3; until measured through
+  the proxy, the ACL may be the only layer that holds), worker bound to
+  loopback behind Serve, `/api/admin/*` blocked at the proxy (see pitfall
+  above). Not verified: whether `tailscale serve`
   path mounts can express an allowlist that omits `/api/admin/*`; if not, a
   small reverse proxy (e.g. Caddy) between Serve and the worker is mandatory.
 
@@ -151,35 +154,55 @@ before the copy, and copy or rebuild the index, whichever a test on real data
 shows to work. Procedure proposal:
 
 1. Keep Serve off, so no client can reach the new worker yet. End every agent
-   session on every machine, so no hook writes during the migration.
+   session on every machine, so no hook writes during the migration, and
+   check that no detached spool uploader is still running and every spool
+   is empty or accounted for (ending a session does not stop that process).
+   Do not start agent sessions again until step 5 is done AND the client
+   filter of follow-up 9 is deployed (gate 10): the filter does not exist
+   when this runbook first runs, so anything captured earlier goes in
+   unscrubbed.
 2. On the SOURCE machine, let its worker drain its own spool, then stop it.
    On every other machine, stop the worker and DELETE its pending spool,
-   then set `CLAUDE_MEM_WORKER_URL`. Those events predate the client-side
-   filter, so they would reach the server unscrubbed; they are dropped on
-   purpose, like the rest of that machine's local history. Exact spool
+   then set `CLAUDE_MEM_WORKER_URL`. Those events were captured with no
+   client-side filter, so they would reach the server unscrubbed; they are
+   dropped on purpose and each machine's local `claude-mem.db` is left
+   untouched (rollback below uses it). Exact spool
    paths are named by the runbook issue. Set the URL on the source last.
    claude-mem's own snapshots under `~/.claude-mem/backups/auto` hold
-   unscrubbed copies: delete them on the source after step 4 passes, and
+   unscrubbed copies: delete them on the source after step 4 passes (the
+   source database itself stays, see "Keep the source data" below), and
    turn them off on the server (bounded backups are follow-up 4's job).
 3. Take a `.backup` copy of the database only, never touching the original
    files, and scrub the COPY under the data policy below (secrets, `.env`
-   and key content, employer-project sessions), then verify the scrub. The
-   vector index is never copied: it is rebuilt on the server from the
+   and key content, employer-project sessions), then verify the scrub.
+   "Employer-project sessions" needs a matching rule the owner supplies
+   (project paths or repo remotes, mapped to the database's project
+   column); step 3 cannot start until that rule exists. Deleting rows
+   does not erase their bytes, so the scrub must: set `PRAGMA
+   secure_delete=ON` before the deletes, rebuild any FTS tables, run
+   `VACUUM`, checkpoint and truncate the WAL
+   (`PRAGMA wal_checkpoint(TRUNCATE)`), and verify by searching the raw
+   file bytes of the copy for the removed strings, not by queries alone.
+   The vector index is never copied: it is rebuilt on the server from the
    scrubbed database, because an index keeps source text and would bypass
    the scrub.
 4. Transfer over Tailscale, start the server worker on it, rebuild the index,
-   compare row counts and sample searches with the scrubbed copy.
+   compare row counts and sample searches with the scrubbed copy. Before
+   running the rebuild on real data, find out whether index building calls
+   an embedding provider (cost, time, and scrubbed data leaving the
+   server); that is not yet known.
 5. Turn Serve on.
 
 Rollback before step 5: unset `CLAUDE_MEM_WORKER_URL`, restart the source
-worker on the untouched source data; non-source machines start empty local
-databases again (their history was already dropped). Rollback after step 5:
-the same, and every
-observation captured on the server since then is lost, since databases
-cannot be merged. Run the gates that need real use (2, 4, 11) on a trial
-period the owner accepts losing.
+worker on the untouched source data; non-source machines go back to their
+own untouched local databases (only their pending spool was dropped).
+Rollback after step 5: the same, and every observation captured on the
+server since then is lost, since databases cannot be merged. Run the gates
+that need real use (2, 4, 11) on a trial period the owner accepts losing.
 
-Keep the source data until step 4 passes. This assumes ONE source database:
+Keep the source database, on the source machine and untouched, until that
+trial period ends and the owner accepts the server, not merely until step 4
+passes; rollback after step 5 depends on it. This assumes ONE source database:
 databases cannot be merged, so local history on any other client is dropped
 unless the owner decides otherwise.
 Keep the same claude-mem version on both ends. `npx claude-mem restore`
@@ -241,11 +264,10 @@ on the server PC:
    token layer may be bypassed for requests that look local, Q1; if it
    is, the reverse proxy in option B must enforce the token itself), and
    a client-held token cannot reach admin even with the path block off;
-   with the server unreachable, a Codex session still starts within its
-   10 s `startup_timeout_sec`;
 4. the outbox drains completely after an outage;
-5. a migrated copy of real data returns the same search results as the
-   scrubbed copy it came from;
+5. for queries that match no scrubbed row, the migrated server returns the
+   same result set (rank order not required) as the unscrubbed source
+   database;
 6. the observer's provider credentials and monthly cost on the server are
    accepted by the owner;
 7. Tailscale Funnel is off for the server (`tailscale funnel status`);
@@ -255,7 +277,9 @@ on the server PC:
 9. a restored database plus a rebuilt index returns the same searches;
 10. the data policy below is enforced and tested before ANY real data reaches
     the server, migrated or captured;
-11. with the server down, session-start latency on a client stays acceptable.
+11. with the server down, session-start latency on a client stays acceptable;
+12. with the server unreachable, a Codex session still starts within its
+    10 s `startup_timeout_sec`.
 
 ### Data policy (owner decision, 2026-12-20)
 
@@ -268,7 +292,16 @@ reads it, so the policy is about what enters, not only how long it stays.
 - Backups: bounded, proposed 7 daily and 4 weekly, since each is a full copy.
 - Secrets: redact known credential patterns before storing, and never capture
   the content of `.env` or key files.
-- Employer projects: sessions in them are not captured to this server.
+- Employer projects: sessions in them are not captured to this server. The
+  matching rule (which paths or repos count) is an owner input still to be
+  defined; see Q4 step 3.
+- Deleted entries stay in the bounded backups (up to 4 weeks) and in the
+  off-server copy of follow-up 4 until those age out. The export archive
+  holds the same sensitive data: store it off the server's data directory
+  and protect it like the database (location is an owner decision).
+- Search results reach whichever model the harness uses: with Codex and Kimi
+  searching the shared memory, content captured in Claude Code sessions is
+  sent to OpenAI and Moonshot. Acceptable or not is an owner decision, open.
 - Encryption at rest: still open, decide when the server is provisioned.
 
 ## Not verified / needs the server PC (first implementation step)
@@ -279,6 +312,11 @@ reads it, so the policy is about what enters, not only how long it stays.
 - Real tailnet latency, Serve certificate flow, ACL grant text.
 - Outbox drain after the server returns (retry and dedup on a real link).
 - Observer provider credentials and cost on the server.
+- Whether rebuilding the vector index calls an embedding provider (cost, time,
+  scrubbed data sent to a third party); decide before Q4 step 4 on real data.
+- Whether claude-mem keeps `settings.json` at mode 600 when it rewrites it
+  (it may write a new file under the default umask); check after a rewrite
+  and add the mode to the deploy check of follow-up 3.
 - Backup retention (`sqlite3 .backup`, keep last N) schedule; claude-mem also
   ships its own `backup` snapshots under `~/.claude-mem/backups/auto`.
 - Behavior with two machines capturing concurrently into one worker.
@@ -308,8 +346,9 @@ reads it, so the policy is about what enters, not only how long it stays.
    client connects until this is done; if Serve cannot express it, a reverse
    proxy in front of the worker is required.
 3. `make ai_clients`: deploy client settings (`CLAUDE_MEM_WORKER_URL`,
-   `CLAUDE_MEM_WORKER_HOST` and `CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST` set to
-   the same server host so the token is sent, `CLAUDE_MEM_API_TIMEOUT_MS`)
+   `CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST` and, only if it is read when the
+   URL is set (not verified), `CLAUDE_MEM_WORKER_HOST`, both equal to the
+   server host so the token is sent, `CLAUDE_MEM_API_TIMEOUT_MS`)
    and Codex/Kimi stdio MCP entries (`mcp-server.cjs` with
    `CLAUDE_MEM_WORKER_URL`). Settings are merged into the existing file,
    which claude-mem also writes, never overwritten. The
