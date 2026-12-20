@@ -25,7 +25,9 @@ setup() {
     stub dpkg-query 'for p in $INSTALLED; do [ "$p" = "${@: -1}" ] && echo "install ok installed" && exit 0; done; exit 1'
     stub sudo 'echo "sudo $*" >> "$LOG"'
     stub curl 'while [ $# -gt 0 ]; do [ "$1" = "-o" ] && : > "$2"; shift; done'
-    stub dpkg-deb 'mkdir -p "$3/usr/share/keyrings"'
+    stub dpkg-deb 'if [ "$1" = "-e" ]; then mkdir -p "$3"; for f in control md5sums prerm $CTL_EXTRA; do : > "$3/$f"; done
+else mkdir -p "$3/usr/share/keyrings" "$3/etc/apt/sources.list.d"; fi'
+    export CTL_EXTRA=""
     stub gpg 'printf "pub:::::::::\nfpr:::::::::%s:\nsub:::::::::\nfpr:::::::::SUBKEYFPR:\n" "$KEY_FPR"; [ -n "$EXTRA_KEY_FPR" ] && printf "pub:::::::::\nfpr:::::::::%s:\n" "$EXTRA_KEY_FPR"; exit 0'
     export EXTRA_KEY_FPR=""
     stub mokutil 'echo "$SB_STATE"'
@@ -91,6 +93,20 @@ stub() {
     [ "$status" -eq 1 ]
     [[ "$output" == *"fingerprint mismatch"* ]]
     [ ! -s "$LOG" ]
+}
+
+@test "a keyring package that gained a postinst is refused" {
+    CTL_EXTRA="postinst" run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"unexpected content (ctl/postinst)"* ]]
+    [ ! -s "$LOG" ]
+}
+
+@test "an inherited FRESH_INSTALL does not turn a real failure into pending" {
+    INSTALLED="displaylink-driver" FRESH_INSTALL=1 EVDI_LOADED=0 run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
 }
 
 @test "fresh install with evdi not yet loaded is pending, not a failure" {

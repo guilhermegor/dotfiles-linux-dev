@@ -30,6 +30,7 @@ KEYRING_KEY_PATH="usr/share/keyrings/synaptics-repository-keyring.gpg"
 KEYRING_FINGERPRINT="5CEC0E83E4F6A8BA057792723ACFAA65A892E5A5"
 DRIVER_PACKAGE="displaylink-driver"
 SECURE_BOOT_DOC="https://support.displaylink.com/knowledgebase/articles/1181617"
+FRESH_INSTALL=0
 
 # --- Helpers ---
 
@@ -74,22 +75,37 @@ fetch_verified_keyring() {
         }
     done
 
-    curl -fsSL -o "$workdir/keyring.deb" "$KEYRING_URL" || {
+    curl -fsSL --proto '=https' --proto-redir '=https' -o "$workdir/keyring.deb" "$KEYRING_URL" || {
         print_status "error" "Could not download $KEYRING_URL"
         return 1
     }
-    dpkg-deb -x "$workdir/keyring.deb" "$workdir/pkg" || {
+    if ! dpkg-deb -x "$workdir/keyring.deb" "$workdir/pkg" ||
+        ! dpkg-deb -e "$workdir/keyring.deb" "$workdir/ctl"; then
         print_status "error" "Downloaded keyring is not a valid .deb"
         return 1
-    }
+    fi
+
+    # apt runs the package's control scripts as root and unpacks every file it
+    # ships, so refuse anything beyond what the published package contains.
+    local extras
+    extras="$(
+        find "$workdir/ctl" -type f -not -name control -not -name md5sums -not -name prerm -printf 'ctl/%f\n'
+        find "$workdir/pkg" -type f -not -path "$workdir/pkg/usr/share/*" \
+            -not -path "$workdir/pkg/etc/apt/sources.list.d/*" -printf 'pkg/%P\n'
+    )"
+    if [ -n "$extras" ]; then
+        print_status "error" "Keyring package has unexpected content (${extras//$'\n'/ }) — not installing"
+        return 1
+    fi
 
     # Primary-key fingerprints only (a primary's subkeys follow it), and the
     # keyring must hold exactly the pinned one: apt trusts every key in the file.
     local fingerprints
-    fingerprints="$(gpg --show-keys --with-colons "$workdir/pkg/$KEYRING_KEY_PATH" 2>/dev/null |
+    mkdir -m 700 "$workdir/gnupg"
+    fingerprints="$(gpg --homedir "$workdir/gnupg" --show-keys --with-colons "$workdir/pkg/$KEYRING_KEY_PATH" 2>/dev/null |
         awk -F: '/^pub/ {want=1; next} /^sub/ {want=0} want && /^fpr/ {print $10; want=0}')"
     if [ "$fingerprints" != "$KEYRING_FINGERPRINT" ]; then
-        print_status "error" "Keyring fingerprint mismatch (got '${fingerprints:-none}', expected only $KEYRING_FINGERPRINT) — not installing"
+        print_status "error" "Keyring fingerprint mismatch (got '${fingerprints:-none}', expected only $KEYRING_FINGERPRINT) — not installing (if Synaptics rotated its key, update KEYRING_FINGERPRINT)"
         return 1
     fi
     print_status "success" "Keyring fingerprint verified"
