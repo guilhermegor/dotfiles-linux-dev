@@ -153,12 +153,14 @@ shows to work. Procedure proposal:
 1. Keep Serve off, so no client can reach the new worker yet. End every agent
    session on every machine, so no hook writes during the migration.
 2. On the SOURCE machine, let its worker drain its own spool, then stop it.
-   On every other machine, stop the worker WITHOUT draining and set
-   `CLAUDE_MEM_WORKER_URL`, so its queued events wait for the server instead
-   of landing in a database that is discarded (spool portability across
-   workers is unverified; if it fails, those events are lost, on purpose).
-   Exact spool paths are named by the runbook issue. Set the URL on the
-   source last.
+   On every other machine, stop the worker and DELETE its pending spool,
+   then set `CLAUDE_MEM_WORKER_URL`. Those events predate the client-side
+   filter, so they would reach the server unscrubbed; they are dropped on
+   purpose, like the rest of that machine's local history. Exact spool
+   paths are named by the runbook issue. Set the URL on the source last.
+   claude-mem's own snapshots under `~/.claude-mem/backups/auto` hold
+   unscrubbed copies: delete them on the source after step 4 passes, and
+   turn them off on the server (bounded backups are follow-up 4's job).
 3. Take a `.backup` copy of the database only, never touching the original
    files, and scrub the COPY under the data policy below (secrets, `.env`
    and key content, employer-project sessions), then verify the scrub. The
@@ -170,8 +172,9 @@ shows to work. Procedure proposal:
 5. Turn Serve on.
 
 Rollback before step 5: unset `CLAUDE_MEM_WORKER_URL`, restart the source
-worker on the untouched source data; queued events upload to whichever
-worker the URL names next. Rollback after step 5: the same, and every
+worker on the untouched source data; non-source machines start empty local
+databases again (their history was already dropped). Rollback after step 5:
+the same, and every
 observation captured on the server since then is lost, since databases
 cannot be merged. Run the gates that need real use (2, 4, 11) on a trial
 period the owner accepts losing.
@@ -212,7 +215,12 @@ and Kimi per-server timeouts above bound their side independently.
 
 A. Keep only the text layer (baseline).
 B. One legacy claude-mem worker on the server PC, reached via `CLAUDE_MEM_WORKER_URL`
-   over Tailscale Serve; stdio MCP on each client for all harnesses.
+   over Tailscale Serve, plus a reverse proxy that blocks `/api/admin/*`
+   (Serve to a loopback worker makes requests look local, Q1). Claude Code
+   captures and searches; Codex and Kimi only search, through a local stdio
+   `mcp-server.cjs` entry carrying `CLAUDE_MEM_WORKER_URL` (never the
+   loopback-only HTTP front). The data policy is therefore enforced on
+   Claude Code captures only.
 C. claude-mem Server beta (Postgres + Valkey).
 D. A different MCP memory server (table in Q2).
 
@@ -230,16 +238,21 @@ on the server PC:
 2. two machines capturing at once lose, duplicate or reorder no observation;
 3. from another tailnet machine, `/api/admin/*` is refused, and `/api/search`,
    `/api/stats` and ingest without a token get 401 through the proxy (the
-   token layer may be bypassed for requests that look local, Q1);
+   token layer may be bypassed for requests that look local, Q1; if it
+   is, the reverse proxy in option B must enforce the token itself), and
+   a client-held token cannot reach admin even with the path block off;
+   with the server unreachable, a Codex session still starts within its
+   10 s `startup_timeout_sec`;
 4. the outbox drains completely after an outage;
-5. a migrated copy of real data returns the same search results;
+5. a migrated copy of real data returns the same search results as the
+   scrubbed copy it came from;
 6. the observer's provider credentials and monthly cost on the server are
    accepted by the owner;
 7. Tailscale Funnel is off for the server (`tailscale funnel status`);
 8. with the token in the server's `settings.json`, `/api/admin/restart` from a
    local process on the server needs it (seen unauthenticated only when the
    token was set through the ineffective environment variable);
-9. a restored backup (database and index) returns the same searches;
+9. a restored database plus a rebuilt index returns the same searches;
 10. the data policy below is enforced and tested before ANY real data reaches
     the server, migrated or captured;
 11. with the server down, session-start latency on a client stays acceptable.
@@ -297,7 +310,9 @@ reads it, so the policy is about what enters, not only how long it stays.
 3. `make ai_clients`: deploy client settings (`CLAUDE_MEM_WORKER_URL`,
    `CLAUDE_MEM_WORKER_HOST` and `CLAUDE_MEM_LOCAL_API_TOKEN_REMOTE_HOST` set to
    the same server host so the token is sent, `CLAUDE_MEM_API_TIMEOUT_MS`)
-   and Codex/Kimi MCP entries. The
+   and Codex/Kimi stdio MCP entries (`mcp-server.cjs` with
+   `CLAUDE_MEM_WORKER_URL`). Settings are merged into the existing file,
+   which claude-mem also writes, never overwritten. The
    client also needs the server's `CLAUDE_MEM_LOCAL_API_TOKEN` (file-only, Q1)
    and the ingest token, or every protected request gets 401. Tokens are
    secrets: never in git or ai-clients-state; the owner copies them per
