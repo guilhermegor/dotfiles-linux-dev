@@ -105,4 +105,23 @@ with open(dst, 'w') as f:
 PYEOF
     mv "${settings_file}.tmp" "$settings_file"
     print_status "success" "statusLine configured (portable node resolution)"
+    configure_hud_options
+}
+
+# Deep-merges config/claude-hud.json into the plugin's config.json (source keys
+# win, live-only keys survive); an unparsable live file is left untouched
+# (dotfiles-linux-dev#1335).
+configure_hud_options() {
+    local src="$SCRIPT_DIR/config/claude-hud.json"
+    local dest="$CLAUDE_DIR/plugins/claude-hud/config.json"
+
+    mkdir -p "$(dirname "$dest")"
+    if [ -f "$dest" ] && ! jq empty "$dest" 2>/dev/null; then
+        print_status "warning" "claude-hud config.json is not valid JSON, left untouched: $dest"
+        return 0
+    fi
+    [ -f "$dest" ] || echo '{}' > "$dest"
+
+    jq --slurpfile base "$src" '. * $base[0]' "$dest" > "${dest}.tmp" && mv "${dest}.tmp" "$dest"
+    print_status "success" "claude-hud options merged (weekly bar always shown)"
 }

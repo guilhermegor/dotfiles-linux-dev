@@ -1349,6 +1349,11 @@ run always skipped the status line. Now:
 - Every step still runs alone: `./ai_clients/claude/main.sh statusline`.
   The base merge never removes `statusLine`, because the source
   `settings.json` does not define it.
+- `configure_statusline` also deep-merges `config/claude-hud.json` into
+  `~/.claude/plugins/claude-hud/config.json` (source wins, live-only keys
+  survive, unparsable file left alone). It sets
+  `display.sevenDayThreshold: 0` so the weekly bar always shows
+  (dotfiles-linux-dev#1335). Test: `tests/claude_hud_config.bats`.
 
 ## README layout (BlueprintX `toolkit` archetype, dotfiles-linux-dev#828)
 
