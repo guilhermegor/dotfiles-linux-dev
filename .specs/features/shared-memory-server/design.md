@@ -221,9 +221,21 @@ on the server PC:
    local process on the server needs it (seen unauthenticated only when the
    token was set through the ineffective environment variable);
 9. a restored backup (database and index) returns the same searches;
-10. the owner accepts what lands on the server: tool output from every machine,
-    possibly with secrets or employer data, read by the observer's provider.
-    Decide exclusions, redaction, retention and encryption at rest first.
+10. the data policy below is enforced and tested before the first real capture.
+
+### Data policy (owner decision, 2026-12-20)
+
+The server holds tool output from every machine, and the observer's provider
+reads it, so the policy is about what enters, not only how long it stays.
+
+- Retention: keep every memory; nothing is deleted automatically.
+- Disk: warn at 80% of the disk. The owner chooses what to remove; the oldest
+  entries are first exported to a compressed archive, then deleted.
+- Backups: bounded, proposed 7 daily and 4 weekly, since each is a full copy.
+- Secrets: redact known credential patterns before storing, and never capture
+  the content of `.env` or key files.
+- Employer projects: sessions in them are not captured to this server.
+- Encryption at rest: still open, decide when the server is provisioned.
 
 ## Not verified / needs the server PC (first implementation step)
 
