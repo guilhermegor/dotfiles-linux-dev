@@ -13,7 +13,7 @@
 # real installers):
 #   MAKE_BIN          — the make binary to invoke (default: make)
 #   RUN_CHAIN_TARGETS — array of target names to run, in order
-#                       (default: the 14 `make run` targets)
+#                       (default: the `make run` targets)
 #
 # Ordering (issue #298): the network-free, idempotent, $HOME/gsettings-only
 # targets `bash_profile` and `set_shortcuts` run early, ahead of the
@@ -22,8 +22,15 @@
 # them. `ubuntu_workspace` stays last on purpose: it places .desktop entries
 # for apps the installs above provide (distro_config/ubuntu_workspace.sh
 # find_desktop_file), so moving it earlier means placing against a smaller
-# app set. Every other target's position is unchanged — each was verified
-# against the code it depends on (see PR #298 description), not assumed.
+# app set. `git_aliases`, `setup_battery` (#1316) and `setup_lid` (#1326) are the
+# same kind of fast local target, so they sit right after `set_shortcuts`. `git_hooks` is not:
+# it needs gitlint, which it installs through pipx, and pipx comes from
+# `install_coding` — so it runs right after that target.
+# `setup_yubikey` runs just before `ubuntu_workspace` so Yubico Authenticator
+# exists when the app folders are placed; the chain exports RUN_CHAIN_ACTIVE so
+# it skips its own offer to run `ubuntu_workspace`. Every other target's
+# position is unchanged — each was verified against the code it depends on
+# (see PR #298 description), not assumed.
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     set -euo pipefail
@@ -36,6 +43,7 @@ source "$SCRIPT_DIR/common.sh"
 source "$SCRIPT_DIR/../ai_clients/lib/upstream_guard.sh"
 
 MAKE_BIN="${MAKE_BIN:-make}"
+export RUN_CHAIN_ACTIVE=1
 
 # Each target below is its own `make` invocation — that is what makes a single
 # failure catchable instead of fatal — so make's per-process prerequisite dedup
@@ -57,13 +65,18 @@ if [ -z "${RUN_CHAIN_TARGETS+set}" ]; then
         setup_env
         bash_profile
         set_shortcuts
+        git_aliases
+        setup_battery
+        setup_lid
         install_programs
         install_espanso_packages
         install_coding
+        git_hooks
         ai_clients
         starship_setup
         vscode_setup
         irpf_download
+        setup_yubikey
         ubuntu_workspace
     )
 fi
@@ -106,7 +119,45 @@ report_totp_status() {
     print_status "warning" "TOTP not enrolled — run: make totp_enroll"
 }
 
+# The `##` description of a Makefile target (empty when it has none).
+target_description() {
+    awk -v t="$1" 'index($0, t ":") == 1 && match($0, /## /) { print substr($0, RSTART + 3); exit }' \
+        "$SCRIPT_DIR/../Makefile"
+}
+
+# `make help` hook: the chain in order, each with its Makefile description.
+list_chain() {
+    local i=1 target
+    for target in "${RUN_CHAIN_TARGETS[@]}"; do
+        printf '    \033[2m%2d.\033[0m \033[36m%-26s\033[0m %s\n' \
+            "$i" "$target" "$(target_description "$target")"
+        i=$((i + 1))
+    done
+}
+
+# Completion banner built from the chain: a failed target gets no success mark.
+print_completion_banner() {
+    local target mark failed
+    echo ""
+    echo "🎉 make run finished — what ran:"
+    for target in "${RUN_CHAIN_TARGETS[@]}"; do
+        mark="✅"
+        for failed in "${RUN_FAILURES[@]}"; do
+            [ "$failed" = "$target" ] && mark="❌"
+        done
+        echo "  $mark $target — $(target_description "$target")"
+    done
+    echo ""
+    echo "Next steps: make setup_all_drivers | make storage_setup | make vm_setup | make help"
+    echo ""
+}
+
 main() {
+    if [ "${1:-}" = "--list" ]; then
+        list_chain
+        return 0
+    fi
+
     # ai_clients refuses a stale checkout anyway; refuse it here, before the
     # ~20-minute chain, instead of at the end with the reason in a log (#810).
     ai_clients_upstream_guard || return 1
@@ -118,6 +169,7 @@ main() {
 
     report_run_failures
     report_totp_status
+    print_completion_banner
 
     [ ${#RUN_FAILURES[@]} -eq 0 ]
 }

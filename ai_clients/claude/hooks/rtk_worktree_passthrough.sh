@@ -23,25 +23,19 @@
 # truly silent, or a passthrough JSON rewrite via updatedInput); it never blocks (exit 2) — a
 # false negative here just costs the normal token-saving rewrite, never a broken command. Fails
 # open to the normal `rtk hook claude` call on anything it cannot resolve (no jq, unparsable
-# payload, cwd not reported). rtk itself is optional: resolved from PATH, then the Homebrew
-# prefixes (a session may lack `brew shellenv`); when absent the command passes through silently
-# (dotfiles-linux-dev#1285). RTK_BREW_PREFIXES overrides the prefix list (tests).
+# payload, cwd not reported). rtk itself is optional and must resolve on the PATH THIS hook
+# receives: the rewritten command runs under that same session PATH, so an rtk found only under a
+# Homebrew prefix would be rewritten to a bare `rtk ...` that exits 127 (dotfiles-linux-dev#1285,
+# #1315). When rtk is not on PATH the command passes through silently, unrewritten; the
+# worktree git-prefix strip needs no rtk and still runs.
 set -u
 
-rtk_bin="$(command -v rtk 2>/dev/null || true)"
-if [ -z "$rtk_bin" ]; then
-	for prefix in ${RTK_BREW_PREFIXES:-/home/linuxbrew/.linuxbrew /opt/homebrew /usr/local ${HOME:+"$HOME/.linuxbrew"}}; do
-		if [ -x "$prefix/bin/rtk" ]; then
-			rtk_bin="$prefix/bin/rtk"
-			break
-		fi
-	done
-fi
-[ -n "$rtk_bin" ] || exit 0
+have_rtk=0
+command -v rtk >/dev/null 2>&1 && have_rtk=1
 
 # jq parses the hook payload; without it we cannot classify the command, so fail open to the
 # normal rewrite path. Checked BEFORE reading stdin so `exec` hands rtk an untouched pipe.
-command -v jq >/dev/null 2>&1 || exec "$rtk_bin" hook claude
+command -v jq >/dev/null 2>&1 || { [ "$have_rtk" = 1 ] || exit 0; exec rtk hook claude; }
 
 payload="$(cat)"
 cwd="$(printf '%s' "$payload" | jq -r '.cwd // empty' 2>/dev/null)"
@@ -62,4 +56,5 @@ if [[ "$cwd" =~ /\.claude/worktrees/agent-[^/]+(/|$) ]]; then
 	fi
 fi
 
-printf '%s' "$payload" | "$rtk_bin" hook claude
+[ "$have_rtk" = 1 ] || exit 0
+printf '%s' "$payload" | rtk hook claude

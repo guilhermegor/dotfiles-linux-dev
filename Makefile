@@ -18,31 +18,6 @@
 run: export MAKE_BIN := $(MAKE)
 run:  ## Complete initial setup (RECOMMENDED first-time entry point)
 	@bash lib/run_chain.sh
-	@echo ""
-	@echo "╔════════════════════════════════════════════════════════════╗"
-	@echo "║                                                            ║"
-	@echo "║  🎉 Initial System Setup Complete!                         ║"
-	@echo "║                                                            ║"
-	@echo "║  ✅ Permissions set for all scripts                        ║"
-	@echo "║  ✅ Essential programs installed                           ║"
-	@echo "║  ✅ AI clients configured (Claude Code)                    ║"
-	@echo "║  ✅ Espanso packages installed                             ║"
-	@echo "║  ✅ Coding environment installed                           ║"
-	@echo "║  ✅ Bash profile loads ~/.bashrc                           ║"
-	@echo "║  ✅ Starship prompt and autocomplete configured            ║"
-	@echo "║  ✅ VS Code configured with extensions                     ║"
-	@echo "║  ✅ IRPF (Brazilian tax software) downloaded               ║"
-	@echo "║  ✅ Custom shortcuts configured                            ║"
-	@echo "║  ✅ Ubuntu workspace configured                            ║"
-	@echo "║                                                            ║"
-	@echo "║  Next steps:                                               ║"
-	@echo "║    • make setup_all_drivers  (configure hardware)          ║"
-	@echo "║    • make storage_setup      (configure storage)           ║"
-	@echo "║    • make vm_setup           (setup virtual machines)      ║"
-	@echo "║    • make help               (see all commands)            ║"
-	@echo "║                                                            ║"
-	@echo "╚════════════════════════════════════════════════════════════╝"
-	@echo ""
 
 ##@ System Setup
 
@@ -108,7 +83,7 @@ starship_undo_original:  ## Roll back Starship/Bash setup to the original config
 
 ##@ Hardware Drivers
 
-.PHONY: setup_bluetooth setup_keyboard setup_mouse setup_battery battery_full_charge setup_wifi setup_yubikey setup_all_drivers
+.PHONY: setup_bluetooth setup_keyboard setup_mouse setup_battery battery_full_charge setup_lid setup_wifi setup_displaylink setup_yubikey setup_all_drivers
 
 setup_bluetooth:  ## Setup Bluetooth adapter
 	@echo "Setting up Bluetooth adapter..."
@@ -128,11 +103,20 @@ setup_battery:  ## Cap laptop battery charging (.env BATTERY_*_THRESHOLD, defaul
 battery_full_charge:  ## Lift the battery cap: charge to 100% (until setup_battery runs again)
 	@bash drivers/battery_threshold.sh --full
 
+setup_lid:  ## Pin lid close behavior: lock when alone (never suspend), keep running when docked (no-op on desktops)
+	@bash drivers/lid_switch.sh
+
 # Not part of setup_all_drivers: it builds an out-of-tree kernel module for one
 # specific USB adapter, so it runs only when asked for on the machine that has it.
 setup_wifi:  ## Setup TP-Link USB WiFi adapter driver (only on the PC that has the adapter)
 	@echo "Setting up TP-Link WiFi adapter..."
 	@bash drivers/tplink_wifi_adapter.sh
+
+# Not part of setup_all_drivers: it builds the evdi kernel module through DKMS for
+# DisplayLink docks, so it runs only when asked for on the machine that has one.
+setup_displaylink:  ## Install the DisplayLink driver for USB docks (skips without a DisplayLink device)
+	@echo "Setting up the DisplayLink driver..."
+	@bash drivers/displaylink.sh
 
 setup_yubikey:  ## Install YubiKey software (ykman, pcscd, Authenticator, GPG/SSH, PAM)
 	@echo "Setting up YubiKey software..."
@@ -394,7 +378,7 @@ help:  ## Show this help message
 		printf "Usage:\n  make \033[36m<target>\033[0m\n"; \
 	} \
 	/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5); next } \
-	/^[a-zA-Z_][a-zA-Z_-]*:.*?## / { printf "  \033[36m%-25s\033[0m %s\n", $$1, $$2 }' \
+	/^[a-zA-Z_][a-zA-Z_-]*:.*?## / { printf "  \033[36m%-25s\033[0m %s\n", $$1, $$2; if ($$1 == "run") { fflush(); system("bash lib/run_chain.sh --list") } }' \
 	$(MAKEFILE_LIST)
 	@echo ""
 	@echo "💡 Common flows:"

@@ -1453,6 +1453,11 @@ install_claudestatus_bar() {
     run_or_echo cp -a "$src/claudestatus_bar/gnome-extension" "$ext_dir" || return 1
 
     gnome_extension_enable "$CLAUDESTATUS_BAR_UUID" "claudestatus top-bar" || return 1
+    local shell_major
+    shell_major="$(gnome-shell --version 2>/dev/null | grep -oE '[0-9]+' | head -n1)"
+    if [ -n "$shell_major" ] && ! grep -Eq "\"shell-version\"[^]]*\"$shell_major\"" "$src/claudestatus_bar/gnome-extension/metadata.json"; then
+        print_status "warning" "GNOME Shell $shell_major is not in the top-bar's shell-version: it will not load (OUT OF DATE)."
+    fi
     # A shell that already runs the old copy needs a restart to load the refreshed files.
     if [ "${DRY_RUN:-0}" != "1" ] && gnome_extension_known_to_shell "$CLAUDESTATUS_BAR_UUID"; then
         print_status "config" "Restart GNOME Shell to load the refreshed files: Alt+F2, 'r', Enter (X11) or log out and in (Wayland)."

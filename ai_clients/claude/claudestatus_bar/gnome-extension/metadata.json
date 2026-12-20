@@ -2,6 +2,6 @@
   "uuid": "claudestatus-bar@dotfiles-dev",
   "name": "claudestatus bar",
   "description": "Top-bar icon with the recommended account's session % and a stacked popover.",
-  "shell-version": ["46", "47", "48"],
+  "shell-version": ["46", "47", "48", "49"],
   "version": 1
 }

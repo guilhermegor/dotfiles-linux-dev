@@ -259,6 +259,11 @@ offer_workspace_reorg() {
         return 0
     fi
 
+    if [ -n "${RUN_CHAIN_ACTIVE:-}" ]; then
+        print_status "info" "Part of make run — ubuntu_workspace runs later in the chain."
+        return 0
+    fi
+
     if [ ! -t 0 ]; then
         print_status "info" "Non-interactive run — skipping GNOME app-folder reorg."
         print_status "info" "Apply placement later with: make ubuntu_workspace"
