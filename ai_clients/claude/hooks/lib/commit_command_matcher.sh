@@ -2008,7 +2008,10 @@ _expand_function_cd() {
     elif [[ "$first" == '}' ]]; then
         # a nested `{ ..; }` group closes before the function body does
         _XDEFD=$((_XDEFD - 1))
-        ((_XDEFD > 0)) || _XDEFN=''
+        if ((_XDEFD <= 0)); then
+            _XDEFN=''
+            [[ -n "$_XDEFSV" ]] && { _XDIR_OK="${_XDEFSV%:*}" _XDIR_CD="${_XDEFSV#*:}" _XDEFSV=''; }
+        fi
         return 0
     fi
     _expand_redefined_cd
@@ -2016,6 +2019,8 @@ _expand_function_cd() {
         [[ "$w" == '{' ]] && _XDEFD=$((_XDEFD + 1))
         if [[ "$w" == cd || "$w" == pushd || "$w" == popd ]]; then
             _XCDFUNCS+="$_XDEFN "
+            [[ -z "$_XDEFSV" ]] && _XDEFSV="$_XDIR_OK:$_XDIR_CD"   # the body moves only when called: unknown until it closes
+            _XDIR_OK=0 _XDIR_CD=1
             return 2
         fi
     done
@@ -2222,7 +2227,7 @@ _expand_frames_close() {
 commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
-    _XLASTPIPE=0 _XSRCPATH=1 _XPATHBAD=0 _XLINKED=0 _XDEFD=0 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
+    _XLASTPIPE=0 _XSRCPATH=1 _XPATHBAD=0 _XLINKED=0 _XDEFD=0 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XDEFSV='' _XFORK=0
     _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES="$([[ "${_CCM_BYTES:-}" =~ ^[0-9]+$ ]] && echo "$_CCM_BYTES" || echo 0)" _XCAP=36864 _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
     _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }

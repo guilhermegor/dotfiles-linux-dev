@@ -2087,3 +2087,14 @@ path_tree() {
     assert_refused 'while ( git commit --no-verify -m x ); do break; done'
     assert_allowed 'if ( bash ok.sh ); then :; fi'
 }
+
+@test "#1339: a function whose body runs cd leaves the directory unknown once called" {
+    mkdir -p sub
+    printf '%s\n' 'echo hi' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > sub/x.sh
+    assert_refused 'f () { cd sub; bash x.sh; }; f'
+    assert_refused 'f() { cd sub; bash x.sh; }; f'
+    assert_refused 'f () { cd sub; }; f; bash x.sh'
+    assert_allowed 'f () { true; bash x.sh; }; f'
+    assert_allowed 'f () { cd sub; }; bash x.sh'
+}
