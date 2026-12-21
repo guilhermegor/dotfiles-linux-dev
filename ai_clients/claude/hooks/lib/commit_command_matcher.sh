@@ -1994,7 +1994,8 @@ _expand_function_cd() {
     if [[ "$first" == function && -n "${_CMD_WORDS[1]:-}" ]]; then
         _XDEFN="${_CMD_WORDS[1]%%(*}" _XDEFD=0
     elif [[ "$_CMD_END" == 16 ]] && { [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 ]] \
-        || [[ "$first" == [A-Za-z_]* && "${_CMD_WORDS[1]:-}" == '(' && ${#_CMD_WORDS[@]} -eq 2 ]]; }; then
+        || [[ "$first" == [A-Za-z_]* && " if while until elif then else do time " != *" $first "* \
+            && "${_CMD_WORDS[1]:-}" == '(' && ${#_CMD_WORDS[@]} -eq 2 ]]; }; then
         _XDEFN="${first%(}" _XDEFD=0
         _expand_redefined_cd
         return 0
@@ -2029,13 +2030,16 @@ _expand_note_leftovers() {
     local w prev='' cmd=''
     for w in "${_CMD_WORDS[@]}"; do
         case "$w" in
-            for | read | unset | declare | typeset | local | printf | shopt | enable) cmd="$w" prev="$w"; continue ;;
+            for | read | unset | declare | typeset | local | printf | shopt | enable)
+                # the first keyword is the command; a later one is only an operand of it
+                if [[ -z "$cmd" ]]; then cmd="$w" prev="$w"; continue; fi ;;
         esac
         case "$cmd" in
             for) [[ "$prev" == for && "$w" == PATH ]] && _XPATHBAD=1 ;;
-            read | unset | declare | typeset | local) [[ "$w" == PATH ]] && _XPATHBAD=1 ;;
+            read | unset) [[ "$w" == PATH ]] && _XPATHBAD=1 ;;
+            declare | typeset | local) [[ "$w" == PATH || "$w" == *=PATH ]] && _XPATHBAD=1 ;;
             printf) [[ "$w" == -vPATH || "$prev" == -v && "$w" == PATH ]] && _XPATHBAD=1 ;;
-            shopt) [[ "$w" == -[a-z]*[us]* && " ${_CMD_WORDS[*]} " == *' sourcepath '* && ${#w} -gt 2 ]] && { _XPATHBAD=1 _XSRCPATH=1; } ;;
+            shopt) [[ "$w" == -*[us]* && " ${_CMD_WORDS[*]} " == *' sourcepath '* && ${#w} -gt 2 ]] && { _XPATHBAD=1 _XSRCPATH=1; } ;;
             enable) [[ "$w" == cd || "$w" == pushd || "$w" == popd ]] && _XCDFUNCS+="$w " ;;
         esac
         prev="$w"

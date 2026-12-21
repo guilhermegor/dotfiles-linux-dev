@@ -2015,51 +2015,62 @@ desync_tree() {
 
 # --- #1339: leftover shapes where the expander follows a different dir or PATH than bash ---------
 
+# bin/t.sh is the file bash would read; ok2.sh is a harmless file on a PATH entry, so an allowed
+# control that sources it by a slash-less name fails if the PATH lookup was over-marked unknown.
 path_tree() {
     desync_tree
-    mkdir -p bin
+    mkdir -p bin bin2
     printf '%s\n' 'git commit --no-verify -m x' > bin/t.sh
     printf '%s\n' 'echo hi' > t.sh
+    printf '%s\n' 'echo hi' > bin2/ok2.sh
+    export PATH="$TEST_TMP/bin2:$PATH"
 }
 
 @test "#1339: a for loop variable named PATH makes the sourcepath lookup unknown" {
     path_tree
     assert_refused 'for PATH in bin; do source t.sh; done'
-    assert_allowed 'for f in *; do source ./t.sh; done'
+    assert_allowed 'for f in *; do source ok2.sh; done'
 }
 
 @test "#1339: read into PATH makes the sourcepath lookup unknown" {
     path_tree
     assert_refused 'read PATH <<< bin; source t.sh'
-    assert_allowed 'read NAME <<< bin; source ./t.sh'
+    assert_refused 'read -p printf PATH <<< bin; source t.sh'
+    assert_refused 'while read PATH; do source t.sh; done <<< bin'
+    assert_allowed 'read NAME <<< bin; source ok2.sh'
 }
 
 @test "#1339: printf -v PATH makes the sourcepath lookup unknown" {
     path_tree
     assert_refused 'printf -v PATH %s bin; source t.sh'
-    assert_allowed 'printf -v NAME %s bin; source ./t.sh'
+    assert_allowed 'printf -v NAME %s bin; source ok2.sh'
 }
 
-@test "#1339: unset PATH and declare PATH make the sourcepath lookup unknown" {
+@test "#1339: unset and declare naming PATH make the sourcepath lookup unknown" {
     path_tree
     assert_refused 'unset PATH; source t.sh'
-    assert_refused 'declare -n PATH=bin; source t.sh'
-    assert_allowed 'unset FOO; source ./t.sh'
+    assert_refused 'unset printf PATH; source t.sh'
+    assert_refused 'declare PATH; source t.sh'
+    assert_refused 'declare -n ref=PATH; ref=bin; source t.sh'
+    assert_allowed 'unset FOO; source ok2.sh'
+    assert_allowed 'declare -n ref=FOO; source ok2.sh'
 }
 
 @test "#1339: a shopt flag cluster with u or s naming sourcepath is unknown" {
     path_tree
-    export PATH="$TEST_TMP/bin:$PATH"
     assert_refused 'shopt -u sourcepath; shopt -qs sourcepath; source t.sh'
+    assert_refused 'shopt -u sourcepath; shopt -sq sourcepath; source t.sh'
     printf '%s\n' 'echo hi' > bin/t.sh
     printf '%s\n' 'git commit --no-verify -m x' > t.sh
     assert_refused 'shopt -qu sourcepath; source t.sh'
-    assert_allowed 'shopt -q sourcepath; source t.sh'
+    assert_refused 'shopt -uq sourcepath; source t.sh'
+    assert_allowed 'shopt -q sourcepath; source ok2.sh'
 }
 
 @test "#1339: enable naming cd leaves the directory unknown" {
     desync_tree
     assert_refused 'enable -n cd; cd sub; bash x.sh'
+    assert_refused 'enable -n read cd; cd sub; bash x.sh'
     assert_allowed 'enable -n echo; cd sub; bash x.sh'
 }
 
@@ -2068,4 +2079,11 @@ path_tree() {
     assert_refused 'cd () { :; }; cd sub; bash x.sh'
     assert_refused 'f () { cd sub; }; f; bash x.sh'
     assert_allowed 'f () { true; }; f; bash ok.sh'
+}
+
+@test "#1339: if ( and while ( are not function definitions" {
+    desync_tree
+    assert_refused 'if ( git commit --no-verify -m x ); then :; fi'
+    assert_refused 'while ( git commit --no-verify -m x ); do break; done'
+    assert_allowed 'if ( bash ok.sh ); then :; fi'
 }
