@@ -1997,6 +1997,15 @@ alt_dir_tree() {
     assert_allowed $'cat <<\'EOF\'\n*.txt\nEOF'
 }
 
+@test "#1327: everyday globs stay allowed in a directory holding the files they match" {
+    : > a.txt && : > README.md
+    assert_allowed 'case "$f" in *.md) echo hi ;; esac'
+    assert_allowed $'case "$f" in\n  *.txt) echo a ;;\n  *.txt) echo b ;;\n  *.md) echo c ;;\nesac'
+    assert_allowed '[[ x == *.md ]] && echo hi'
+    assert_allowed $'cat <<\'EOF\'\n*.md\nEOF'
+    assert_allowed 'for f in *.md; do echo "$f"; done'
+}
+
 @test "#1327: a glob command word that matches a file is refused, one that matches nothing is not" {
     mkdir bin && : > bin/tool1 && chmod +x bin/tool1
     assert_refused './bin/tool* x'
