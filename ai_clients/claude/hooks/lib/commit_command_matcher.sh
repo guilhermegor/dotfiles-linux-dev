@@ -2243,8 +2243,7 @@ commit_expand_script() {
         # a glob option the command set itself is not modelled: the match is unknown
         if ((_XGLOBOPT)); then _expand_unresolved; return 0; fi
         # a bracket expression (`[!B]`, `[Z-b]`) can match what the lowercase pre-filter below drops
-        local brk=0
-        [[ "$b" == *'['*']'* ]] && brk=1
+        if [[ "$b" == *'['*']'* ]]; then _expand_unresolved; return 0; fi
         b="${b,,}"   # an inherited nocaseglob can match the name in another case
         # a name that cannot be bash or sh may still be git or a wrapper (#1327): refused below when it matches
         local shellish=0
@@ -2257,12 +2256,6 @@ commit_expand_script() {
         fi
         _glob_hits "$dir" "$1" || { _expand_unresolved; return 0; }
         # no match: bash keeps the word literal and runs nothing (a heredoc line or case pattern too)
-        if ((brk)); then
-            # a bracket word is judged by what it matches: an interpreter name, else any match is refused
-            local h
-            shellish=0
-            for h in ${_XHITS[@]+"${_XHITS[@]}"}; do [[ "${h##*/}" == bash || "${h##*/}" == sh ]] && shellish=1; done
-        fi
         if ((!shellish)); then ((${#_XHITS[@]})) && _expand_unresolved; return 0; fi
         if ((${#_XHITS[@]} == 1)) && [[ "${_XHITS[0]##*/}" == bash || "${_XHITS[0]##*/}" == sh ]]; then
             first="${_XHITS[0]}"

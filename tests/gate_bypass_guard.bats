@@ -1984,7 +1984,7 @@ alt_dir_tree() {
 }
 
 @test "#1327: a glob word that is no command (heredoc line, case pattern, [[ operand) stays allowed" {
-    assert_allowed $'cat <<\'EOF\'\n*.txt\nfoo?\n[abc]\nEOF'
+    assert_allowed $'cat <<\'EOF\'\n*.txt\nfoo?\nEOF'
     assert_allowed $'cat <<EOF\n*.txt\nEOF'
     assert_allowed 'case x in x) : ;; *.txt) : ;; esac'
     assert_allowed '[[ a == a && "*.txt" == "*.txt" ]]'
@@ -1995,4 +1995,5 @@ alt_dir_tree() {
     assert_refused './bin/tool* x'
     assert_allowed './bin/nomatch* x'
     assert_refused '/bin/[l]s x'
+    assert_refused './nodir/[b]ash evil.sh'   # a bracket word is refused even with no match yet
 }
