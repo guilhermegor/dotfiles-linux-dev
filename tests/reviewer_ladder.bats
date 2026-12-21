@@ -1777,6 +1777,17 @@ SH
     [[ "$prompt" == *"NOTE: diff truncated"*"End with a '## Verdict' section"*"Diff:"* ]]
 }
 
+@test "a diff with a latin-1 byte reaches the claude rung as valid UTF-8 (#1351)" {
+    _fake_claude_review
+    _partial_repo small
+    printf 'caf\xe7 \xc3\xa9\n' >"$BATS_TEST_TMPDIR/wd/f"
+    git -C "$BATS_TEST_TMPDIR/wd" -c user.email=a@b -c user.name=t commit -q -am z
+    run _run_runtime_review claude default "" 7 "$BATS_TEST_TMPDIR/wd"
+    [ "$status" -eq 0 ]
+    iconv -f UTF-8 -t UTF-8 "$BATS_TEST_TMPDIR/claude.prompt" >/dev/null
+    grep -qF 'caf\xe7' "$BATS_TEST_TMPDIR/claude.prompt"
+}
+
 @test "a diff under the cap carries no partial-review notice (#636)" {
     _fake_claude_review
     _partial_repo small
