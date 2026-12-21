@@ -44,7 +44,7 @@ function claudestatusBin() {
 const bin = fs.realpathSync(claudestatusBin());
 const dist = path.join(path.dirname(bin), "..", "dist");
 const load = (name) => import(pathToFileURL(path.join(dist, name)).href);
-const { listAccounts } = await load("accounts.js");
+const { listAccounts, getAccountsDir } = await load("accounts.js");
 const api = await load("api.js");
 const names = listAccounts().map((a) => a.name);
 
@@ -56,8 +56,13 @@ function plainBrowserLogin(name) {
         ? [process.env.CLAUDESTATUS_BROWSER]
         : ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
     const browser = candidates.find((c) => spawnSync("which", [c], { stdio: "ignore" }).status === 0);
-    if (!browser) return;
-    const profile = path.join(dist, "..", "accounts", `profile-${String(name).trim()}`);
+    if (!browser) {
+        if (process.env.CLAUDESTATUS_BROWSER) console.log(`CLAUDESTATUS_BROWSER not found: ${process.env.CLAUDESTATUS_BROWSER}`);
+        return;
+    }
+    // the same folder claudestatus's api.js getProfileDir() uses
+    const accounts = getAccountsDir ? getAccountsDir() : path.join(dist, "..", "accounts");
+    const profile = path.join(accounts, `profile-${String(name).trim()}`);
     fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     console.log("Log in to Claude in the window that opens, then close it.");
     // waits until the window closes: a separate profile is its own Chrome process

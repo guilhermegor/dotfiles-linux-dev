@@ -68,6 +68,7 @@ fake_browser() {
 }
 
 @test "add with no browser on PATH runs claudestatus add alone" {
+    unset CLAUDESTATUS_BROWSER
     run refresh_add work
     [ "$status" -eq 0 ]
     [ ! -e "$HOME/browser_call" ]
@@ -78,4 +79,11 @@ fake_browser() {
     CLAUDESTATUS_BROWSER="$(fake_browser)" run refresh_add taken
     [ "$status" -eq 1 ]
     [ ! -e "$HOME/browser_call" ]
+}
+
+@test "a CLAUDESTATUS_BROWSER that is not found is reported, and claudestatus add still runs" {
+    CLAUDESTATUS_BROWSER="$BATS_TEST_TMPDIR/no-such-browser" run refresh_add work
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"CLAUDESTATUS_BROWSER not found"* ]]
+    [ "$(cat "$HOME/cli_call")" = "$NVM_BIN/node add work" ]
 }
