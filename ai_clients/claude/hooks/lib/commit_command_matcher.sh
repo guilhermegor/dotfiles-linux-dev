@@ -2256,7 +2256,15 @@ commit_expand_script() {
         fi
         _glob_hits "$dir" "$1" || { _expand_unresolved; return 0; }
         # no match: bash keeps the word literal and runs nothing (a heredoc line or case pattern too)
-        if ((!shellish)); then ((${#_XHITS[@]})) && _expand_unresolved; return 0; fi
+        if ((!shellish)); then
+            # a match runs only when it is executable: a data file (`*.txt` in a case or heredoc) cannot
+            local h
+            for h in ${_XHITS[@]+"${_XHITS[@]}"}; do
+                [[ "$h" == /* ]] || h="$dir/$h"
+                [[ -x "$h" ]] && { _expand_unresolved; break; }
+            done
+            return 0
+        fi
         if ((${#_XHITS[@]} == 1)) && [[ "${_XHITS[0]##*/}" == bash || "${_XHITS[0]##*/}" == sh ]]; then
             first="${_XHITS[0]}"
         else

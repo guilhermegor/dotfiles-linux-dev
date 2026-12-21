@@ -1990,8 +1990,15 @@ alt_dir_tree() {
     assert_allowed '[[ a == a && "*.txt" == "*.txt" ]]'
 }
 
+@test "#1327: a case pattern or [[ operand that matches a data file stays allowed" {
+    : > x.txt
+    assert_allowed 'case x in x) : ;; *.txt) : ;; esac'
+    assert_allowed '[[ a == a && "*.txt" == "*.txt" ]]'
+    assert_allowed $'cat <<\'EOF\'\n*.txt\nEOF'
+}
+
 @test "#1327: a glob command word that matches a file is refused, one that matches nothing is not" {
-    mkdir bin && : > bin/tool1
+    mkdir bin && : > bin/tool1 && chmod +x bin/tool1
     assert_refused './bin/tool* x'
     assert_allowed './bin/nomatch* x'
     assert_refused '/bin/[l]s x'
