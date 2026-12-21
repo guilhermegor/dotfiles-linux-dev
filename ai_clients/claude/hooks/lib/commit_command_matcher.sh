@@ -2001,14 +2001,21 @@ _expand_def_started() {
 # body moves nothing now, so it is not applied; calling the function later makes the directory unknown.
 _expand_function_cd() {
     local w first="${_CMD_WORDS[0]:-}"
+    # the first command after a definition opens must start the brace body: any other body (a subshell,
+    # `if`, ...) ends the definition at once and is read as ordinary commands (#1339)
+    if ((_XDEFNEW)) && [[ -n "$first" ]]; then
+        _XDEFNEW=0
+        [[ "$first" == '{' ]] || { _XDEFN='' _XDEFD=0; }
+    fi
     if [[ "$first" == function && -n "${_CMD_WORDS[1]:-}" ]]; then
         _expand_def_started
         _XDEFN="${_CMD_WORDS[1]%%(*}" _XDEFD=0
+        [[ " ${_CMD_WORDS[*]} " == *' { '* ]] || _XDEFNEW=1
     elif [[ "$_CMD_END" == 16 ]] && { [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 ]] \
         || [[ "$first" == [A-Za-z_]* && " if while until elif then else do time coproc " != *" $first "* \
             && "${_CMD_WORDS[1]:-}" == '(' && ${#_CMD_WORDS[@]} -eq 2 ]]; }; then
         _expand_def_started
-        _XDEFN="${first%(}" _XDEFD=0
+        _XDEFN="${first%(}" _XDEFD=0 _XDEFNEW=1
         _expand_redefined_cd
         return 0
     elif [[ -z "$_XDEFN" ]]; then
@@ -2031,7 +2038,7 @@ _expand_function_cd() {
         [[ "$w" == '{' ]] && _XDEFD=$((_XDEFD + 1))
         if [[ "$w" == cd || "$w" == pushd || "$w" == popd ]]; then
             _XCDFUNCS+="$_XDEFN "
-            ((_XDEFD > 0)) && [[ -z "$_XDEFSV" ]] && _XDEFSV="$_XDIR_OK:$_XDIR_CD"   # a brace body moves only when called: unknown until it closes; a subshell body has nothing to restore
+            [[ -z "$_XDEFSV" ]] && _XDEFSV="$_XDIR_OK:$_XDIR_CD"   # a brace body moves only when called: unknown until it closes
             _XDIR_OK=0 _XDIR_CD=1
             return 2
         fi
@@ -2239,7 +2246,7 @@ _expand_frames_close() {
 commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
-    _XLASTPIPE=0 _XSRCPATH=1 _XPATHBAD=0 _XLINKED=0 _XDEFD=0 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XDEFSV='' _XFORK=0
+    _XLASTPIPE=0 _XSRCPATH=1 _XPATHBAD=0 _XLINKED=0 _XDEFD=0 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XDEFSV='' _XDEFNEW=0 _XFORK=0
     _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES="$([[ "${_CCM_BYTES:-}" =~ ^[0-9]+$ ]] && echo "$_CCM_BYTES" || echo 0)" _XCAP=36864 _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
     _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }

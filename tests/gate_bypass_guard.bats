@@ -2197,3 +2197,15 @@ path_tree() {
     assert_refused 'f() ( : ); cd sub; { :; }; bash x.sh'
     assert_allowed 'f () ( : ); bash ok.sh'
 }
+
+@test "#1339: a function body that does not open with a brace ends the definition" {
+    mkdir -p sub
+    printf '%s\n' 'echo hi' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > sub/x.sh
+    assert_refused 'f () ( : ); { cd sub; }; bash x.sh'
+    assert_refused 'f () if :; then :; fi; { cd sub; }; bash x.sh'
+    assert_refused 'f () { if :; then :; fi; }; { cd sub; }; bash x.sh'
+    assert_refused $'f ()\n{ cd sub; bash x.sh; }; f'
+    assert_allowed 'f () { cd sub; }; bash x.sh'
+    assert_allowed 'f() { (cd sub && ls); }; f; bash x.sh'
+}
