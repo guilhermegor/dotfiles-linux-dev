@@ -30,6 +30,11 @@ if [ -z "$target" ]; then
     exit 0
 fi
 
+# Unreadable (the running kernel was removed by an upgrade) means unknown, not "no driver".
+if [ ! -r "$MODULES_ALIAS" ]; then
+    print_status "error" "Cannot read $MODULES_ALIAS — reboot and re-run; nothing changed"
+    exit 1
+fi
 # Recent kernels ship rtw88 for these adapters: building it again gains nothing.
 if grep -qiE "^alias usb:v${TPLINK_USB_VENDOR}p${target}d" "$MODULES_ALIAS" 2> /dev/null; then
     print_status "success" "The running kernel already has a driver for ${TPLINK_USB_VENDOR}:${target} — nothing to build"
@@ -56,7 +61,8 @@ sudo rm -r /usr/src/rtw88-0.6 # Remove cloned source code directory
 cd /home/$USER || exit 1
 git clone https://github.com/lwfinger/rtw88
 cd rtw88 || exit 1
-if ! { make && sudo make install && sudo make install_fw; }; then
+# Firmware first: installed modules make the next run stop at the check above.
+if ! { make && sudo make install_fw && sudo make install; }; then
     print_status "error" "rtw88 build or install failed — see the output above"
     exit 1
 fi

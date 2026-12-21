@@ -58,6 +58,17 @@ teardown() {
     [ ! -s "$CALLS" ]
 }
 
+@test "supported adapter but the kernel driver list is unreadable: error, nothing runs" {
+    echo "Bus 001 Device 004: ID 2357:012d TP-Link Archer T3U" > "$LSUSB_OUT"
+    rm "$MODULES_ALIAS"
+
+    run bash "$SCRIPT"
+
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"nothing changed"* ]]
+    [ ! -s "$CALLS" ]
+}
+
 @test "supported adapter without a kernel driver: the build starts" {
     printf '%s\n' "Bus 001 Device 003: ID 2357:0604 TP-Link Bluetooth" \
         "Bus 001 Device 004: ID 2357:012d TP-Link Archer T3U" > "$LSUSB_OUT"
