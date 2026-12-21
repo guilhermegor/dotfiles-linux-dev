@@ -2261,7 +2261,7 @@ commit_expand_script() {
             local h
             for h in ${_XHITS[@]+"${_XHITS[@]}"}; do
                 [[ "$h" == /* ]] || h="$dir/$h"
-                [[ -x "$h" ]] && { _expand_unresolved; break; }
+                [[ -f "$h" && -x "$h" ]] && { _expand_unresolved; break; }
             done
             return 0
         fi

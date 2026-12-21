@@ -2006,6 +2006,15 @@ alt_dir_tree() {
     assert_allowed 'for f in *.md; do echo "$f"; done'
 }
 
+@test "#1327: a glob that matches only directories stays allowed, one that also matches an executable file does not" {
+    mkdir srcdir docs
+    assert_allowed 'case "$x" in a) : ;; src*) : ;; esac'
+    assert_allowed $'case "$x" in\n  src*) : ;;\n  docs*) : ;;\nesac'
+    assert_allowed $'cat <<\'EOF\'\ndocs*\nEOF'
+    : > srctool && chmod +x srctool
+    assert_refused './src* x'
+}
+
 @test "#1327: a glob command word that matches a file is refused, one that matches nothing is not" {
     mkdir bin && : > bin/tool1 && chmod +x bin/tool1
     assert_refused './bin/tool* x'
