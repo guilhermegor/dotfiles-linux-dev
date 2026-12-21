@@ -11,7 +11,7 @@ Per-device hardware driver and configuration scripts.
 | `mouse.sh` | MX Master — natural scrolling, xbindkeys workspace buttons |
 | `setup_keyboard.sh` | GNOME input sources: merges English (US, first; an existing `us+...` variant is kept) + Portuguese (Brazil, ABNT2 = xkb `br`) into the current list, ensures `<Super>space` in `switch-input-source`, reads each setting back, then cedilla fix (sudo for `/etc/environment`) |
 | `bluetooth_adapter.sh` | Bluetooth adapter setup |
-| `tplink_wifi_adapter.sh` | TP-Link USB Wi-Fi adapter driver install (skips without the adapter; not in `setup_all_drivers`) |
+| `tplink_wifi_adapter.sh` | TP-Link USB Wi-Fi adapter driver install (stops unless the exact adapter is plugged in and the kernel has no driver for it; not in `setup_all_drivers`) |
 | `battery_threshold.sh` | Laptop charge cap (`.env` `BATTERY_*_THRESHOLD`, default 75/80) via `charge_control_*_threshold` / IdeaPad `conservation_mode` + boot unit; `--full` lifts it; no-op on desktops |
 | `yubikey.sh` | YubiKey — ykman, pcscd, Yubico Authenticator, GPG/SSH, PAM (install-only) |
 

@@ -108,7 +108,7 @@ setup_lid:  ## Pin lid close behavior: lock when alone (never suspend), keep run
 
 # Not part of setup_all_drivers: it builds an out-of-tree kernel module for one
 # specific USB adapter, so it runs only when asked for on the machine that has it.
-setup_wifi:  ## Setup TP-Link USB WiFi adapter driver (only on the PC that has the adapter)
+setup_wifi:  ## Setup TP-Link USB WiFi adapter driver (changes nothing without the exact adapter)
 	@echo "Setting up TP-Link WiFi adapter..."
 	@bash drivers/tplink_wifi_adapter.sh
 
