@@ -62,7 +62,7 @@ fake_browser() {
     [ "$status" -eq 0 ]
     [ "$(cat "$HOME/order")" = before ]
     local profile="$BATS_TEST_TMPDIR/nvm/lib/claudestatus/accounts/profile-work"
-    [ "$(cat "$HOME/browser_call")" = "--user-data-dir=$profile --no-first-run --no-default-browser-check https://claude.ai/login" ]
+    [ "$(cat "$HOME/browser_call")" = "--user-data-dir=$profile --password-store=basic --no-first-run --no-default-browser-check https://claude.ai/login" ]
     [ "$(stat -c %a "$profile")" = 700 ]
     [ "$(cat "$HOME/cli_call")" = "$NVM_BIN/node add work" ]
 }

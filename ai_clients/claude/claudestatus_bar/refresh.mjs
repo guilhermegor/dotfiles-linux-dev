@@ -61,7 +61,9 @@ function plainBrowserLogin(name) {
     fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     console.log("Log in to Claude in the window that opens, then close it.");
     // waits until the window closes: a separate profile is its own Chrome process
-    spawnSync(browser, [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+    // basic: claudestatus's Playwright Chrome runs with --password-store=basic and cannot decrypt
+    // cookies a keyring-backed Chrome wrote, so it would see the profile logged out.
+    spawnSync(browser, [`--user-data-dir=${profile}`, "--password-store=basic", "--no-first-run", "--no-default-browser-check",
         "https://claude.ai/login"], { stdio: "inherit" });
 }
 
