@@ -4,7 +4,7 @@
 #
 # Pins what closing the laptop lid does, so it does not depend on defaults a
 # GNOME, systemd or Ubuntu update can change:
-#   laptop alone (battery or charger) -> lock the session, never suspend
+#   laptop alone (battery or charger) -> suspend
 #   docked / external monitor         -> ignore: keeps running, monitors stay on
 #
 # logind decides per lid close, in this order: docked (a dock, or more than one
@@ -37,8 +37,8 @@ LID_DIR="${LID_DIR:-/proc/acpi/button/lid}"
 
 DROPIN_CONTENT='# Managed by dotfiles-dev drivers/lid_switch.sh — re-run it to restore.
 [Login]
-HandleLidSwitch=lock
-HandleLidSwitchExternalPower=lock
+HandleLidSwitch=suspend
+HandleLidSwitchExternalPower=suspend
 HandleLidSwitchDocked=ignore'
 
 run_root() {
@@ -68,7 +68,7 @@ write_dropin() {
 }
 
 # gnome-settings-daemon can take its own handle-lid-switch inhibitor and then
-# suspends per these keys regardless of logind (default: suspend), so pin them.
+# acts on these keys (default: suspend) even when docked; pin them so only logind decides.
 pin_gnome_lid_actions() {
     local key
     command -v gsettings > /dev/null || return 0
@@ -104,8 +104,8 @@ main() {
 
     pin_gnome_lid_actions
 
-    print_status "config" "alone, on battery: lock (never suspend)"
-    print_status "config" "alone, on charger: lock (never suspend)"
+    print_status "config" "alone, on battery: suspend"
+    print_status "config" "alone, on charger: suspend"
     print_status "config" "docked / external monitor: ignore (keeps running)"
 }
 
