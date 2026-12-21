@@ -2,8 +2,8 @@
 //
 //   node refresh.mjs usage    -> fetchAllUsage (API, no browser); snapshot saved to usage.json
 //   node refresh.mjs billing  -> fetchAllBilling (re-scrapes only what the #733 cache lacks)
-//   node refresh.mjs add <name>          -> validate, run `claudestatus add`
-//                                          (#751; the browser login it opens is expected)
+//   node refresh.mjs add <name>          -> validate, log in in a plain Chrome (#1349), then run
+//                                          `claudestatus add`, which saves the session (#751)
 //
 // The CLI prints a chalk table, so the usage snapshot is taken by importing the same api.js the
 // CLI uses. dist/ is found from the `claudestatus` binary on PATH.
@@ -48,6 +48,23 @@ const { listAccounts } = await load("accounts.js");
 const api = await load("api.js");
 const names = listAccounts().map((a) => a.name);
 
+// claude.ai shows a captcha to the Playwright-driven Chrome of `claudestatus add`, and it takes no
+// clicks there (#1349). So log in first in a plain Chrome on the same profile: once it is logged
+// in, `claudestatus add` only confirms the session and saves it. No browser found: old flow.
+function plainBrowserLogin(name) {
+    const candidates = process.env.CLAUDESTATUS_BROWSER
+        ? [process.env.CLAUDESTATUS_BROWSER]
+        : ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"];
+    const browser = candidates.find((c) => spawnSync("which", [c], { stdio: "ignore" }).status === 0);
+    if (!browser) return;
+    const profile = path.join(dist, "..", "accounts", `profile-${String(name).trim()}`);
+    fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
+    console.log("Log in to Claude in the window that opens, then close it.");
+    // waits until the window closes: a separate profile is its own Chrome process
+    spawnSync(browser, [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+        "https://claude.ai/login"], { stdio: "inherit" });
+}
+
 if (kind === "add") {
     const [name] = process.argv.slice(3);
     const problem = validateName(name, names);
@@ -55,6 +72,7 @@ if (kind === "add") {
         console.error(problem);
         process.exit(1);
     }
+    plainBrowserLogin(name);
     const { cmd, args } = addCommand(name);
     const r = spawnSync(cmd, args, { stdio: "inherit" });
     if (r.status !== 0) {

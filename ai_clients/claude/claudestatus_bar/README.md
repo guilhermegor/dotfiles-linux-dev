@@ -13,8 +13,12 @@ countdowns, renewal, data age) and two buttons. `model.mjs` shapes the data.
 - **Refresh billing** runs `refresh.mjs billing`, which calls the installed, patched
   `fetchAllBilling` (re-scrapes only what the cache lacks).
 - **+ Add account** (#751) opens a dialog (name). `refresh.mjs add <name>`
-  rejects an empty name, a `/` or an existing account, then runs `claudestatus add <name>` (the
-  browser login opens).
+  rejects an empty name, a `/` or an existing account. It then opens a plain Chrome on the
+  account's profile (`<claudestatus>/accounts/profile-<name>`): log in there, then close the
+  window. Last, it runs `claudestatus add <name>`, which finds the session and saves it (#1349).
+  The automated Chrome of `claudestatus add` shows a captcha that takes no clicks, so the login
+  happens before it. Set `CLAUDESTATUS_BROWSER` to pick the browser. With no Chrome or Chromium
+  found, `claudestatus add` runs alone.
 - Prerequisites: `claudestatus` installed and patched (`ai_clients/claude/lib/patch_claudestatus.sh`),
   `node`, GNOME Shell 46-49. Press **Refresh usage** once, because there is no snapshot
   before that.
