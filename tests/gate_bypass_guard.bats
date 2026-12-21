@@ -1500,7 +1500,7 @@ alt_dir_tree() {
     assert_refused '/bin/ba?h evil.sh'
     assert_refused '/b*/bash evil.sh'
     assert_allowed '/bin/ba?h ok.sh'
-    assert_allowed '/bin/ls*'
+    assert_refused '/bin/ls*'   # #1327: it matches real files, so the expansion is unmodelled
 }
 
 @test "#1205: a case pattern paren does not close the subshell around it" {
@@ -1737,7 +1737,7 @@ alt_dir_tree() {
     assert_refused './bin/*sh evil.sh'
     assert_refused './bin/ba?h evil.sh'
     assert_refused 'b?sh evil.sh'
-    assert_allowed './bin/ls* ok.sh'
+    assert_allowed './bin/ls* ok.sh'   # matches nothing: bash keeps the word literal (#1327)
 }
 
 @test "#1199: a big direct non-.sh file is refused, a real binary or a spoofed ELF header notwithstanding" {
@@ -1777,7 +1777,7 @@ alt_dir_tree() {
 @test "#1296: an interpreter glob with no match is unresolved" {
     evil_script_tree
     assert_refused './nodir/ba?h ok.sh'
-    assert_allowed './nodir/ls* ok.sh'
+    assert_allowed './nodir/ls* ok.sh'   # matches nothing: bash keeps the word literal (#1327)
 }
 
 @test "#1296: a glob match named with a dollar sign or backtick is still read" {
@@ -1951,7 +1951,83 @@ alt_dir_tree() {
     evil_script_tree
     assert_refused 'shopt -s nocaseglob; /bin/BAS? evil.sh'
     assert_refused '/bin/BAS? evil.sh'
-    assert_allowed '/bin/ls* ok.sh'
+    assert_refused '/bin/ls* ok.sh'   # #1327: it matches real files, so the expansion is unmodelled
+}
+
+# --- #1327: a glob command word, an extglob command word or script name ------------------------
+
+@test "#1327: a glob command word naming git is refused" {
+    mkdir bin && ln -s "$(command -v git)" bin/git
+    assert_refused './bin/g?t commit --no-verify -m x'
+    assert_refused './bin/[g]it commit --no-verify -m x'
+    assert_refused '/usr/bin/gi* commit --no-verify -m x'
+    assert_refused 'FOO=1 ./bin/g?t commit --no-verify -m x'
+    assert_refused 'sudo ./bin/g?t commit --no-verify -m x'
+    assert_refused 'rtk ./bin/g?t commit --no-verify -m x'
+    assert_refused 'rtk proxy ./bin/g?t commit --no-verify -m x'
+    assert_refused 'rtk bypass ./bin/g?t commit --no-verify -m x'
+    assert_refused 'echo hi | ./bin/g?t commit --no-verify -m x'
+}
+
+@test "#1327: a glob command word naming a wrapper is refused" {
+    assert_refused '/usr/bin/en? bash evil.sh'
+}
+
+@test "#1327: an extglob script argument or command word is refused" {
+    assert_refused 'bash @(evil).sh'
+    assert_refused 'bash ?(evil).sh'
+    assert_refused 'bash +(evil).sh'
+    assert_refused './bin/@(g)it commit --no-verify -m x'
+}
+
+@test "#1327: globs in ordinary arguments and [ / [[ command words stay allowed" {
+    assert_allowed 'ls *.sh'
+    assert_allowed 'git add *.md'
+    assert_allowed 'rm -f /tmp/x*'
+    assert_allowed '[ -f a ] && echo hi'
+    assert_allowed '[[ -f a ]] && echo hi'
+    assert_allowed 'bash -c "echo $((2*(3)))"'
+    assert_allowed 'rtk git status'
+}
+
+@test "#1327: a glob word that is no command (heredoc line, case pattern, [[ operand) stays allowed" {
+    assert_allowed $'cat <<\'EOF\'\n*.txt\nfoo?\nEOF'
+    assert_allowed $'cat <<EOF\n*.txt\nEOF'
+    assert_allowed 'case x in x) : ;; *.txt) : ;; esac'
+    assert_allowed '[[ a == a && "*.txt" == "*.txt" ]]'
+}
+
+@test "#1327: a case pattern or [[ operand that matches a data file stays allowed" {
+    : > x.txt
+    assert_allowed 'case x in x) : ;; *.txt) : ;; esac'
+    assert_allowed '[[ a == a && "*.txt" == "*.txt" ]]'
+    assert_allowed $'cat <<\'EOF\'\n*.txt\nEOF'
+}
+
+@test "#1327: everyday globs stay allowed in a directory holding the files they match" {
+    : > a.txt && : > README.md
+    assert_allowed 'case "$f" in *.md) echo hi ;; esac'
+    assert_allowed $'case "$f" in\n  *.txt) echo a ;;\n  *.txt) echo b ;;\n  *.md) echo c ;;\nesac'
+    assert_allowed '[[ x == *.md ]] && echo hi'
+    assert_allowed $'cat <<\'EOF\'\n*.md\nEOF'
+    assert_allowed 'for f in *.md; do echo "$f"; done'
+}
+
+@test "#1327: a glob that matches only directories stays allowed, one that also matches an executable file does not" {
+    mkdir srcdir docs
+    assert_allowed 'case "$x" in a) : ;; src*) : ;; esac'
+    assert_allowed $'case "$x" in\n  src*) : ;;\n  docs*) : ;;\nesac'
+    assert_allowed $'cat <<\'EOF\'\ndocs*\nEOF'
+    : > srctool && chmod +x srctool
+    assert_refused './src* x'
+}
+
+@test "#1327: a glob command word that matches a file is refused, one that matches nothing is not" {
+    mkdir bin && : > bin/tool1 && chmod +x bin/tool1
+    assert_refused './bin/tool* x'
+    assert_allowed './bin/nomatch* x'
+    assert_refused '/bin/[l]s x'
+    assert_refused './nodir/[b]ash evil.sh'   # a bracket word is refused even with no match yet
 }
 
 # --- #1204: expander desyncs found in the #1201 review ---------------------------------------
