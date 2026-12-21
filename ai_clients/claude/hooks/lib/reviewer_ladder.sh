@@ -809,9 +809,10 @@ _run_runtime_review() {
 		# before the CLI started (#634). 120000 leaves room for the prompt prefix.
 		# #1351: a latin-1 fixture in the diff made the CLIs exit "invalid UTF-8 was
 		# detected in one or more arguments". Escape each undecodable byte as \xNN
-		# (visible to the reviewer) BEFORE the cap, so a cut can't re-break it.
+		# (visible to the reviewer) BEFORE the cap, and again AFTER it: the byte cut
+		# can land inside a valid multibyte character and leave a partial sequence.
 		full="$(git -C "$workdir" diff "${rv_base}...HEAD" | _utf8_escape_invalid)"
-		diff="$(printf '%s' "$full" | head -c 120000)"
+		diff="$(printf '%s' "$full" | head -c 120000 | _utf8_escape_invalid)"
 		[ -n "$diff" ] || return 1
 		# #636: a capped diff must not read as a complete review — the notice goes
 		# into the prompt AND onto the posted body (the model may ignore the former).
@@ -853,7 +854,7 @@ _run_runtime_review() {
 # _utf8_escape_invalid — stdin to stdout, each byte that is not valid UTF-8
 # replaced by a literal \xNN so the text is safe as a CLI argument (#1351).
 _utf8_escape_invalid() {
-	perl -MEncode -0777 -pe '$_ = Encode::encode("UTF-8", Encode::decode("UTF-8", $_, sub { sprintf "\\x%02x", shift }))'
+	perl -MEncode -0777 -pe '$_ = Encode::encode("UTF-8", Encode::decode("UTF-8", $_, sub { join "", map { sprintf "\\x%02x", $_ } @_ }))'
 }
 
 # _claude_require_verdict OUTPUT

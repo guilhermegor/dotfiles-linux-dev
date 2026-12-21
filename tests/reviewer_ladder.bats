@@ -1788,6 +1788,28 @@ SH
     grep -qF 'caf\xe7' "$BATS_TEST_TMPDIR/claude.prompt"
 }
 
+@test "a multi-byte malformed sequence is escaped byte by byte (#1351)" {
+    run bash -c "source '$BATS_TEST_DIRNAME/../ai_clients/claude/hooks/lib/reviewer_ladder.sh'; printf 'a\xe2\x82b \xc3\xa9 \xf0\x9f' | _utf8_escape_invalid"
+    [ "$status" -eq 0 ]
+    [ "$output" = 'a\xe2\x82b é \xf0\x9f' ]
+}
+
+@test "a byte cap through a multibyte character still yields valid UTF-8 (#1351)" {
+    _fake_claude_review
+    local pad
+    for pad in "" x xx; do
+        _partial_repo small
+        # 3-byte chars: one of the three paddings puts the 120000 cut mid-character
+        head -c 150000 /dev/zero | tr '\0' 'a' | sed 's/aaa/│/g' >"$BATS_TEST_TMPDIR/wd/f$pad"
+        git -C "$BATS_TEST_TMPDIR/wd" add .
+        git -C "$BATS_TEST_TMPDIR/wd" -c user.email=a@b -c user.name=t commit -q -m z
+        run _run_runtime_review claude default "" 7 "$BATS_TEST_TMPDIR/wd"
+        [ "$status" -eq 0 ]
+        iconv -f UTF-8 -t UTF-8 "$BATS_TEST_TMPDIR/claude.prompt" >/dev/null
+        rm -rf "$BATS_TEST_TMPDIR/wd"
+    done
+}
+
 @test "a diff under the cap carries no partial-review notice (#636)" {
     _fake_claude_review
     _partial_repo small
