@@ -103,12 +103,12 @@ setup_battery:  ## Cap laptop battery charging (.env BATTERY_*_THRESHOLD, defaul
 battery_full_charge:  ## Lift the battery cap: charge to 100% (until setup_battery runs again)
 	@bash drivers/battery_threshold.sh --full
 
-setup_lid:  ## Pin lid close behavior: lock when alone (never suspend), keep running when docked (no-op on desktops)
+setup_lid:  ## Pin lid close behavior: suspend when alone, keep running when docked (no-op on desktops)
 	@bash drivers/lid_switch.sh
 
 # Not part of setup_all_drivers: it builds an out-of-tree kernel module for one
 # specific USB adapter, so it runs only when asked for on the machine that has it.
-setup_wifi:  ## Setup TP-Link USB WiFi adapter driver (only on the PC that has the adapter)
+setup_wifi:  ## Setup TP-Link USB WiFi adapter driver (changes nothing without the exact adapter)
 	@echo "Setting up TP-Link WiFi adapter..."
 	@bash drivers/tplink_wifi_adapter.sh
 

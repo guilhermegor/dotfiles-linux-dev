@@ -32,11 +32,9 @@ teardown() {
     [ "$status" -eq 0 ]
     local f="$LOGIND_DROPIN_DIR/50-lid-switch.conf"
     grep -qx '\[Login\]' "$f"
-    grep -qx 'HandleLidSwitch=lock' "$f"
-    grep -qx 'HandleLidSwitchExternalPower=lock' "$f"
+    grep -qx 'HandleLidSwitch=suspend' "$f"
+    grep -qx 'HandleLidSwitchExternalPower=suspend' "$f"
     grep -qx 'HandleLidSwitchDocked=ignore' "$f"
-    run grep -c suspend "$f"
-    [ "$output" = "0" ]
 }
 
 @test "reloads logind with SIGHUP, not a restart" {
@@ -67,13 +65,13 @@ teardown() {
 
 @test "a drifted drop-in is backed up and restored" {
     mkdir -p "$LOGIND_DROPIN_DIR"
-    printf '[Login]\nHandleLidSwitch=suspend\n' > "$LOGIND_DROPIN_DIR/50-lid-switch.conf"
+    printf '[Login]\nHandleLidSwitch=lock\n' > "$LOGIND_DROPIN_DIR/50-lid-switch.conf"
 
     run bash "$SCRIPT"
 
     [ "$status" -eq 0 ]
-    grep -qx 'HandleLidSwitch=lock' "$LOGIND_DROPIN_DIR/50-lid-switch.conf"
-    grep -q 'HandleLidSwitch=suspend' "$LOGIND_DROPIN_DIR"/50-lid-switch.conf.bak-*
+    grep -qx 'HandleLidSwitch=suspend' "$LOGIND_DROPIN_DIR/50-lid-switch.conf"
+    grep -q 'HandleLidSwitch=lock' "$LOGIND_DROPIN_DIR"/50-lid-switch.conf.bak-*
 }
 
 @test "a failed logind signal warns but does not fail the run" {
@@ -85,7 +83,7 @@ teardown() {
     [[ "$output" == *"next boot"* ]]
 }
 
-@test "pins GNOME lid-close actions to nothing so gsd cannot suspend" {
+@test "pins GNOME lid-close actions to nothing so only logind decides" {
     run bash "$SCRIPT"
 
     [ "$status" -eq 0 ]

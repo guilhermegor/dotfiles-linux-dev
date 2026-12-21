@@ -2593,8 +2593,9 @@ commit_expand_script() {
         # bash refuses a file only when a NUL sits in its first line (check_binary_file): a NUL later
         # on does not stop it, so only that case is skipped as a binary.
         # The skip holds only for bash: a `sh` (dash) or a non-bash shebang runs the file past the NUL.
-        if head -n 1 "$path" | head -c 80 | LC_ALL=C grep -qaP '\x00'; then
-            nulfirst="$(head -n 1 "$path" | head -c 80 | tr -d '\0')"
+        # 2>/dev/null: grep -q closes the pipe early and uutils head reports the broken pipe on stderr (#1341).
+        if head -n 1 "$path" 2>/dev/null | head -c 80 2>/dev/null | LC_ALL=C grep -qaP '\x00'; then
+            nulfirst="$(head -n 1 "$path" 2>/dev/null | head -c 80 2>/dev/null | tr -d '\0')"
             [[ "$shape" == direct && "$nulfirst" == '#!'* ]] && ! _expand_shebang_is_bash "$nulfirst" && interp='sh'
             [[ "$interp" == bash ]] && return 0
         fi
