@@ -1986,6 +1986,15 @@ _expand_redefined_cd() {
     case "$_XDEFN" in cd | pushd | popd) _XCDFUNCS+="$_XDEFN " ;; esac
 }
 
+# _expand_def_started
+# A definition that starts while a body's saved directory is held (a nested definition, or a subshell
+# body that never reached its `}`) cannot say where the restore belongs: drop the save and leave the
+# directory unknown, so nothing is restored afterwards.
+_expand_def_started() {
+    [[ -n "$_XDEFSV" ]] && { _XDEFSV='' _XDIR_OK=0 _XDIR_CD=1; }
+    return 0
+}
+
 # _expand_function_cd
 # Track the functions whose body runs `cd`: the definition opens `name()` (a word that ends at the
 # `)`) or `function name`, and its body runs up to a command that starts with `}`. A cd inside the
@@ -1993,10 +2002,12 @@ _expand_redefined_cd() {
 _expand_function_cd() {
     local w first="${_CMD_WORDS[0]:-}"
     if [[ "$first" == function && -n "${_CMD_WORDS[1]:-}" ]]; then
+        _expand_def_started
         _XDEFN="${_CMD_WORDS[1]%%(*}" _XDEFD=0
     elif [[ "$_CMD_END" == 16 ]] && { [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 ]] \
-        || [[ "$first" == [A-Za-z_]* && " if while until elif then else do time " != *" $first "* \
+        || [[ "$first" == [A-Za-z_]* && " if while until elif then else do time coproc " != *" $first "* \
             && "${_CMD_WORDS[1]:-}" == '(' && ${#_CMD_WORDS[@]} -eq 2 ]]; }; then
+        _expand_def_started
         _XDEFN="${first%(}" _XDEFD=0
         _expand_redefined_cd
         return 0

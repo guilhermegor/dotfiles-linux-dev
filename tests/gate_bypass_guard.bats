@@ -2174,3 +2174,16 @@ path_tree() {
     assert_allowed 'f () { true; bash x.sh; }; f'
     assert_allowed 'f () { cd sub; }; bash x.sh'
 }
+
+@test "#1339: a definition inside a cd body, or after a subshell body, does not restore the directory" {
+    mkdir -p sub a
+    printf '%s\n' 'echo hi' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > sub/x.sh
+    assert_refused 'f () { cd sub; g () { :; }; bash x.sh; }; f'
+    assert_refused 'f () ( cd a ); cd sub; g () { :; }; bash x.sh'
+    assert_allowed 'g () { :; }; bash x.sh'
+}
+
+@test "#1339: coproc ( is not a function definition" {
+    assert_refused 'coproc ( git commit --no-verify -m x )'
+}
