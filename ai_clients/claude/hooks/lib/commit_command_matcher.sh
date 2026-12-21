@@ -1917,6 +1917,7 @@ _expand_strip_prefix() {
             # `b=$(cmd` is a substitution, not a prefix, and `a-b=c` is no assignment: bash runs it as the command
             [A-Za-z_]*=*) [[ "$a" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break; [[ "$a" == *['`(']* ]] && break ;;
             nohup) ;;
+            rtk) [[ "${w[j]:-}" == proxy || "${w[j]:-}" == bypass ]] && j=$((j + 1)) ;;   # `rtk [proxy] ./bin/g?t` runs the glob's match (#1327)
             command | builtin)
                 while [[ "${w[j]:-}" == -p || "${w[j]:-}" == -- ]]; do j=$((j + 1)); done
                 [[ "${w[j]:-}" == -v || "${w[j]:-}" == -V ]] && break ;;
@@ -2295,14 +2296,26 @@ commit_expand_script() {
         # a bracket expression (`[!B]`, `[Z-b]`) can match what the lowercase pre-filter below drops
         if [[ "$b" == *'['*']'* ]]; then _expand_unresolved; return 0; fi
         b="${b,,}"   # an inherited nocaseglob can match the name in another case
+        # a name that cannot be bash or sh may still be git or a wrapper (#1327): refused below when it matches
+        local shellish=0
         # shellcheck disable=SC2053 # the word is the pattern, on purpose
-        [[ bash == $b || sh == $b ]] || return 0
+        [[ bash == $b || sh == $b ]] && shellish=1
         if [[ "$1" != /* ]]; then
             # a cd that may not have run leaves a second directory to resolve in: unresolved
             ((_XDIR_OK && !_XALT_OK)) || { _expand_unresolved; return 0; }
             dir="${_XDIR:-.}"
         fi
         _glob_hits "$dir" "$1" || { _expand_unresolved; return 0; }
+        # no match: bash keeps the word literal and runs nothing (a heredoc line or case pattern too)
+        if ((!shellish)); then
+            # a match runs only when it is executable: a data file (`*.txt` in a case or heredoc) cannot
+            local h
+            for h in ${_XHITS[@]+"${_XHITS[@]}"}; do
+                [[ "$h" == /* ]] || h="$dir/$h"
+                [[ -f "$h" && -x "$h" ]] && { _expand_unresolved; break; }
+            done
+            return 0
+        fi
         if ((${#_XHITS[@]} == 1)) && [[ "${_XHITS[0]##*/}" == bash || "${_XHITS[0]##*/}" == sh ]]; then
             first="${_XHITS[0]}"
         else
@@ -2513,7 +2526,9 @@ commit_expand_script() {
             _expand_unresolved
             return 0
         fi
-        [[ "$first" == *[*?[]* ]] && _expand_interp_glob "$first"
+        [[ "$first" == *[*?[]* && "$first" != '[' && "$first" != '[[' ]] && _expand_interp_glob "$first"
+        # an extglob command word (`@(g)it`) is the same unmodelled expansion (#1327)
+        [[ "$first" =~ [@!+]\( ]] && { _expand_unresolved; return 0; }
         if [[ "${first##*/}" == "bash" || "${first##*/}" == "sh" ]]; then
             shape=shell interp="${first##*/}"
             for w in "${_CMD_WORDS[@]:1}"; do
@@ -2541,6 +2556,8 @@ commit_expand_script() {
         # the word may be a glob, a brace expansion or a quoted glob: read every file it may stand for
         local -a cands cmodes
         local ci interp0="$interp" p
+        # an extglob script name (`bash @(evil).sh`) is not expanded here: refuse it (#1327)
+        if ((!cmode)) && [[ "$file" =~ [@?*+!]\( ]]; then _expand_unresolved; return 0; fi
         _expand_candidates "$file" "$literal"
         cands=("${_XCANDS[@]}") cmodes=("${_XCNG[@]}")
         for ((ci = 0; ci < ${#cands[@]}; ci++)); do
