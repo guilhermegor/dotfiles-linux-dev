@@ -2187,3 +2187,13 @@ path_tree() {
 @test "#1339: coproc ( is not a function definition" {
     assert_refused 'coproc ( git commit --no-verify -m x )'
 }
+
+@test "#1339: a subshell function body does not make a later brace close restore the directory" {
+    mkdir -p sub
+    printf '%s\n' 'echo hi' > ok.sh
+    printf '%s\n' 'echo hi' > x.sh
+    printf '%s\n' 'git commit --no-verify -m x' > sub/x.sh
+    assert_refused 'f () ( : ); cd sub; { :; }; bash x.sh'
+    assert_refused 'f() ( : ); cd sub; { :; }; bash x.sh'
+    assert_allowed 'f () ( : ); bash ok.sh'
+}

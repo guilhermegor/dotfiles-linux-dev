@@ -2031,7 +2031,7 @@ _expand_function_cd() {
         [[ "$w" == '{' ]] && _XDEFD=$((_XDEFD + 1))
         if [[ "$w" == cd || "$w" == pushd || "$w" == popd ]]; then
             _XCDFUNCS+="$_XDEFN "
-            [[ -z "$_XDEFSV" ]] && _XDEFSV="$_XDIR_OK:$_XDIR_CD"   # the body moves only when called: unknown until it closes
+            ((_XDEFD > 0)) && [[ -z "$_XDEFSV" ]] && _XDEFSV="$_XDIR_OK:$_XDIR_CD"   # a brace body moves only when called: unknown until it closes; a subshell body has nothing to restore
             _XDIR_OK=0 _XDIR_CD=1
             return 2
         fi
