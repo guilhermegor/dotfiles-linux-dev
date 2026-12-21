@@ -105,4 +105,34 @@ with open(dst, 'w') as f:
 PYEOF
     mv "${settings_file}.tmp" "$settings_file"
     print_status "success" "statusLine configured (portable node resolution)"
+    configure_hud_options
+}
+
+# Deep-merges config/claude-hud.json into the plugin's config.json (source keys
+# win, live-only keys survive); an unparsable live file is left untouched
+# (dotfiles-linux-dev#1335).
+configure_hud_options() {
+    local src="$SCRIPT_DIR/config/claude-hud.json"
+    local dest="$CLAUDE_DIR/plugins/claude-hud/config.json"
+
+    if ! jq -e 'type == "object"' "$src" > /dev/null 2>&1; then
+        print_status "error" "claude-hud source options missing or not a JSON object: $src"
+        return 1
+    fi
+
+    mkdir -p "$(dirname "$dest")"
+    # A zero-byte file counts as missing; anything else must be one JSON object.
+    if [ -s "$dest" ] && ! jq -e 'type == "object"' "$dest" > /dev/null 2>&1; then
+        print_status "warning" "claude-hud config.json is not a JSON object, left untouched: $dest"
+        return 0
+    fi
+    [ -s "$dest" ] || echo '{}' > "$dest"
+
+    if ! jq --slurpfile base "$src" '. * $base[0]' "$dest" > "${dest}.tmp"; then
+        rm -f "${dest}.tmp"
+        print_status "error" "claude-hud options merge failed: $dest"
+        return 1
+    fi
+    mv "${dest}.tmp" "$dest"
+    print_status "success" "claude-hud options merged (weekly bar always shown)"
 }
