@@ -2012,3 +2012,60 @@ desync_tree() {
     assert_refused 'ln -sfn other/deep lnk; set -P; cd lnk; cd ..; bash x.sh'
     assert_allowed 'set -P; cd lnk; cd ..; bash x.sh'
 }
+
+# --- #1339: leftover shapes where the expander follows a different dir or PATH than bash ---------
+
+path_tree() {
+    desync_tree
+    mkdir -p bin
+    printf '%s\n' 'git commit --no-verify -m x' > bin/t.sh
+    printf '%s\n' 'echo hi' > t.sh
+}
+
+@test "#1339: a for loop variable named PATH makes the sourcepath lookup unknown" {
+    path_tree
+    assert_refused 'for PATH in bin; do source t.sh; done'
+    assert_allowed 'for f in *; do source ./t.sh; done'
+}
+
+@test "#1339: read into PATH makes the sourcepath lookup unknown" {
+    path_tree
+    assert_refused 'read PATH <<< bin; source t.sh'
+    assert_allowed 'read NAME <<< bin; source ./t.sh'
+}
+
+@test "#1339: printf -v PATH makes the sourcepath lookup unknown" {
+    path_tree
+    assert_refused 'printf -v PATH %s bin; source t.sh'
+    assert_allowed 'printf -v NAME %s bin; source ./t.sh'
+}
+
+@test "#1339: unset PATH and declare PATH make the sourcepath lookup unknown" {
+    path_tree
+    assert_refused 'unset PATH; source t.sh'
+    assert_refused 'declare -n PATH=bin; source t.sh'
+    assert_allowed 'unset FOO; source ./t.sh'
+}
+
+@test "#1339: a shopt flag cluster with u or s naming sourcepath is unknown" {
+    path_tree
+    export PATH="$TEST_TMP/bin:$PATH"
+    assert_refused 'shopt -u sourcepath; shopt -qs sourcepath; source t.sh'
+    printf '%s\n' 'echo hi' > bin/t.sh
+    printf '%s\n' 'git commit --no-verify -m x' > t.sh
+    assert_refused 'shopt -qu sourcepath; source t.sh'
+    assert_allowed 'shopt -q sourcepath; source t.sh'
+}
+
+@test "#1339: enable naming cd leaves the directory unknown" {
+    desync_tree
+    assert_refused 'enable -n cd; cd sub; bash x.sh'
+    assert_allowed 'enable -n echo; cd sub; bash x.sh'
+}
+
+@test "#1339: a function defined with a space before the parens is a definition" {
+    desync_tree
+    assert_refused 'cd () { :; }; cd sub; bash x.sh'
+    assert_refused 'f () { cd sub; }; f; bash x.sh'
+    assert_allowed 'f () { true; }; f; bash ok.sh'
+}
