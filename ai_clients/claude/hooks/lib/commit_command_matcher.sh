@@ -1986,16 +1986,36 @@ _expand_redefined_cd() {
     case "$_XDEFN" in cd | pushd | popd) _XCDFUNCS+="$_XDEFN " ;; esac
 }
 
+# _expand_def_started
+# A definition that starts while a body's saved directory is held (a nested definition, or a subshell
+# body that never reached its `}`) cannot say where the restore belongs: drop the save and leave the
+# directory unknown, so nothing is restored afterwards.
+_expand_def_started() {
+    [[ -n "$_XDEFSV" ]] && { _XDEFSV='' _XDIR_OK=0 _XDIR_CD=1; }
+    return 0
+}
+
 # _expand_function_cd
 # Track the functions whose body runs `cd`: the definition opens `name()` (a word that ends at the
 # `)`) or `function name`, and its body runs up to a command that starts with `}`. A cd inside the
 # body moves nothing now, so it is not applied; calling the function later makes the directory unknown.
 _expand_function_cd() {
     local w first="${_CMD_WORDS[0]:-}"
+    # the first command after a definition opens must start the brace body: any other body (a subshell,
+    # `if`, ...) ends the definition at once and is read as ordinary commands (#1339)
+    if ((_XDEFNEW)) && [[ -n "$first" ]]; then
+        _XDEFNEW=0
+        [[ "$first" == '{' ]] || { _XDEFN='' _XDEFD=0; }
+    fi
     if [[ "$first" == function && -n "${_CMD_WORDS[1]:-}" ]]; then
+        _expand_def_started
         _XDEFN="${_CMD_WORDS[1]%%(*}" _XDEFD=0
-    elif [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 && "$_CMD_END" == 16 ]]; then
-        _XDEFN="${first%(}" _XDEFD=0
+        [[ " ${_CMD_WORDS[*]} " == *' { '* ]] || _XDEFNEW=1
+    elif [[ "$_CMD_END" == 16 ]] && { [[ "$first" == [A-Za-z_]*'(' && ${#_CMD_WORDS[@]} -eq 1 ]] \
+        || [[ "$first" == [A-Za-z_]* && " if while until elif then else do time coproc " != *" $first "* \
+            && "${_CMD_WORDS[1]:-}" == '(' && ${#_CMD_WORDS[@]} -eq 2 ]]; }; then
+        _expand_def_started
+        _XDEFN="${first%(}" _XDEFD=0 _XDEFNEW=1
         _expand_redefined_cd
         return 0
     elif [[ -z "$_XDEFN" ]]; then
@@ -2007,7 +2027,10 @@ _expand_function_cd() {
     elif [[ "$first" == '}' ]]; then
         # a nested `{ ..; }` group closes before the function body does
         _XDEFD=$((_XDEFD - 1))
-        ((_XDEFD > 0)) || _XDEFN=''
+        if ((_XDEFD <= 0)); then
+            _XDEFN=''
+            [[ -n "$_XDEFSV" ]] && { _XDIR_OK="${_XDEFSV%:*}" _XDIR_CD="${_XDEFSV#*:}" _XDEFSV=''; }
+        fi
         return 0
     fi
     _expand_redefined_cd
@@ -2015,10 +2038,36 @@ _expand_function_cd() {
         [[ "$w" == '{' ]] && _XDEFD=$((_XDEFD + 1))
         if [[ "$w" == cd || "$w" == pushd || "$w" == popd ]]; then
             _XCDFUNCS+="$_XDEFN "
+            [[ -z "$_XDEFSV" ]] && _XDEFSV="$_XDIR_OK:$_XDIR_CD"   # a brace body moves only when called: unknown until it closes
+            _XDIR_OK=0 _XDIR_CD=1
             return 2
         fi
     done
     return 0
+}
+
+# _expand_note_leftovers
+# Routes that change the PATH lookup or the cd builtin without a `PATH=` word (#1339): a `for`, `read`,
+# `printf -v`, `unset` or `declare` naming PATH, a `shopt` flag cluster with u or s on sourcepath, and
+# `enable` naming cd. Same marks as the cases above: the PATH lookup or the directory is unknown.
+_expand_note_leftovers() {
+    local w prev='' cmd=''
+    for w in "${_CMD_WORDS[@]}"; do
+        case "$w" in
+            for | read | unset | declare | typeset | local | printf | shopt | enable)
+                # the first keyword is the command; a later one is only an operand of it
+                if [[ -z "$cmd" ]]; then cmd="$w" prev="$w"; continue; fi ;;
+        esac
+        case "$cmd" in
+            for) [[ "$prev" == for && "$w" == PATH ]] && _XPATHBAD=1 ;;
+            read | unset) [[ "$w" == PATH ]] && _XPATHBAD=1 ;;
+            declare | typeset | local) [[ "$w" == PATH || "$w" == *=PATH ]] && _XPATHBAD=1 ;;
+            printf) [[ "$w" == -vPATH || "$prev" == -v && "$w" == PATH ]] && _XPATHBAD=1 ;;
+            shopt) [[ "$w" == -*[us]* && " ${_CMD_WORDS[*]} " == *' sourcepath '* && ${#w} -gt 2 ]] && { _XPATHBAD=1 _XSRCPATH=1; } ;;
+            enable) [[ "$w" == cd || "$w" == pushd || "$w" == popd ]] && _XCDFUNCS+="$w " ;;
+        esac
+        prev="$w"
+    done
 }
 
 # _expand_substitution
@@ -2197,7 +2246,7 @@ _expand_frames_close() {
 commit_expand_script() {
     _EXPANDED="$1"
     _XDIR="${2:-$PWD}" _XDIR_OK="${3:-1}" _XDIR_CD="${4:-0}" _XPHYS="${5:-0}" _XCDFUNCS="${6:- }"
-    _XLASTPIPE=0 _XSRCPATH=1 _XPATHBAD=0 _XLINKED=0 _XDEFD=0 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XFORK=0
+    _XLASTPIPE=0 _XSRCPATH=1 _XPATHBAD=0 _XLINKED=0 _XDEFD=0 _XPEND=0 _XPEND_DEST='' _XPEND_DIR='' _XPEND_OK=1 _XPEND_CD=0 _XDEFN='' _XDEFSV='' _XDEFNEW=0 _XFORK=0
     _XALT_OK=0 _XALT_DIR='' _XALT_CHAIN=0 _XCASE=() _XCASEBAD=0 _XBYTES="$([[ "${_CCM_BYTES:-}" =~ ^[0-9]+$ ]] && echo "$_CCM_BYTES" || echo 0)" _XCAP=36864 _XALTDONE=0 _XGLOBHIT=0 _XGLOBOPT=0 _XFR_DIR=() _XFR_OK=() _XFR_CD=() _XFR_ALT=() _XFR_ALTOK=()
     _XFR_PEND=() _XFR_CHAIN=() _XFR_PHYS=() _XFR_FORK=() _XFR_PIPE=() _XFR_SRC=()
     _expand_unresolved() { _EXPANDED+=$'\n\036'; }
@@ -2415,6 +2464,7 @@ commit_expand_script() {
         done
         # a PATH set here is where a slash-less source name is read from: not modelled, so unresolved
         for w in "${_CMD_WORDS[@]}"; do [[ "$w" == *PATH=* || "$w" == *PATH+=* ]] && _XPATHBAD=1; done
+        _expand_note_leftovers
         _expand_strip_prefix
         first="${_CMD_WORDS[0]:-}"
         [[ "$first" == ln ]] && _XLINKED=1
