@@ -1810,6 +1810,16 @@ SH
     done
 }
 
+@test "a missing perl is a named setup failure, not an empty diff (#1351)" {
+    _fake_claude_review
+    _partial_repo small
+    printf '#!/bin/bash\nexit 2\n' >"$BATS_TEST_TMPDIR/bin/perl"
+    chmod +x "$BATS_TEST_TMPDIR/bin/perl"
+    run _run_runtime_review claude default "" 7 "$BATS_TEST_TMPDIR/wd"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"perl with the Encode module is required"* ]]
+}
+
 @test "a diff under the cap carries no partial-review notice (#636)" {
     _fake_claude_review
     _partial_repo small

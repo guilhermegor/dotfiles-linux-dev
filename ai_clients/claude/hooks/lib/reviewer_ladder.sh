@@ -811,6 +811,11 @@ _run_runtime_review() {
 		# detected in one or more arguments". Escape each undecodable byte as \xNN
 		# (visible to the reviewer) BEFORE the cap, and again AFTER it: the byte cut
 		# can land inside a valid multibyte character and leave a partial sequence.
+		perl -MEncode -e1 2>/dev/null || {
+			_note_setup_failure "perl with the Encode module is required to escape the diff"
+			print_status "error" "perl with the Encode module is required to escape the diff"
+			return 2
+		}
 		full="$(git -C "$workdir" diff "${rv_base}...HEAD" | _utf8_escape_invalid)"
 		diff="$(printf '%s' "$full" | head -c 120000 | _utf8_escape_invalid)"
 		[ -n "$diff" ] || return 1
