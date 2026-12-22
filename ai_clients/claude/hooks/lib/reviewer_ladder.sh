@@ -807,8 +807,17 @@ _run_runtime_review() {
 		# The prompt is ONE argv string: Linux caps that at MAX_ARG_STRLEN (131072
 		# bytes), so 200000 made every large diff fail with "Argument list too long"
 		# before the CLI started (#634). 120000 leaves room for the prompt prefix.
-		full="$(git -C "$workdir" diff "${rv_base}...HEAD")"
-		diff="$(printf '%s' "$full" | head -c 120000)"
+		# #1351: a latin-1 fixture in the diff made the CLIs exit "invalid UTF-8 was
+		# detected in one or more arguments". Escape each undecodable byte as \xNN
+		# (visible to the reviewer) BEFORE the cap, and again AFTER it: the byte cut
+		# can land inside a valid multibyte character and leave a partial sequence.
+		perl -MEncode -e1 2>/dev/null || {
+			_note_setup_failure "perl with the Encode module is required to escape the diff"
+			print_status "error" "perl with the Encode module is required to escape the diff"
+			return 2
+		}
+		full="$(git -C "$workdir" diff "${rv_base}...HEAD" | _utf8_escape_invalid)"
+		diff="$(printf '%s' "$full" | head -c 120000 | _utf8_escape_invalid)"
 		[ -n "$diff" ] || return 1
 		# #636: a capped diff must not read as a complete review — the notice goes
 		# into the prompt AND onto the posted body (the model may ignore the former).
@@ -845,6 +854,12 @@ _run_runtime_review() {
 		return 1
 		;;
 	esac
+}
+
+# _utf8_escape_invalid — stdin to stdout, each byte that is not valid UTF-8
+# replaced by a literal \xNN so the text is safe as a CLI argument (#1351).
+_utf8_escape_invalid() {
+	perl -MEncode -0777 -pe '$_ = Encode::encode("UTF-8", Encode::decode("UTF-8", $_, sub { join "", map { sprintf "\\x%02x", $_ } @_ }))'
 }
 
 # _claude_require_verdict OUTPUT
